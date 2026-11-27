@@ -8,6 +8,23 @@ function csv(value: string | undefined): string[] {
 /** Deployed web client; always allowed even when CORS_ORIGINS is overridden. */
 const REQUIRED_CORS_ORIGINS = ['https://dukaanhub-web.vercel.app'];
 
+/**
+ * Redirect URIs known to this app. Anything else must be added through
+ * GOOGLE_REDIRECT_URIS so a client cannot exchange a code for an unrelated URI.
+ */
+const DEFAULT_GOOGLE_REDIRECT_URIS = [
+  'https://dukaanhub-web.vercel.app/auth/google/callback',
+  'http://localhost:8081/auth/google/callback',
+  'http://127.0.0.1:8081/auth/google/callback',
+  'com.dukaanhub.app:/oauth2redirect',
+];
+
+function resolveGoogleRedirectUris(): string[] {
+  return Array.from(
+    new Set([...DEFAULT_GOOGLE_REDIRECT_URIS, ...csv(process.env.GOOGLE_REDIRECT_URIS)]),
+  );
+}
+
 function resolveCorsOrigins(): string[] {
   const configured = (process.env.CORS_ORIGINS ?? '*')
     .split(',')
@@ -77,6 +94,12 @@ export interface AppConfig {
     googleClientId: string;
     /** All accepted Google OAuth audiences (Web, Android, iOS). */
     googleClientIds: string[];
+    /** Web client that needs a server-held secret for code exchange. */
+    googleWebClientId: string;
+    /** Server-only secret for GOOGLE_WEB_CLIENT_ID. Never exposed to the app. */
+    googleWebClientSecret: string;
+    /** Allowed redirect URIs for authorization-code exchange. */
+    googleRedirectUris: string[];
     appleClientId: string;
     /** Comma-separated adapter order; each adapter falls back to the next on failure. */
     passwordProviders: string;
@@ -182,6 +205,9 @@ export default (): AppConfig => ({
     resetTtlMinutes: Number(process.env.PASSWORD_RESET_TTL_MINUTES ?? 30),
     googleClientId: process.env.GOOGLE_CLIENT_ID ?? '',
     googleClientIds: csv(process.env.GOOGLE_CLIENT_IDS),
+    googleWebClientId: process.env.GOOGLE_WEB_CLIENT_ID ?? '',
+    googleWebClientSecret: process.env.GOOGLE_WEB_CLIENT_SECRET ?? '',
+    googleRedirectUris: resolveGoogleRedirectUris(),
     appleClientId: process.env.APPLE_CLIENT_ID ?? '',
     passwordProviders: process.env.PASSWORD_PROVIDERS ?? 'firebase,local',
     phoneOtpProviders: process.env.PHONE_OTP_PROVIDERS ?? 'firebase,phone.email,fast2sms',

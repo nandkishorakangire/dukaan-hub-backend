@@ -575,15 +575,38 @@ export class AuthService {
   }
 
   async socialLogin(dto: SocialLoginDto): Promise<OtpAuthResponse> {
+    if (dto.provider === 'google') {
+      const hasIdToken = Boolean(dto.id_token);
+      const hasCode = Boolean(dto.code);
+      if (hasIdToken === hasCode) {
+        throw new BadRequestException('Provide either a Google ID token or an authorization code');
+      }
+      if (hasCode && (!dto.client_id || !dto.redirect_uri)) {
+        throw new BadRequestException('Google code exchange requires its client and redirect URI');
+      }
+    } else if (dto.code || dto.code_verifier || dto.client_id || dto.redirect_uri) {
+      throw new BadRequestException('Authorization codes are only supported for Google');
+    }
+
     const expectedGoogleNonceHash =
       dto.provider === 'google'
         ? await this.peekSocialChallenge(dto.challenge_id ?? '', 'google')
         : undefined;
 
+    const idToken =
+      dto.provider === 'google' && dto.code
+        ? await this.social.exchangeGoogleCode({
+            code: dto.code,
+            codeVerifier: dto.code_verifier,
+            clientId: dto.client_id!,
+            redirectUri: dto.redirect_uri!,
+          })
+        : dto.id_token;
+
     const profile = await this.social.verify(
       {
         provider: dto.provider,
-        idToken: dto.id_token,
+        idToken,
         fullName: dto.full_name,
         nonce: dto.nonce,
       } satisfies SocialCredential,

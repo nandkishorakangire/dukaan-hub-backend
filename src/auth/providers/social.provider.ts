@@ -29,6 +29,21 @@ export type SocialCredential = {
   fullName?: string;
   /** Apple raw nonce. Google nonces come from the server challenge. */
   nonce?: string;
+  /** Google authorization code from a redirect flow, exchanged on the server. */
+  code?: string;
+  /** PKCE verifier paired with `code`. */
+  codeVerifier?: string;
+  /** Public OAuth client ID the code was issued to. */
+  clientId?: string;
+  /** Exact redirect URI used in the authorization request. */
+  redirectUri?: string;
+};
+
+export type GoogleCodeExchange = {
+  code: string;
+  codeVerifier?: string;
+  clientId: string;
+  redirectUri: string;
 };
 
 type Jwk = { kid?: string; kty?: string; n?: string; e?: string };
@@ -59,7 +74,9 @@ type GoogleClaims = {
 
 const APPLE_JWKS_URL = 'https://appleid.apple.com/auth/keys';
 const GOOGLE_JWKS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
+const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 const GOOGLE_ISSUERS = new Set(['accounts.google.com', 'https://accounts.google.com']);
+const TOKEN_EXCHANGE_TIMEOUT_MS = 15_000;
 /** Node's crypto.verify expects an OpenSSL digest name, not the JWS alg label. */
 const RSA_SHA256 = 'RSA-SHA256';
 
@@ -87,15 +104,109 @@ export class SocialProviderService {
     throw new BadRequestException('Unsupported sign-in provider');
   }
 
+  /**
+   * Exchanges a redirect-flow authorization code on the server. Web clients
+   * need a server-held secret; installed clients keep their existing secretless
+   * code + PKCE exchange. Both paths are constrained to configured clients and
+   * redirect URIs before any request is made to Google.
+   */
+  async exchangeGoogleCode(exchange: GoogleCodeExchange): Promise<string> {
+    const clientIds = this.googleClientIds();
+    if (!clientIds.length) {
+      throw new ServiceUnavailableException(
+        'Google sign-in is not configured on this server. Use email or mobile instead.',
+      );
+    }
+    if (!exchange.clientId || !clientIds.includes(exchange.clientId)) {
+      this.logger.warn('Google client rejected');
+      throw new BadRequestException('Google client is not configured on this server');
+    }
+
+    const redirectUris = this.config.get<string[]>('auth.googleRedirectUris') ?? [];
+    if (!exchange.redirectUri || !redirectUris.includes(exchange.redirectUri)) {
+      this.logger.warn('Google redirect rejected');
+      throw new BadRequestException('Google redirect URI is not allowed');
+    }
+    if (!exchange.code) {
+      throw new BadRequestException('A Google authorization code is required');
+    }
+
+    const body = new URLSearchParams({
+      code: exchange.code,
+      client_id: exchange.clientId,
+      grant_type: 'authorization_code',
+      redirect_uri: exchange.redirectUri,
+    });
+    if (exchange.codeVerifier) body.set('code_verifier', exchange.codeVerifier);
+
+    const webClientId = this.config.get<string>('auth.googleWebClientId');
+    if (webClientId && exchange.clientId === webClientId) {
+      const secret = this.config.get<string>('auth.googleWebClientSecret');
+      if (!secret) {
+        throw new ServiceUnavailableException(
+          'Google web sign-in is not configured on this server.',
+        );
+      }
+      body.set('client_secret', secret);
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), TOKEN_EXCHANGE_TIMEOUT_MS);
+    let response: Response;
+    try {
+      response = await fetch(GOOGLE_TOKEN_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString(),
+        signal: controller.signal,
+      });
+    } catch {
+      this.logger.warn('Google token exchange unavailable');
+      throw new ServiceUnavailableException('Google sign-in is temporarily unavailable.');
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    if (!response.ok) {
+      let googleError = 'unknown';
+      try {
+        const errorBody = (await response.json()) as { error?: string };
+        if (errorBody.error) googleError = errorBody.error;
+      } catch {
+        // Best-effort diagnostic only; never log the code or token response.
+      }
+      this.logger.warn(
+        `Google token exchange rejected status=${response.status} error=${googleError}`,
+      );
+      throw new UnauthorizedException('Google sign-in could not be completed.');
+    }
+
+    const tokens = (await response.json()) as { id_token?: string };
+    if (!tokens.id_token) {
+      this.logger.warn('Google token exchange returned no ID token');
+      throw new UnauthorizedException('Google sign-in could not be completed.');
+    }
+    return tokens.id_token;
+  }
+
+  private googleClientIds(): string[] {
+    const configuredIds = this.config.get<string[]>('auth.googleClientIds') ?? [];
+    const legacyId = this.config.get<string>('auth.googleClientId');
+    const webClientId = this.config.get<string>('auth.googleWebClientId');
+    return Array.from(
+      new Set(
+        [webClientId, ...configuredIds, ...(legacyId ? [legacyId] : [])].filter(
+          (id): id is string => Boolean(id),
+        ),
+      ),
+    );
+  }
+
   private async verifyGoogle(
     idToken?: string,
     expectedNonceHash?: string,
   ): Promise<SocialProfile> {
-    const configuredIds = this.config.get<string[]>('auth.googleClientIds') ?? [];
-    const legacyId = this.config.get<string>('auth.googleClientId');
-    const clientIds = Array.from(
-      new Set([...configuredIds, ...(legacyId ? [legacyId] : [])].filter(Boolean)),
-    );
+    const clientIds = this.googleClientIds();
     if (!clientIds.length) {
       throw new ServiceUnavailableException(
         'Google sign-in is not configured on this server. Use email or mobile instead.',

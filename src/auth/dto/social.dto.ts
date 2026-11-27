@@ -18,7 +18,9 @@ export class SocialChallengeDto {
 
 /**
  * The client hands over the provider credential it obtained from the native
- * SDK or the web consent flow; the API verifies it before minting our tokens.
+ * SDK or the web consent flow; the API verifies or exchanges it before minting
+ * our tokens. Google redirect flows send an authorization code instead of an
+ * ID token because the browser cannot safely hold the web client secret.
  */
 export class SocialLoginDto {
   @IsIn(['google', 'apple'])
@@ -29,6 +31,30 @@ export class SocialLoginDto {
   @IsString()
   @MaxLength(4096)
   id_token?: string;
+
+  /** Google authorization code from a redirect flow; exchanged on the server. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(4096)
+  code?: string;
+
+  /** PKCE verifier paired with `code`. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  code_verifier?: string;
+
+  /** Public Google client ID that the authorization code was issued to. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  client_id?: string;
+
+  /** Exact redirect URI used in the authorization request. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  redirect_uri?: string;
 
   /** Display name supplied by Apple on the first authorization only. */
   @IsOptional()

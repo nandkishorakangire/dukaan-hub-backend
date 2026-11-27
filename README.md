@@ -59,6 +59,8 @@ See [`.env.example`](./.env.example) for every variable.
 | `AUTH_EXPOSE_CODES` | Echo verification codes in API responses (default `true` outside production) |
 | `GOOGLE_CLIENT_IDS` | Comma-separated Google ID-token audiences for `/auth/social` (use this for multiple clients) |
 | `GOOGLE_CLIENT_ID` | Single legacy audience, still accepted for backwards compatibility |
+| `GOOGLE_WEB_CLIENT_ID` / `GOOGLE_WEB_CLIENT_SECRET` | Web client and server-only secret used to exchange browser authorization codes |
+| `GOOGLE_REDIRECT_URIS` | Extra allowed redirect URIs for Google code exchange; local/installed defaults are built in |
 | `APPLE_CLIENT_ID` | Apple Services ID used to verify Apple identity tokens |
 | `APPLE_TEAM_ID` / `APPLE_KEY_ID` / `APPLE_PRIVATE_KEY` | Apple developer credentials (reserved for server-side Apple flows) |
 | `SMTP_HOST` / `SMTP_FROM` | Enable SMTP delivery of email verification codes (both required) |

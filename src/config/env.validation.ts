@@ -32,6 +32,11 @@ export const envValidationSchema = Joi.object({
     .pattern(/^[^,]*$/, 'single client ID; use GOOGLE_CLIENT_IDS for multiple')
     .default(''),
   GOOGLE_CLIENT_IDS: Joi.string().allow('').default(''),
+  /** Web client used for browser code exchange; its secret stays server-side. */
+  GOOGLE_WEB_CLIENT_ID: Joi.string().allow('').default(''),
+  GOOGLE_WEB_CLIENT_SECRET: Joi.string().allow('').default(''),
+  /** Extra allowed redirect URIs; common local/installed values are built in. */
+  GOOGLE_REDIRECT_URIS: Joi.string().allow('').default(''),
   APPLE_CLIENT_ID: Joi.string().allow('').default(''),
 
   PASSWORD_PROVIDERS: Joi.string().allow('').default('firebase,local'),
