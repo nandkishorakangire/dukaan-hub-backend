@@ -109,9 +109,11 @@ export class SocialProviderService {
     const claims = await this.verifySignedToken<GoogleClaims>(idToken, 'google');
     const audiences = Array.isArray(claims.aud) ? claims.aud : claims.aud ? [claims.aud] : [];
     if (!audiences.some((audience) => clientIds.includes(audience))) {
+      this.logger.warn('Google audience rejected');
       throw new UnauthorizedException('This Google token was issued for another app');
     }
     if (claims.azp && !clientIds.includes(claims.azp)) {
+      this.logger.warn('Google azp rejected');
       throw new UnauthorizedException('This Google token was issued for another client');
     }
 
@@ -126,6 +128,7 @@ export class SocialProviderService {
       throw new UnauthorizedException('Google did not return a valid identity token');
     }
     if (!claims.nonce || !this.hashMatches(claims.nonce, expectedNonceHash)) {
+      this.logger.warn('Google nonce rejected');
       throw new UnauthorizedException('Google sign-in nonce did not match');
     }
     if (claims.email_verified !== true && claims.email_verified !== 'true') {

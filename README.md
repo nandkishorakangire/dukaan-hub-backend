@@ -57,7 +57,8 @@ See [`.env.example`](./.env.example) for every variable.
 | `JWT_ACCESS_TTL` / `JWT_REFRESH_TTL` | Token lifetimes (`15m`, `7d`) |
 | `OTP_TTL_MINUTES` / `OTP_MAX_ATTEMPTS` / `PASSWORD_RESET_TTL_MINUTES` | Code lifetime and attempt limit |
 | `AUTH_EXPOSE_CODES` | Echo verification codes in API responses (default `true` outside production) |
-| `GOOGLE_CLIENT_ID` | Google OAuth client ID for `/auth/social` |
+| `GOOGLE_CLIENT_IDS` | Comma-separated Google ID-token audiences for `/auth/social` (use this for multiple clients) |
+| `GOOGLE_CLIENT_ID` | Single legacy audience, still accepted for backwards compatibility |
 | `APPLE_CLIENT_ID` | Apple Services ID used to verify Apple identity tokens |
 | `APPLE_TEAM_ID` / `APPLE_KEY_ID` / `APPLE_PRIVATE_KEY` | Apple developer credentials (reserved for server-side Apple flows) |
 | `SMTP_HOST` / `SMTP_FROM` | Enable SMTP delivery of email verification codes (both required) |

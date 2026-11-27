@@ -26,7 +26,11 @@ export const envValidationSchema = Joi.object({
   /** Dedicated key for OTP HMACs; falls back to the access secret when unset. */
   OTP_SECRET: Joi.string().allow('').default(''),
   PASSWORD_RESET_TTL_MINUTES: Joi.number().min(5).max(1440).default(30),
-  GOOGLE_CLIENT_ID: Joi.string().allow('').default(''),
+  /** Single legacy audience; GOOGLE_CLIENT_IDS is the key for multiple values. */
+  GOOGLE_CLIENT_ID: Joi.string()
+    .allow('')
+    .pattern(/^[^,]*$/, 'single client ID; use GOOGLE_CLIENT_IDS for multiple')
+    .default(''),
   GOOGLE_CLIENT_IDS: Joi.string().allow('').default(''),
   APPLE_CLIENT_ID: Joi.string().allow('').default(''),
 

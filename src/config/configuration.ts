@@ -6,7 +6,7 @@ function csv(value: string | undefined): string[] {
 }
 
 /** Deployed web client; always allowed even when CORS_ORIGINS is overridden. */
-const REQUIRED_CORS_ORIGINS = ['https://dukaanhub-seven.vercel.app'];
+const REQUIRED_CORS_ORIGINS = ['https://dukaanhub-web.vercel.app'];
 
 function resolveCorsOrigins(): string[] {
   const configured = (process.env.CORS_ORIGINS ?? '*')
