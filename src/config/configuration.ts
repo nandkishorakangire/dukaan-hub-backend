@@ -5,6 +5,17 @@ function csv(value: string | undefined): string[] {
     .filter(Boolean);
 }
 
+/** Deployed web client; always allowed even when CORS_ORIGINS is overridden. */
+const REQUIRED_CORS_ORIGINS = ['https://dukaanhub-seven.vercel.app'];
+
+function resolveCorsOrigins(): string[] {
+  const configured = (process.env.CORS_ORIGINS ?? '*')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  return Array.from(new Set([...configured, ...REQUIRED_CORS_ORIGINS]));
+}
+
 /** Joi accepts 1/yes/on, so config must normalize the same spellings. */
 function bool(value: string | boolean | undefined, fallback = false): boolean {
   if (value === undefined || value === '') return fallback;
@@ -147,10 +158,7 @@ export default (): AppConfig => ({
   nodeEnv: process.env.NODE_ENV ?? 'development',
   port: Number(process.env.PORT ?? 4000),
   databaseUrl: process.env.DATABASE_URL ?? '',
-  corsOrigins: (process.env.CORS_ORIGINS ?? '*')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean),
+  corsOrigins: resolveCorsOrigins(),
   publicBaseUrl: (process.env.PUBLIC_BASE_URL ?? 'http://localhost:4000').replace(/\/$/, ''),
   uploadDir: process.env.UPLOAD_DIR ?? 'uploads',
   maxUploadMb: Number(process.env.MAX_UPLOAD_MB ?? 5),
