@@ -19,6 +19,7 @@ export class AuthController {
 
   @Public()
   @Post('register')
+  @HttpCode(200)
   @ApiOperation({ summary: 'Create a buyer account and return tokens' })
   register(@Body() dto: RegisterDto) {
     return this.auth.register(dto);

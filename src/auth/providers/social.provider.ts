@@ -39,6 +39,7 @@ type AppleClaims = {
   exp?: number;
   sub?: string;
   email?: string;
+  email_verified?: boolean | string;
   nonce?: string;
 };
 
@@ -59,6 +60,8 @@ type GoogleClaims = {
 const APPLE_JWKS_URL = 'https://appleid.apple.com/auth/keys';
 const GOOGLE_JWKS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
 const GOOGLE_ISSUERS = new Set(['accounts.google.com', 'https://accounts.google.com']);
+/** Node's crypto.verify expects an OpenSSL digest name, not the JWS alg label. */
+const RSA_SHA256 = 'RSA-SHA256';
 
 /** The app only supplies provider credentials; this service performs all verification. */
 @Injectable()
@@ -154,6 +157,7 @@ export class SocialProviderService {
       );
     }
     if (!idToken) throw new BadRequestException('An Apple identity token is required');
+    if (!nonce) throw new BadRequestException('An Apple sign-in nonce is required');
 
     const claims = await this.verifySignedToken<AppleClaims>(idToken, 'apple');
     const now = Math.floor(Date.now() / 1000);
@@ -167,13 +171,16 @@ export class SocialProviderService {
       throw new UnauthorizedException('Apple did not return a valid identity token');
     }
 
-    if (nonce && !this.appleNonceMatches(claims, nonce)) {
+    if (!this.appleNonceMatches(claims, nonce)) {
       throw new UnauthorizedException('Apple sign-in nonce does not match');
     }
 
     // Apple only returns email on first authorization; returning users are
     // resolved by `sub` in AuthService.
     const email = claims.email?.toLowerCase().trim();
+    if (email && claims.email_verified !== true && claims.email_verified !== 'true') {
+      throw new UnauthorizedException('This Apple email is not verified');
+    }
     return {
       provider: 'apple',
       subject: claims.sub,
@@ -184,8 +191,10 @@ export class SocialProviderService {
   }
 
   private appleNonceMatches(claims: AppleClaims, rawNonce: string): boolean {
-    const expected = createHash('sha256').update(rawNonce).digest('base64url');
-    return claims.nonce === expected;
+    if (!claims.nonce) return false;
+    const expected = createHash('sha256').update(rawNonce).digest();
+    const actual = Buffer.from(claims.nonce, 'base64url');
+    return expected.length === actual.length && timingSafeEqual(expected, actual);
   }
 
   /** Compares a provider nonce claim with the stored SHA-256 hex digest. */
@@ -195,14 +204,14 @@ export class SocialProviderService {
     return actual.length === expected.length && timingSafeEqual(actual, expected);
   }
 
-  /** Verifies RS256 signatures against a cached JWKS; refreshes once on unknown kids. */
+  /** Verifies RS256 signatures against a cached JWKS; refreshes on unknown/stale keys. */
   private async verifySignedToken<T>(
     idToken: string,
     provider: 'google' | 'apple',
   ): Promise<T> {
     const segments = idToken.split('.');
     if (segments.length !== 3) {
-      throw new UnauthorizedException(`${this.label(provider)} could not verify this sign-in`);
+      throw this.verificationFailure(provider, 'malformed-token');
     }
 
     let header: { alg?: string; kid?: string };
@@ -210,34 +219,43 @@ export class SocialProviderService {
     try {
       header = JSON.parse(Buffer.from(segments[0], 'base64url').toString('utf8')) as typeof header;
       claims = JSON.parse(Buffer.from(segments[1], 'base64url').toString('utf8')) as T;
-    } catch {
-      throw new UnauthorizedException(`${this.label(provider)} could not verify this sign-in`);
+    } catch (error) {
+      throw this.verificationFailure(provider, 'unreadable-token', error);
     }
     if (header.alg !== 'RS256' || !header.kid) {
-      throw new UnauthorizedException(`${this.label(provider)} could not verify this sign-in`);
+      throw this.verificationFailure(provider, 'unsupported-header');
     }
+
+    const signedData = Buffer.from(`${segments[0]}.${segments[1]}`);
+    const signature = Buffer.from(segments[2], 'base64url');
+    const verifyWithKey = (jwk?: Jwk): boolean => {
+      if (!jwk?.n || !jwk?.e) return false;
+      try {
+        const publicKey = createPublicKey({ key: jwk as JsonWebKey, format: 'jwk' });
+        return verifySignature(RSA_SHA256, signedData, publicKey, signature);
+      } catch (error) {
+        this.logger.warn(
+          `${this.label(provider)} signature check failed: ${this.describe(error)}`,
+        );
+        return false;
+      }
+    };
 
     let jwk = (await this.jwks(provider)).find((key) => key.kid === header.kid);
     if (!jwk?.n || !jwk?.e) {
       jwk = (await this.jwks(provider, true)).find((key) => key.kid === header.kid);
     }
     if (!jwk?.n || !jwk?.e) {
-      throw new UnauthorizedException(`${this.label(provider)} could not verify this sign-in`);
+      throw this.verificationFailure(provider, 'key-not-found');
     }
 
-    try {
-      const publicKey = createPublicKey({ key: jwk as JsonWebKey, format: 'jwk' });
-      const valid = verifySignature(
-        'RS256',
-        Buffer.from(`${segments[0]}.${segments[1]}`),
-        publicKey,
-        Buffer.from(segments[2], 'base64url'),
-      );
-      if (!valid) throw new Error('Invalid signature');
-    } catch {
-      throw new UnauthorizedException(`${this.label(provider)} could not verify this sign-in`);
-    }
-    return claims;
+    if (verifyWithKey(jwk)) return claims;
+
+    // A cached key can be stale after provider rotation. Refresh once more before failing.
+    const refreshed = (await this.jwks(provider, true)).find((key) => key.kid === header.kid);
+    if (refreshed && refreshed !== jwk && verifyWithKey(refreshed)) return claims;
+
+    throw this.verificationFailure(provider, 'invalid-signature');
   }
 
   private async jwks(provider: 'google' | 'apple', force = false): Promise<Jwk[]> {
@@ -265,6 +283,20 @@ export class SocialProviderService {
       this.logger.warn(`Could not fetch ${this.label(provider)} JWKS: ${this.describe(error)}`);
       return cached ?? [];
     }
+  }
+
+  /** Logs the failing stage without exposing the credential, then returns the public error. */
+  private verificationFailure(
+    provider: 'google' | 'apple',
+    stage: string,
+    error?: unknown,
+  ): UnauthorizedException {
+    const detail = error === undefined ? '' : `: ${this.describe(error)}`;
+    this.logger.warn(`${this.label(provider)} sign-in verification failed at ${stage}${detail}`);
+    const publicStage = process.env.NODE_ENV === 'production' ? '' : ` (${stage})`;
+    return new UnauthorizedException(
+      `${this.label(provider)} could not verify this sign-in${publicStage}`,
+    );
   }
 
   private label(provider: 'google' | 'apple'): string {

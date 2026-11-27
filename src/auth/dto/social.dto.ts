@@ -1,4 +1,12 @@
-import { IsIn, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import {
+  IsIn,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+  MinLength,
+  ValidateIf,
+} from 'class-validator';
 
 export type SocialProvider = 'google' | 'apple';
 
@@ -6,13 +14,6 @@ export type SocialProvider = 'google' | 'apple';
 export class SocialChallengeDto {
   @IsIn(['google'])
   provider: 'google';
-}
-
-export class SocialChallengeResponseDto {
-  challenge_id: string;
-  /** SHA-256 hex string accepted as-is by the native SDK and the web flow. */
-  nonce: string;
-  expires_in: number;
 }
 
 /**
@@ -35,14 +36,15 @@ export class SocialLoginDto {
   @MaxLength(80)
   full_name?: string;
 
-  /** Apple raw nonce; Google uses the one-time challenge instead. */
-  @IsOptional()
+  /** Apple raw nonce; required because replayed ID tokens must not be accepted. */
+  @ValidateIf((dto: SocialLoginDto) => dto.provider === 'apple')
   @IsString()
+  @MinLength(1)
   @MaxLength(256)
   nonce?: string;
 
   /** Required for Google: id of the one-time challenge issued by this server. */
-  @IsOptional()
+  @ValidateIf((dto: SocialLoginDto) => dto.provider === 'google')
   @IsUUID()
   challenge_id?: string;
 }

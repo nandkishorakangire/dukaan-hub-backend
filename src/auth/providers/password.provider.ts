@@ -6,8 +6,6 @@ import { FirebaseAdminProviderService } from './firebase-admin.provider';
 
 export type PasswordCheckResult = {
   valid: boolean;
-  /** Set when Firebase verified the password and the UID may be bound/backfilled. */
-  firebaseUid?: string;
 };
 
 const FIREBASE_AUTH_BASE = 'https://identitytoolkit.googleapis.com/v1/accounts';
@@ -33,12 +31,11 @@ export class PasswordProviderService {
     return bcrypt.hash(password, 12);
   }
 
-  /** Creates the Firebase identity when possible; local bcrypt is always stored as fallback. */
-  async register(
-    email: string,
-    password: string,
-  ): Promise<{ passwordHash: string; firebaseUid?: string }> {
-    const firebaseUid = await this.firebaseAdmin.createVerifiedUser(email, password);
+  /** Creates the Firebase identity when configured; local bcrypt is always stored as fallback. */
+  async register(email: string, password: string): Promise<{ passwordHash: string; firebaseUid?: string }> {
+    const firebaseUid = this.providers().includes('firebase')
+      ? await this.firebaseAdmin.createVerifiedUser(email, password)
+      : undefined;
     return {
       passwordHash: await this.hash(password),
       ...(firebaseUid ? { firebaseUid } : {}),
@@ -55,11 +52,11 @@ export class PasswordProviderService {
       if (provider === 'firebase') {
         if (!this.firebaseAdmin.isConfigured()) continue;
         const identity = await this.verifyFirebase(email, password);
-        // A Firebase identity for a known email is only trusted when it is the
-        // UID already bound to this local account and its email is verified.
+        // A Firebase identity is only trusted when its UID is already bound to
+        // this local account; never bind a newly discovered UID from a password match.
         if (!identity?.emailVerified) continue;
-        if (boundUid && identity.uid !== boundUid) continue;
-        return { valid: true, firebaseUid: identity.uid };
+        if (!boundUid || identity.uid !== boundUid) continue;
+        return { valid: true };
       }
       if (provider === 'local' && (await bcrypt.compare(password, storedHash))) {
         return { valid: true };

@@ -2,12 +2,6 @@ import { IsEmail, IsOptional, IsString, Length, Matches, MaxLength, MinLength } 
 import { Transform } from 'class-transformer';
 
 export class RegisterDto {
-  /** Legacy display name; new clients should send the individual name parts. */
-  @IsOptional()
-  @IsString()
-  @Length(2, 80)
-  name?: string;
-
   @IsString()
   @Length(2, 40)
   first_name: string;

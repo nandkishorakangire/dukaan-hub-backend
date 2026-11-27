@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -110,6 +111,13 @@ export class AuthService {
     const existing = await this.users.findByEmail(email);
     if (existing) throw new ConflictException('An account with this email already exists');
 
+    if (phone) {
+      const owner = await this.users.findByPhone(phone);
+      if (owner) {
+        throw new ConflictException('This mobile number is linked to another account');
+      }
+    }
+
     const { passwordHash, firebaseUid } = await this.passwords.register(email, dto.password);
     const user = await this.users.create({
       name: composeName({
@@ -143,9 +151,6 @@ export class AuthService {
       user.firebase_uid,
     );
     if (!passwordCheck.valid) throw new UnauthorizedException('Invalid email or password');
-    if (passwordCheck.firebaseUid && !user.firebase_uid) {
-      await this.users.setFirebaseUid(user.id, passwordCheck.firebaseUid);
-    }
 
     const publicUser = await this.users.getById(user.id);
     return { user: publicUser, ...(await this.issueTokens(publicUser)) };
@@ -171,15 +176,21 @@ export class AuthService {
     if (!record || record.revoked_at || record.expires_at.getTime() <= Date.now()) {
       throw new UnauthorizedException('Refresh token has been revoked');
     }
+    if (record.user_id !== payload.sub) {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
 
     const user = await this.users.findById(payload.sub);
     if (!user) throw new UnauthorizedException('Account no longer exists');
 
-    // Rotate: the old token can only be used once.
-    await this.prisma.refreshToken.update({
-      where: { id: record.id },
+    // Rotate atomically: only one caller may claim a given refresh token.
+    const claimed = await this.prisma.refreshToken.updateMany({
+      where: { id: record.id, revoked_at: null },
       data: { revoked_at: new Date() },
     });
+    if (claimed.count !== 1) {
+      throw new UnauthorizedException('Refresh token has been revoked');
+    }
 
     return { user, ...(await this.issueTokens(user)) };
   }
@@ -228,30 +239,44 @@ export class AuthService {
     }
     const purpose = dto.purpose ?? 'signin';
     const expiresIn = this.otpTtlSeconds();
-    const code = this.newOtpCode();
-    const delivery = await this.notifications.sendSmsCode(phone, code);
+    // Firebase owns SMS delivery and verification in this mode; sending a second
+    // server code would confuse the user and cost an extra message.
+    const firebaseClient = !dto.force_sms && this.phoneOtp.firebaseClientEnabled();
 
     // Only the freshest code should work; clear anything still pending.
     await this.prisma.otpCode.deleteMany({
       where: { phone, purpose, consumed_at: null },
     });
-    await this.prisma.otpCode.create({
-      data: {
-        phone,
-        purpose,
-        code_hash: this.hashOtp(phone, purpose, code),
-        expires_at: new Date(Date.now() + expiresIn * 1000),
-        ...(delivery?.provider ? { provider: delivery.provider } : {}),
-        ...(delivery?.providerReference ? { provider_reference: delivery.providerReference } : {}),
-      } as never,
-    });
+
+    let code: string | undefined;
+    if (!firebaseClient) {
+      code = this.newOtpCode();
+      const delivery = await this.notifications.sendSmsCode(phone, code);
+      if (!delivery.delivered && !this.exposeCodes()) {
+        throw new ServiceUnavailableException(
+          'We could not send a code right now. Please try again shortly.',
+        );
+      }
+      await this.prisma.otpCode.create({
+        data: {
+          phone,
+          purpose,
+          code_hash: this.hashOtp(phone, purpose, code),
+          expires_at: new Date(Date.now() + expiresIn * 1000),
+          ...(delivery.provider ? { provider: delivery.provider } : {}),
+          ...(delivery.providerReference
+            ? { provider_reference: delivery.providerReference }
+            : {}),
+        } as never,
+      });
+    }
 
     return {
       phone,
       purpose,
       expires_in: expiresIn,
-      firebase_client: this.phoneOtp.firebaseClientEnabled(),
-      ...(this.exposeCodes() ? { code } : {}),
+      firebase_client: firebaseClient,
+      ...(code && this.exposeCodes() ? { code } : {}),
     };
   }
 
@@ -261,7 +286,13 @@ export class AuthService {
     code?: string,
     firebaseIdToken?: string,
   ): Promise<void> {
+    if (code && firebaseIdToken) {
+      throw new BadRequestException('Provide either a code or a Firebase token, not both');
+    }
     if (firebaseIdToken) {
+      if (!this.firebaseAdmin.isConfigured()) {
+        throw new UnauthorizedException('Firebase phone verification is not configured');
+      }
       const identity = await this.firebaseAdmin.verifyIdToken(firebaseIdToken);
       const identityPhone = identity?.phoneNumber
         ? normalizePhone(identity.phoneNumber)
@@ -280,17 +311,17 @@ export class AuthService {
     const name = dto.name?.trim();
     await this.verifyPhoneCredential(phone, 'signin', dto.code, dto.firebase_id_token);
 
-    let user = await this.users.findByPhone(phone);
+    let user: PublicUser | null = await this.users.findByPhone(phone);
     let created = false;
 
     if (!user) {
-      await this.users.create({
+      const createdUser = await this.users.create({
         name: name || `Shopper ${phone.slice(-4)}`,
         email: phoneAccountEmail(phone),
         phone,
         password_hash: null,
       });
-      user = await this.users.findByPhone(phone);
+      user = await this.users.getById(createdUser.id);
       created = true;
     } else if (name && isPlaceholderName(user.name)) {
       await this.users.update(user.id, { name });
@@ -333,6 +364,11 @@ export class AuthService {
       await this.notifications.sendEmailCode(target, code, dto.purpose);
     } else {
       delivery = await this.notifications.sendSmsCode(target, code);
+      if (!delivery.delivered && !this.exposeCodes()) {
+        throw new ServiceUnavailableException(
+          'We could not send a code right now. Please try again shortly.',
+        );
+      }
     }
 
     await this.prisma.otpCode.deleteMany({ where: { phone: target, purpose, consumed_at: null } });
@@ -380,56 +416,61 @@ export class AuthService {
   /* Password reset                                                      */
   /* ------------------------------------------------------------------ */
 
+  /**
+   * Always answers the same way: a valid email either receives a reset message
+   * or silently does nothing. This avoids revealing which addresses are registered.
+   */
   async forgotPassword(dto: ForgotPasswordDto) {
     const email = dto.email.toLowerCase().trim();
+    const expiresIn = this.resetTtlSeconds();
     const user = await this.users.findByEmail(email);
-    if (!user) throw new NotFoundException('No account found with this email');
-    if (!user.password_hash) {
-      throw new BadRequestException(
-        'This account signs in with a mobile number or a social provider, so it has no password to reset',
+    const eligible = Boolean(user?.password_hash);
+
+    let code: string | undefined;
+    let resetToken: string | undefined;
+    if (user && eligible) {
+      code = this.newOtpCode();
+      const expiresAt = new Date(Date.now() + expiresIn * 1000);
+
+      await this.prisma.otpCode.deleteMany({
+        where: { phone: email, purpose: 'reset', consumed_at: null },
+      });
+      await this.prisma.otpCode.create({
+        data: {
+          phone: email,
+          purpose: 'reset',
+          code_hash: this.hashOtp(email, 'reset', code),
+          expires_at: expiresAt,
+        },
+      });
+
+      resetToken = randomBytes(32).toString('hex');
+      await this.prisma.passwordResetToken.updateMany({
+        where: { user_id: user.id, used_at: null },
+        data: { used_at: new Date() },
+      });
+      await this.prisma.passwordResetToken.create({
+        data: {
+          user_id: user.id,
+          token_hash: this.hashToken(resetToken),
+          expires_at: expiresAt,
+        },
+      });
+
+      await this.notifications.sendPasswordResetEmail(
+        email,
+        code,
+        resetToken,
+        Math.floor(expiresIn / 60),
       );
     }
-
-    const expiresIn = this.resetTtlSeconds();
-    const code = this.newOtpCode();
-    const expiresAt = new Date(Date.now() + expiresIn * 1000);
-
-    await this.prisma.otpCode.deleteMany({
-      where: { phone: email, purpose: 'reset', consumed_at: null },
-    });
-    await this.prisma.otpCode.create({
-      data: {
-        phone: email,
-        purpose: 'reset',
-        code_hash: this.hashOtp(email, 'reset', code),
-        expires_at: expiresAt,
-      },
-    });
-
-    const resetToken = randomBytes(32).toString('hex');
-    await this.prisma.passwordResetToken.updateMany({
-      where: { user_id: user.id, used_at: null },
-      data: { used_at: new Date() },
-    });
-    await this.prisma.passwordResetToken.create({
-      data: {
-        user_id: user.id,
-        token_hash: this.hashToken(resetToken),
-        expires_at: expiresAt,
-      },
-    });
-
-    await this.notifications.sendPasswordResetEmail(
-      email,
-      code,
-      resetToken,
-      Math.floor(expiresIn / 60),
-    );
 
     return {
       success: true,
       expires_in: expiresIn,
-      ...(this.exposeCodes() ? { code, reset_token: resetToken } : {}),
+      ...(eligible && code && resetToken && this.exposeCodes()
+        ? { code, reset_token: resetToken }
+        : {}),
     };
   }
 
@@ -443,10 +484,13 @@ export class AuthService {
       if (!record || record.used_at || record.expires_at.getTime() <= Date.now()) {
         throw new BadRequestException('This reset link has expired. Request a new one.');
       }
-      await this.prisma.passwordResetToken.update({
-        where: { id: record.id },
+      const claimed = await this.prisma.passwordResetToken.updateMany({
+        where: { id: record.id, used_at: null, expires_at: { gt: new Date() } },
         data: { used_at: new Date() },
       });
+      if (claimed.count !== 1) {
+        throw new BadRequestException('This reset link has expired. Request a new one.');
+      }
       userId = record.user_id;
     } else {
       if (!dto.email || !dto.code) {
@@ -508,28 +552,32 @@ export class AuthService {
     };
   }
 
-  /** Atomically consumes a challenge so a nonce cannot be replayed. */
-  private async consumeSocialChallenge(challengeId: string, provider: string): Promise<string> {
-    const now = new Date();
-    const claimed = await this.prisma.socialAuthChallenge.updateMany({
-      where: { id: challengeId, provider, consumed_at: null, expires_at: { gt: now } },
-      data: { consumed_at: now },
-    });
-    if (claimed.count !== 1) {
-      throw new BadRequestException('Google sign-in expired. Try again.');
-    }
-    const challenge = await this.prisma.socialAuthChallenge.findUnique({
-      where: { id: challengeId },
+  /** Reads an unused challenge without burning it; verification may still fail. */
+  private async peekSocialChallenge(challengeId: string, provider: string): Promise<string> {
+    if (!challengeId) throw new BadRequestException('A Google sign-in challenge is required');
+    const challenge = await this.prisma.socialAuthChallenge.findFirst({
+      where: { id: challengeId, provider, consumed_at: null, expires_at: { gt: new Date() } },
       select: { nonce_hash: true },
     });
     if (!challenge) throw new BadRequestException('Google sign-in expired. Try again.');
     return challenge.nonce_hash;
   }
 
+  /** Claims the challenge only after the provider credential has been verified. */
+  private async claimSocialChallenge(challengeId: string, provider: string): Promise<void> {
+    const claimed = await this.prisma.socialAuthChallenge.updateMany({
+      where: { id: challengeId, provider, consumed_at: null, expires_at: { gt: new Date() } },
+      data: { consumed_at: new Date() },
+    });
+    if (claimed.count !== 1) {
+      throw new BadRequestException('Google sign-in expired. Try again.');
+    }
+  }
+
   async socialLogin(dto: SocialLoginDto): Promise<OtpAuthResponse> {
     const expectedGoogleNonceHash =
       dto.provider === 'google'
-        ? await this.consumeSocialChallenge(dto.challenge_id ?? '', 'google')
+        ? await this.peekSocialChallenge(dto.challenge_id ?? '', 'google')
         : undefined;
 
     const profile = await this.social.verify(
@@ -541,6 +589,10 @@ export class AuthService {
       } satisfies SocialCredential,
       expectedGoogleNonceHash,
     );
+
+    if (dto.provider === 'google' && dto.challenge_id) {
+      await this.claimSocialChallenge(dto.challenge_id, 'google');
+    }
 
     let user = await this.users.findByOAuth(profile.provider, profile.subject);
     let created = false;
@@ -591,8 +643,9 @@ export class AuthService {
   /* ------------------------------------------------------------------ */
 
   private async consumeOtp(target: string, purpose: OtpPurpose, code: string): Promise<void> {
+    const now = new Date();
     const record = await this.prisma.otpCode.findFirst({
-      where: { phone: target, purpose, consumed_at: null, expires_at: { gt: new Date() } },
+      where: { phone: target, purpose, consumed_at: null, expires_at: { gt: now } },
       orderBy: { created_at: 'desc' },
     });
     if (!record) {
@@ -604,18 +657,29 @@ export class AuthService {
       throw new ForbiddenException('Too many incorrect attempts. Request a new code.');
     }
 
-    if (!this.safeEqual(record.code_hash, this.hashOtp(target, purpose, code))) {
-      await this.prisma.otpCode.update({
-        where: { id: record.id },
-        data: { attempts: { increment: 1 } },
+    if (this.safeEqual(record.code_hash, this.hashOtp(target, purpose, code))) {
+      // Conditional claim: a concurrent verifier cannot consume the same code.
+      const claimed = await this.prisma.otpCode.updateMany({
+        where: { id: record.id, consumed_at: null, expires_at: { gt: now } },
+        data: { consumed_at: now, attempts: { increment: 1 } },
       });
-      throw new BadRequestException('That code is not correct');
+      if (claimed.count !== 1) {
+        throw new BadRequestException('That code was already used. Request a new one.');
+      }
+      return;
     }
 
-    await this.prisma.otpCode.update({
-      where: { id: record.id },
-      data: { consumed_at: new Date(), attempts: { increment: 1 } },
+    const attempted = await this.prisma.otpCode.updateMany({
+      where: { id: record.id, consumed_at: null },
+      data: { attempts: { increment: 1 } },
     });
+    if (attempted.count !== 1) {
+      throw new BadRequestException('That code has expired. Request a new one.');
+    }
+    if (record.attempts + 1 >= maxAttempts) {
+      throw new ForbiddenException('Too many incorrect attempts. Request a new code.');
+    }
+    throw new BadRequestException('That code is not correct');
   }
 
   private verificationTarget(channel: VerificationChannel, target: string): string {
@@ -638,6 +702,9 @@ export class AuthService {
     channel: VerificationChannel,
     purpose: VerificationPurpose,
   ): `verify:${VerificationChannel}:${VerificationPurpose}` {
+    if (channel === 'phone' && purpose !== 'signup') {
+      throw new BadRequestException('Phone verification is only available for sign-up');
+    }
     return `verify:${channel}:${purpose}`;
   }
 
@@ -646,7 +713,8 @@ export class AuthService {
   }
 
   private hashOtp(target: string, purpose: OtpPurpose, code: string): string {
-    const secret = this.config.getOrThrow<string>('jwt.accessSecret');
+    const secret =
+      this.config.get<string>('auth.otpSecret') || this.config.getOrThrow<string>('jwt.accessSecret');
     return createHmac('sha256', secret).update(`${purpose}:${target}:${code}`).digest('hex');
   }
 

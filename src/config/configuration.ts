@@ -69,24 +69,20 @@ export interface AppConfig {
   auth: {
     otpTtlMinutes: number;
     otpMaxAttempts: number;
-    /** Local builds echo the OTP/reset token back so no SMS/email gateway is needed. */
+    /** Separate from the JWT secret so key rotation does not invalidate live codes. */
+    otpSecret: string;
+    /** Only local/test builds may echo the OTP/reset token back to the client. */
     exposeCodes: boolean;
     resetTtlMinutes: number;
     googleClientId: string;
     /** All accepted Google OAuth audiences (Web, Android, iOS). */
     googleClientIds: string[];
-    facebookAppId: string;
-    facebookAppSecret: string;
     appleClientId: string;
-    appleTeamId: string;
-    appleKeyId: string;
-    applePrivateKey: string;
     /** Comma-separated adapter order; each adapter falls back to the next on failure. */
     passwordProviders: string;
     phoneOtpProviders: string;
     firebaseWebApiKey: string;
     firebaseServiceAccountJson: string;
-    firebaseRecaptchaToken: string;
     phoneEmailUrl: string;
     phoneEmailApiKey: string;
     phoneEmailClientId: string;
@@ -180,24 +176,17 @@ export default (): AppConfig => ({
   auth: {
     otpTtlMinutes: Number(process.env.OTP_TTL_MINUTES ?? 10),
     otpMaxAttempts: Number(process.env.OTP_MAX_ATTEMPTS ?? 5),
-    exposeCodes: bool(
-      process.env.AUTH_EXPOSE_CODES,
-      (process.env.NODE_ENV ?? 'development') !== 'production',
-    ),
+    otpSecret: process.env.OTP_SECRET ?? '',
+    exposeCodes:
+      bool(process.env.AUTH_EXPOSE_CODES, false) && process.env.NODE_ENV !== 'production',
     resetTtlMinutes: Number(process.env.PASSWORD_RESET_TTL_MINUTES ?? 30),
     googleClientId: process.env.GOOGLE_CLIENT_ID ?? '',
     googleClientIds: csv(process.env.GOOGLE_CLIENT_IDS),
-    facebookAppId: process.env.FACEBOOK_APP_ID ?? '',
-    facebookAppSecret: process.env.FACEBOOK_APP_SECRET ?? '',
     appleClientId: process.env.APPLE_CLIENT_ID ?? '',
-    appleTeamId: process.env.APPLE_TEAM_ID ?? '',
-    appleKeyId: process.env.APPLE_KEY_ID ?? '',
-    applePrivateKey: process.env.APPLE_PRIVATE_KEY ?? '',
     passwordProviders: process.env.PASSWORD_PROVIDERS ?? 'firebase,local',
     phoneOtpProviders: process.env.PHONE_OTP_PROVIDERS ?? 'firebase,phone.email,fast2sms',
     firebaseWebApiKey: process.env.FIREBASE_WEB_API_KEY ?? '',
     firebaseServiceAccountJson: process.env.FIREBASE_SERVICE_ACCOUNT_JSON ?? '',
-    firebaseRecaptchaToken: process.env.FIREBASE_RECAPTCHA_TOKEN ?? '',
     phoneEmailUrl: process.env.PHONE_EMAIL_OTP_URL ?? '',
     phoneEmailApiKey: process.env.PHONE_EMAIL_API_KEY ?? '',
     phoneEmailClientId: process.env.PHONE_EMAIL_CLIENT_ID ?? '',

@@ -14,17 +14,21 @@ export const envValidationSchema = Joi.object({
 
   OTP_TTL_MINUTES: Joi.number().min(1).max(60).default(10),
   OTP_MAX_ATTEMPTS: Joi.number().min(1).max(10).default(5),
-  /** Returns the OTP/reset token in the response so a local build can test the flow. */
-  AUTH_EXPOSE_CODES: Joi.boolean().optional(),
+  /**
+   * Returns the OTP/reset token in the response so a local build can test the flow.
+   * Never allowed in production; defaults to false so a misconfigured deploy stays safe.
+   */
+  AUTH_EXPOSE_CODES: Joi.boolean().when('NODE_ENV', {
+    is: 'production',
+    then: Joi.boolean().valid(false),
+    otherwise: Joi.boolean().default(false),
+  }),
+  /** Dedicated key for OTP HMACs; falls back to the access secret when unset. */
+  OTP_SECRET: Joi.string().allow('').default(''),
   PASSWORD_RESET_TTL_MINUTES: Joi.number().min(5).max(1440).default(30),
   GOOGLE_CLIENT_ID: Joi.string().allow('').default(''),
   GOOGLE_CLIENT_IDS: Joi.string().allow('').default(''),
-  FACEBOOK_APP_ID: Joi.string().allow('').default(''),
-  FACEBOOK_APP_SECRET: Joi.string().allow('').default(''),
   APPLE_CLIENT_ID: Joi.string().allow('').default(''),
-  APPLE_TEAM_ID: Joi.string().allow('').default(''),
-  APPLE_KEY_ID: Joi.string().allow('').default(''),
-  APPLE_PRIVATE_KEY: Joi.string().allow('').default(''),
 
   PASSWORD_PROVIDERS: Joi.string().allow('').default('firebase,local'),
   EMAIL_PROVIDERS: Joi.string().allow('').default('resend,bravo,smtp'),

@@ -1,15 +1,20 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { FirebaseAdminProviderService } from './firebase-admin.provider';
 
 export type PhoneOtpDelivery = {
+  /** False when no configured sender actually accepted the message. */
+  delivered: boolean;
   /** Provider reference needed to verify a code later (Firebase `sessionInfo`). */
   provider?: string;
   providerReference?: string;
 };
 
+type ProviderDelivery = Omit<PhoneOtpDelivery, 'delivered' | 'provider'>;
+
 type PhoneOtpProvider = {
   name: string;
-  send: (phone: string, code: string) => Promise<PhoneOtpDelivery | undefined>;
+  send: (phone: string, code: string) => Promise<ProviderDelivery | undefined>;
 };
 
 /**
@@ -20,7 +25,10 @@ type PhoneOtpProvider = {
 export class PhoneOtpProviderService {
   private readonly logger = new Logger(PhoneOtpProviderService.name);
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    private readonly firebaseAdmin: FirebaseAdminProviderService,
+  ) {}
 
   private providerNames(): string[] {
     const providers = (this.config.get<string>('auth.phoneOtpProviders') ?? '')
@@ -30,11 +38,16 @@ export class PhoneOtpProviderService {
     return providers.length ? providers : ['fast2sms'];
   }
 
-  /** Tells the app to use Firebase's native phone SDK instead of a server-sent code. */
+  /**
+   * Tells the app to use Firebase's phone SDK instead of a server-sent code.
+   * The server must also be able to verify the resulting ID token, otherwise
+   * advertising the client flow would strand the user with an unverifiable code.
+   */
   firebaseClientEnabled(): boolean {
     return (
       this.providerNames().includes('firebase') &&
-      Boolean(this.config.get<string>('auth.firebaseWebApiKey'))
+      Boolean(this.config.get<string>('auth.firebaseWebApiKey')) &&
+      this.firebaseAdmin.isConfigured()
     );
   }
 
@@ -44,13 +57,13 @@ export class PhoneOtpProviderService {
       if (!provider) continue;
       try {
         const delivery = await provider.send(phone, code);
-        if (delivery) return { provider: provider.name, ...delivery };
+        if (delivery) return { delivered: true, provider: provider.name, ...delivery };
         this.logger.warn(`Phone OTP provider ${provider.name} declined the request`);
       } catch (error) {
         this.logger.warn(`Phone OTP provider ${provider.name} failed: ${this.describe(error)}`);
       }
     }
-    return {};
+    return { delivered: false };
   }
 
   private provider(name: string): PhoneOtpProvider | null {
@@ -64,7 +77,7 @@ export class PhoneOtpProviderService {
   }
 
   /** Phone.Email does not publish a custom-code SMS API; use a configured HTTP endpoint. */
-  private async sendPhoneEmail(phone: string, code: string): Promise<PhoneOtpDelivery | undefined> {
+  private async sendPhoneEmail(phone: string, code: string): Promise<ProviderDelivery | undefined> {
     const url = this.config.get<string>('auth.phoneEmailUrl');
     if (!url) return undefined;
 
@@ -85,7 +98,7 @@ export class PhoneOtpProviderService {
     return {};
   }
 
-  private async sendFast2Sms(phone: string, code: string): Promise<PhoneOtpDelivery | undefined> {
+  private async sendFast2Sms(phone: string, code: string): Promise<ProviderDelivery | undefined> {
     const apiKey = this.config.get<string>('notifications.fast2smsApiKey');
     if (!apiKey) return undefined;
 

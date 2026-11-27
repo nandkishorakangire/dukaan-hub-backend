@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsIn,
   IsOptional,
   IsString,
@@ -22,6 +23,11 @@ export class RequestOtpDto {
   @IsOptional()
   @IsIn(['signin', 'profile'])
   purpose?: OtpPurpose;
+
+  /** Client could not start Firebase phone auth; use a server-sent SMS code. */
+  @IsOptional()
+  @IsBoolean()
+  force_sms?: boolean;
 }
 
 export class VerifyOtpDto {
@@ -36,7 +42,7 @@ export class VerifyOtpDto {
   code: string;
 
   /** Firebase client SDK ID token from a completed phone sign-in. */
-  @ValidateIf((object: VerifyOtpDto) => !object.code)
+  @IsOptional()
   @IsString()
   @MinLength(100)
   @MaxLength(4096)
@@ -60,7 +66,7 @@ export class LinkPhoneDto {
   @Matches(/^\d{6}$/, { message: 'code must be six digits' })
   code: string;
 
-  @ValidateIf((object: LinkPhoneDto) => !object.code)
+  @IsOptional()
   @IsString()
   @MinLength(100)
   @MaxLength(4096)
