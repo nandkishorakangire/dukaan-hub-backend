@@ -4,7 +4,8 @@ coverage/
 .env
 .env.*.local
 !.env.example
-uploads/
+# Runtime uploads at the repo root only (not the src/uploads NestJS module)
+/uploads/
 
 # Next.js dashboard build artifacts (source lives in monitor-ui/)
 monitor-ui/.next/
