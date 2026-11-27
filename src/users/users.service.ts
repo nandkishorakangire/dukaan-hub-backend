@@ -23,6 +23,7 @@ type CreateUserInput = {
   email: string;
   /** Absent for phone-only and social accounts. */
   password_hash?: string | null;
+  firebase_uid?: string | null;
   phone?: string | null;
   avatar_url?: string | null;
   oauth_provider?: string | null;
@@ -80,6 +81,7 @@ export class UsersService {
         last_name: parts.last_name?.trim() || null,
         email: data.email.toLowerCase().trim(),
         password_hash: data.password_hash ?? null,
+        firebase_uid: data.firebase_uid ?? null,
         phone: data.phone?.trim() || null,
         avatar_url: data.avatar_url ?? null,
         oauth_provider: data.oauth_provider ?? null,
@@ -164,6 +166,10 @@ export class UsersService {
 
   async setPasswordHash(id: string, passwordHash: string): Promise<void> {
     await this.prisma.user.update({ where: { id }, data: { password_hash: passwordHash } });
+  }
+
+  async setFirebaseUid(id: string, firebaseUid: string): Promise<void> {
+    await this.prisma.user.update({ where: { id }, data: { firebase_uid: firebaseUid } });
   }
 
   linkOAuth(id: string, provider: string, subject: string, avatarUrl?: string | null) {

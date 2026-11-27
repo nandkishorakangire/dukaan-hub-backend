@@ -120,6 +120,117 @@ Email and phone verification codes are stored as hashed OTPs. When a delivery
 gateway is not configured (or fails), requests still succeed; with
 `AUTH_EXPOSE_CODES=true` the code is returned in the response for local testing.
 
+### App update policy (public)
+
+The app reads these endpoints before making normal API calls. Both GET routes are
+public; the notify route is admin-only.
+
+| Method | Route | Notes |
+| --- | --- | --- |
+| GET | `/client-policy` | Full release policy consumed by the app's `loadClientPolicy()` |
+| GET | `/store-update` | Per-platform store metadata consumed by `StoreUpdateAdapter` |
+| POST | `/client-policy/notify` | Broadcasts `{ type: "app-update", ... }` over Socket.IO and `APP_UPDATE_PUSH_WEBHOOK_URL` |
+
+Example `GET /api/v1/client-policy` response:
+
+```json
+{
+  "policyVersion": 7,
+  "force": false,
+  "forceOtaUpdate": false,
+  "forceMessage": "",
+  "forceMessages": {
+    "en": "A new version is required. Update the app to continue.",
+    "hi": "नया संस्करण आवश्यक है। जारी रखने के लिए ऐप अपडेट करें।"
+  },
+  "minAppVersion": "1.8.0",
+  "minBuildVersion": "180",
+  "minRuntimeVersion": "1.8.0",
+  "expectedApiOrigin": "https://api.dukaanhub.com",
+  "expectedApiBaseUrl": "https://api.dukaanhub.com/api/v1",
+  "expectedSocketOrigin": "https://api.dukaanhub.com",
+  "expectedAndroidPackage": "com.dukaanhub.app",
+  "expectedIosBundleId": "com.dukaanhub.app",
+  "androidStoreUrl": "https://play.google.com/store/apps/details?id=com.dukaanhub.app",
+  "iosStoreUrl": "https://apps.apple.com/app/dukaanhub/id0000000000",
+  "fallbackDownloadUrl": "https://downloads.dukaanhub.com/apks/dukaanhub-1.8.0.apk",
+  "webFallbackUrl": "https://www.dukaanhub.com/download",
+  "websiteUrl": "https://www.dukaanhub.com",
+  "downloadUrls": [
+    "https://downloads.dukaanhub.com/apks/dukaanhub-1.8.0.apk"
+  ],
+  "preferDownloadUrls": false,
+  "discontinuedVersions": ["1.6.0", "170"],
+  "policyUrls": [
+    "https://api.dukaanhub.com/api/v1/client-policy",
+    "https://cdn.dukaanhub.com/client-policy.json"
+  ]
+}
+```
+
+A copyable static-mirror version is in `docs/client-policy.example.json`.
+
+Example `GET /api/v1/store-update` response:
+
+```json
+{
+  "policyVersion": 7,
+  "releases": {
+    "android": {
+      "platform": "android",
+      "latestVersion": "1.8.0",
+      "latestBuildVersion": "180",
+      "storeUrl": "market://details?id=com.dukaanhub.app",
+      "downloadUrls": [
+        "https://downloads.dukaanhub.com/apks/dukaanhub-1.8.0.apk"
+      ],
+      "force": false,
+      "message": ""
+    },
+    "ios": {
+      "platform": "ios",
+      "latestVersion": "1.8.0",
+      "latestBuildVersion": "180",
+      "storeUrl": "https://apps.apple.com/app/dukaanhub/id0000000000",
+      "downloadUrls": [],
+      "force": false,
+      "message": ""
+    },
+    "web": {
+      "platform": "web",
+      "latestVersion": "1.8.0",
+      "latestBuildVersion": "180",
+      "storeUrl": "https://www.dukaanhub.com/download",
+      "downloadUrls": [],
+      "force": false,
+      "message": ""
+    }
+  }
+}
+```
+
+Example admin broadcast:
+
+```bash
+POST /api/v1/client-policy/notify
+Authorization: Bearer <adminAccessToken>
+Content-Type: application/json
+
+{
+  "message": "Update required to continue using DukaanHub.",
+  "downloadUrl": "https://downloads.dukaanhub.com/apks/dukaanhub-1.8.0.apk",
+  "platforms": ["android"]
+}
+```
+
+Guidance:
+
+- Keep `force` and `forceOtaUpdate` `false` until every configured store/download URL is real.
+- Increase `policyVersion` on every release; stale mirrors with a lower version are ignored even if they are reachable.
+- `policyUrls[0]` should be this backend endpoint; additional entries must be HTTPS mirrors.
+- `websiteUrl` is the final rescue link when stores, mirrors, and download hosts all fail.
+- For a notification, use a URL already present in the policy/store config; the app re-validates every notification URL against its installed policy before opening it.
+
 ### Users (`/users`)
 
 `GET /users/me`, `PATCH /users/me`. Email changes require a verified address:
@@ -183,10 +294,57 @@ Owner/admin: `GET /marketplaces/:marketplace_id/pages/manage`,
 
 ### Ads (`/ads`)
 
-Public: `GET /ads?placement=home|marketplace|search|carousel`, `GET /ads/:id`.
-Owner/admin: `GET /ads/mine`, `POST /ads`, `PATCH /ads/:id`, `DELETE /ads/:id`.
-Storefront owners can only manage ads for their own marketplace; only admins can
-create platform-wide ads (no `marketplace_id`).
+Public: `GET /ads` (filters `marketplace_id`, `active`, `media_type`),
+`GET /ads/stories?limit=1..5` (live status ads for the app-open story tray),
+`GET /ads/:id`. Owner/admin: `GET /ads/mine`, `POST /ads`, `PATCH /ads/:id`,
+`DELETE /ads/:id`. Storefront owners can only manage ads for their own
+marketplace; only admins can create platform-wide ads (no `marketplace_id`).
+
+Ads carry an ordered `media_urls` list, `media_type`
+(`image | status_image | video | status_video`), `poster_url`, `thumbnail_urls`,
+`duration_ms`, `pausable`, `auto_play`, `muted`, `show_sound_control`,
+`sort_order`, `starts_at` and `ends_at`. The Expo client normalizes backend
+`thumbnail_urls` to its app-facing `poster_urls` alias.
+
+Sponsored placement fields are `is_sponsored`, `payment_status`, `budget_cents`
+and read-only counters `spent_cents`, `impression_count`, `completion_count` and
+`click_count`. The built-in cost table is demo-only (2/5/10 cents per
+impression/completion/click); replace it with a real rate card before charging
+sellers.
+
+Seed media uses MDN/W3C MP4s because the old Google sample bucket and
+`w3schools.com/html/mov_bbb.mp4` can return 403 or be blocked by ORB. The Expo
+client also rewrites those known stale demo URLs at read time, so an existing
+database keeps working without a reseed. All uploads and real seller campaign
+media should be served from controlled object storage or a signed CDN URL;
+`<video>` on web cannot send custom headers, so header-protected URLs are not a
+portable solution.
+
+### Video analytics (`/video-analytics`)
+
+| Method | Route | Notes |
+| --- | --- | --- |
+| POST | `/video-analytics/events` | Public single event; `{ event_name, payload, playback_id?, source_id?, occurred_at? }` |
+| POST | `/video-analytics/events/batch` | Public, max 50 events; same shape under `events` |
+| GET | `/video-analytics/events` | Admin: `page`, `limit`, `event_name`, `source_id`, `from`, `to` |
+| GET | `/video-analytics/summary?days=30` | Admin: totals by event plus ad/sponsor counters |
+| GET | `/video-analytics/overview` | Admin: `from`, `to`, `source_id` — aggregated dashboard payload |
+
+These are the generic events emitted by the portable player's
+`createPlayerEventBus()` (play/pause, quality, buffering, fullscreen, cinema and
+ad lifecycle, including `adClick`). The Expo client mirrors them to the local
+queue and admin screen. `occurred_at` preserves the original client timestamp
+when an offline queue is replayed. Ad events that include `payload.ad.id` also
+update the sponsored-ad counters. Operational HTTP metrics remain separate under
+`/monitor` and `/metrics`.
+
+`GET /video-analytics/overview` computes the full admin dashboard in PostgreSQL
+instead of pulling raw events into app memory. One response contains: KPI values
+and previous-period deltas, a daily time series, event distribution, playback
+and advertising funnels, watch-time/seek/quality engagement, error and platform
+breakdowns, top sources and sponsor totals. Use `source_id` to scope the result
+to one video, catalog item or OTT demo surface. The raw event endpoint supports
+`api.page()`-style pagination for drill-down.
 
 ### Uploads (`/uploads`)
 
@@ -255,7 +413,14 @@ Server → client: `order:update`, `marketplace:update`, `product:stock`,
 
 Prisma models live in [`prisma/schema.prisma`](./prisma/schema.prisma):
 `User`, `RefreshToken`, `Marketplace`, `Category`, `Product`, `Order`, `OrderItem`,
-`Payment`, `ChatMessage`, `MarketplacePage`, `Ad`, `Coupon`.
+`Payment`, `ChatMessage`, `MarketplacePage`, `Ad`, `Coupon`,
+`VideoAnalyticsEvent`.
+
+`VideoAnalyticsEvent` stores the event name, JSON payload, optional playback and
+source ids, optional user id and a timestamp; it is indexed by event/time, time
+and user. The migration
+`20261121120000_video_analytics_and_sponsored_ads` also adds the sponsored ad
+campaign columns.
 
 Money is stored as `Decimal(12, 2)` and serialized to plain numbers in API
 responses. Prices and order totals are always calculated on the server.
@@ -265,7 +430,13 @@ responses. Prices and order totals are always calculated on the server.
 - Replace local disk uploads with S3/Supabase Storage by swapping
   `UploadsService.save`.
 - Set strong JWT and webhook secrets; never reuse the example values.
-- Run `npm run prisma:deploy` before starting the API.
+- Run `npm run prisma:generate` after pulling the analytics/sponsored-ads schema,
+  then apply `npm run prisma:deploy` (or `npm run prisma:migrate` locally) before
+  starting the API.
+- Replace the demo ad cost table with a real billing/payment flow before enabling
+  paid seller placements.
+- Replace public sample video URLs with licensed HLS/DASH sources, DRM and signed
+  CDN URLs. Keep Sky News/MDN/W3C assets in the demo catalog only.
 - The included `Dockerfile` builds the app and runs migrations on boot;
   `docker-compose.yml` provisions PostgreSQL and a persistent upload volume.
 

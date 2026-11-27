@@ -1,4 +1,12 @@
-import { IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import {
+  IsIn,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  MinLength,
+  ValidateIf,
+} from 'class-validator';
 import { Transform } from 'class-transformer';
 
 export type OtpPurpose = 'signin' | 'profile';
@@ -22,9 +30,17 @@ export class VerifyOtpDto {
   @Matches(/^(?:\+?91)?[6-9]\d{9}$/, { message: PHONE_MESSAGE })
   phone: string;
 
+  @ValidateIf((object: VerifyOtpDto) => !object.firebase_id_token)
   @IsString()
   @Matches(/^\d{6}$/, { message: 'code must be six digits' })
   code: string;
+
+  /** Firebase client SDK ID token from a completed phone sign-in. */
+  @ValidateIf((object: VerifyOtpDto) => !object.code)
+  @IsString()
+  @MinLength(100)
+  @MaxLength(4096)
+  firebase_id_token?: string;
 
   @IsOptional()
   @IsString()
@@ -39,7 +55,14 @@ export class LinkPhoneDto {
   @Matches(/^(?:\+?91)?[6-9]\d{9}$/, { message: PHONE_MESSAGE })
   phone: string;
 
+  @ValidateIf((object: LinkPhoneDto) => !object.firebase_id_token)
   @IsString()
   @Matches(/^\d{6}$/, { message: 'code must be six digits' })
   code: string;
+
+  @ValidateIf((object: LinkPhoneDto) => !object.code)
+  @IsString()
+  @MinLength(100)
+  @MaxLength(4096)
+  firebase_id_token?: string;
 }

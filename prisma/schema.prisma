@@ -92,6 +92,8 @@ model User {
   email          String   @unique
   phone          String?  @unique
   password_hash  String?
+  /** Firebase Auth UID bound to this user; password resets are mirrored there. */
+  firebase_uid   String?  @unique
   /** Primary role kept for legacy checks; `roles` is the additive source of truth. */
   role           Role     @default(buyer)
   roles          Role[]   @default([buyer])
@@ -148,10 +150,26 @@ model OtpCode {
   expires_at  DateTime
   consumed_at DateTime?
   created_at  DateTime  @default(now())
+  /// Provider that delivered the code, e.g. firebase or phone.email.
+  provider    String?
+  /// Provider-side reference such as Firebase `sessionInfo`.
+  provider_reference String?
 
   @@index([phone, purpose])
   @@index([expires_at])
   @@map("otp_codes")
+}
+
+model SocialAuthChallenge {
+  id          String    @id @default(uuid()) @db.Uuid
+  provider    String
+  nonce_hash  String    @unique
+  expires_at  DateTime
+  consumed_at DateTime?
+  created_at  DateTime  @default(now())
+
+  @@index([expires_at])
+  @@map("social_auth_challenges")
 }
 
 model PasswordResetToken {
@@ -452,9 +470,7 @@ model Ad {
   id                 String      @id @default(uuid()) @db.Uuid
   marketplace_id        String?     @db.Uuid
   title              String
-  /// First/primary media item. For status ads this is also media_urls[0].
-  media_url          String
-  /// Ordered media items for a status ad; plain ads keep a one-item list.
+  /// Ordered media items for an ad; the first item is the primary media.
   media_urls         String[]    @default([])
   media_type         AdMediaType @default(image)
   /// Single front-facing carousel image. Shown until a status tile is played,
@@ -475,6 +491,14 @@ model Ad {
   starts_at          DateTime?
   ends_at            DateTime?
   is_active          Boolean     @default(true)
+  /// Seller-paid placement metadata. Demo costs are tracked in whole cents.
+  is_sponsored       Boolean     @default(false)
+  payment_status     String      @default("not_required")
+  budget_cents       Int?
+  spent_cents        Int         @default(0)
+  impression_count   Int         @default(0)
+  completion_count   Int         @default(0)
+  click_count        Int         @default(0)
   created_at         DateTime    @default(now())
   updated_at         DateTime    @updatedAt
 
@@ -483,6 +507,25 @@ model Ad {
   @@index([is_active, sort_order])
   @@index([marketplace_id])
   @@map("ads")
+}
+
+/// Generic player/ad events emitted through createPlayerEventBus() on clients.
+model VideoAnalyticsEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  /// Client-generated id used to make event ingestion idempotent.
+  event_id    String
+  event_name  String
+  payload     Json
+  playback_id String?
+  source_id   String?
+  user_id     String?  @db.Uuid
+  created_at  DateTime @default(now())
+
+  @@unique([event_id])
+  @@index([event_name, created_at])
+  @@index([created_at])
+  @@index([user_id])
+  @@map("video_analytics_events")
 }
 
 model Coupon {

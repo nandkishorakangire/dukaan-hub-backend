@@ -4,28 +4,27 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
-  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Role } from '@prisma/client';
-import * as bcrypt from 'bcryptjs';
 import {
   createHash,
   createHmac,
-  createPublicKey,
-  type JsonWebKey,
   randomBytes,
   randomInt,
   randomUUID,
   timingSafeEqual,
-  verify as verifySignature,
 } from 'node:crypto';
 import { JwtPayload } from '../common/types/authenticated-user';
 import { composeName } from '../common/utils/name';
 import { normalizePhone, phoneAccountEmail } from '../common/utils/phone';
 import { NotificationsService } from '../notifications/notifications.service';
+import { FirebaseAdminProviderService } from './providers/firebase-admin.provider';
+import { PasswordProviderService } from './providers/password.provider';
+import { PhoneOtpProviderService } from './providers/phone-otp.provider';
+import { SocialCredential, SocialProviderService } from './providers/social.provider';
 import { PrismaService } from '../prisma/prisma.service';
 import { PublicUser } from '../users/user.select';
 import { UsersService } from '../users/users.service';
@@ -33,7 +32,7 @@ import { LoginDto } from './dto/login.dto';
 import { LinkPhoneDto, RequestOtpDto, VerifyOtpDto } from './dto/otp.dto';
 import { ForgotPasswordDto, ResetPasswordDto } from './dto/password.dto';
 import { RegisterDto } from './dto/register.dto';
-import { SocialLoginDto } from './dto/social.dto';
+import { SocialChallengeDto, SocialLoginDto } from './dto/social.dto';
 import { RequestVerificationDto, VerifyVerificationDto } from './dto/verification.dto';
 import {
   normalizeVerificationTarget,
@@ -42,8 +41,6 @@ import {
   VerificationPurpose,
   verifyVerificationToken,
 } from './verification-token';
-
-const BCRYPT_ROUNDS = 12;
 
 export interface AuthTokens {
   accessToken: string;
@@ -64,20 +61,15 @@ export interface OtpAuthResponse extends AuthResponse {
 }
 
 /** Existing sign-in/profile/reset purposes are unchanged; verification codes use their own prefix. */
-type OtpPurpose = 'signin' | 'profile' | 'reset' | `verify:${VerificationChannel}:${VerificationPurpose}`;
-
-type SocialProfile = {
-  provider: 'google' | 'apple';
-  subject: string;
-  email: string;
-  name: string;
-  avatarUrl?: string | null;
-};
+type OtpPurpose =
+  'signin' | 'profile' | 'reset' | `verify:${VerificationChannel}:${VerificationPurpose}`;
 
 /** A phone sign-up without a name keeps this placeholder until the profile is completed. */
 function isPlaceholderName(name: string): boolean {
   return !name.trim() || /^Shopper \d{4}$/.test(name.trim());
 }
+
+const SOCIAL_CHALLENGE_TTL_SECONDS = 10 * 60;
 
 @Injectable()
 export class AuthService {
@@ -87,6 +79,10 @@ export class AuthService {
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
     private readonly notifications: NotificationsService,
+    private readonly passwords: PasswordProviderService,
+    private readonly phoneOtp: PhoneOtpProviderService,
+    private readonly firebaseAdmin: FirebaseAdminProviderService,
+    private readonly social: SocialProviderService,
   ) {}
 
   async register(dto: RegisterDto): Promise<AuthResponse> {
@@ -100,7 +96,9 @@ export class AuthService {
     const phone = dto.phone ? normalizeVerificationTarget('phone', dto.phone) : undefined;
     if (phone) {
       if (!dto.phone_verification_token) {
-        throw new BadRequestException('A phone verification token is required when a phone number is supplied');
+        throw new BadRequestException(
+          'A phone verification token is required when a phone number is supplied',
+        );
       }
       await verifyVerificationToken(this.jwt, this.config, dto.phone_verification_token, {
         target: phone,
@@ -112,7 +110,7 @@ export class AuthService {
     const existing = await this.users.findByEmail(email);
     if (existing) throw new ConflictException('An account with this email already exists');
 
-    const password_hash = await bcrypt.hash(dto.password, BCRYPT_ROUNDS);
+    const { passwordHash, firebaseUid } = await this.passwords.register(email, dto.password);
     const user = await this.users.create({
       name: composeName({
         first_name: dto.first_name,
@@ -123,7 +121,8 @@ export class AuthService {
       middle_name: dto.middle_name,
       last_name: dto.last_name,
       email,
-      password_hash,
+      password_hash: passwordHash,
+      firebase_uid: firebaseUid ?? null,
       phone,
     });
 
@@ -137,8 +136,16 @@ export class AuthService {
       throw new UnauthorizedException('This account uses phone or social sign-in');
     }
 
-    const valid = await bcrypt.compare(dto.password, user.password_hash);
-    if (!valid) throw new UnauthorizedException('Invalid email or password');
+    const passwordCheck = await this.passwords.verify(
+      dto.email,
+      dto.password,
+      user.password_hash,
+      user.firebase_uid,
+    );
+    if (!passwordCheck.valid) throw new UnauthorizedException('Invalid email or password');
+    if (passwordCheck.firebaseUid && !user.firebase_uid) {
+      await this.users.setFirebaseUid(user.id, passwordCheck.firebaseUid);
+    }
 
     const publicUser = await this.users.getById(user.id);
     return { user: publicUser, ...(await this.issueTokens(publicUser)) };
@@ -222,6 +229,7 @@ export class AuthService {
     const purpose = dto.purpose ?? 'signin';
     const expiresIn = this.otpTtlSeconds();
     const code = this.newOtpCode();
+    const delivery = await this.notifications.sendSmsCode(phone, code);
 
     // Only the freshest code should work; clear anything still pending.
     await this.prisma.otpCode.deleteMany({
@@ -233,23 +241,44 @@ export class AuthService {
         purpose,
         code_hash: this.hashOtp(phone, purpose, code),
         expires_at: new Date(Date.now() + expiresIn * 1000),
-      },
+        ...(delivery?.provider ? { provider: delivery.provider } : {}),
+        ...(delivery?.providerReference ? { provider_reference: delivery.providerReference } : {}),
+      } as never,
     });
-
-    await this.notifications.sendSmsCode(phone, code);
 
     return {
       phone,
       purpose,
       expires_in: expiresIn,
+      firebase_client: this.phoneOtp.firebaseClientEnabled(),
       ...(this.exposeCodes() ? { code } : {}),
     };
+  }
+
+  private async verifyPhoneCredential(
+    phone: string,
+    purpose: OtpPurpose,
+    code?: string,
+    firebaseIdToken?: string,
+  ): Promise<void> {
+    if (firebaseIdToken) {
+      const identity = await this.firebaseAdmin.verifyIdToken(firebaseIdToken);
+      const identityPhone = identity?.phoneNumber
+        ? normalizePhone(identity.phoneNumber)
+        : undefined;
+      if (!identity || identityPhone !== phone) {
+        throw new UnauthorizedException('Firebase could not verify this phone number');
+      }
+      return;
+    }
+    if (!code) throw new BadRequestException('Provide a verification code');
+    await this.consumeOtp(phone, purpose, code);
   }
 
   async verifyOtp(dto: VerifyOtpDto): Promise<OtpAuthResponse> {
     const phone = normalizePhone(dto.phone);
     const name = dto.name?.trim();
-    await this.consumeOtp(phone, 'signin', dto.code);
+    await this.verifyPhoneCredential(phone, 'signin', dto.code, dto.firebase_id_token);
 
     let user = await this.users.findByPhone(phone);
     let created = false;
@@ -280,7 +309,7 @@ export class AuthService {
   /** Adds a verified mobile number to an authenticated account. */
   async linkPhone(userId: string, dto: LinkPhoneDto): Promise<PublicUser> {
     const phone = normalizePhone(dto.phone);
-    await this.consumeOtp(phone, 'profile', dto.code);
+    await this.verifyPhoneCredential(phone, 'profile', dto.code, dto.firebase_id_token);
 
     const owner = await this.users.findByPhone(phone);
     if (owner && owner.id !== userId) {
@@ -299,6 +328,12 @@ export class AuthService {
     const purpose = this.verificationPurpose(dto.channel, dto.purpose);
     const expiresIn = this.otpTtlSeconds();
     const code = this.newOtpCode();
+    let delivery: Awaited<ReturnType<NotificationsService['sendSmsCode']>> | undefined;
+    if (dto.channel === 'email') {
+      await this.notifications.sendEmailCode(target, code, dto.purpose);
+    } else {
+      delivery = await this.notifications.sendSmsCode(target, code);
+    }
 
     await this.prisma.otpCode.deleteMany({ where: { phone: target, purpose, consumed_at: null } });
     await this.prisma.otpCode.create({
@@ -307,14 +342,10 @@ export class AuthService {
         purpose,
         code_hash: this.hashOtp(target, purpose, code),
         expires_at: new Date(Date.now() + expiresIn * 1000),
-      },
+        ...(delivery?.provider ? { provider: delivery.provider } : {}),
+        ...(delivery?.providerReference ? { provider_reference: delivery.providerReference } : {}),
+      } as never,
     });
-
-    if (dto.channel === 'email') {
-      await this.notifications.sendEmailCode(target, code, dto.purpose);
-    } else {
-      await this.notifications.sendSmsCode(target, code);
-    }
 
     return {
       target,
@@ -363,7 +394,9 @@ export class AuthService {
     const code = this.newOtpCode();
     const expiresAt = new Date(Date.now() + expiresIn * 1000);
 
-    await this.prisma.otpCode.deleteMany({ where: { phone: email, purpose: 'reset', consumed_at: null } });
+    await this.prisma.otpCode.deleteMany({
+      where: { phone: email, purpose: 'reset', consumed_at: null },
+    });
     await this.prisma.otpCode.create({
       data: {
         phone: email,
@@ -385,6 +418,13 @@ export class AuthService {
         expires_at: expiresAt,
       },
     });
+
+    await this.notifications.sendPasswordResetEmail(
+      email,
+      code,
+      resetToken,
+      Math.floor(expiresIn / 60),
+    );
 
     return {
       success: true,
@@ -419,7 +459,16 @@ export class AuthService {
       userId = user.id;
     }
 
-    const passwordHash = await bcrypt.hash(dto.password, BCRYPT_ROUNDS);
+    const account = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { email: true, firebase_uid: true },
+    });
+    if (!account) throw new NotFoundException('No account found for this reset request');
+
+    // Mirror the new password into Firebase before committing the local hash so
+    // the two stores cannot drift on a partial failure.
+    await this.passwords.setPassword(account.email, dto.password, account.firebase_uid);
+    const passwordHash = await this.passwords.hash(dto.password);
     await this.users.setPasswordHash(userId, passwordHash);
 
     // Sign out every existing session so the old password cannot be replayed.
@@ -435,14 +484,74 @@ export class AuthService {
   /* Social sign-in                                                      */
   /* ------------------------------------------------------------------ */
 
+  /** Issues a nonce the client cannot choose; only its hash is stored. */
+  async createSocialChallenge(dto: SocialChallengeDto) {
+    const now = new Date();
+    const nonce = createHash('sha256').update(randomBytes(32)).digest('hex');
+    const nonceHash = createHash('sha256').update(nonce).digest('hex');
+    await this.prisma.socialAuthChallenge.deleteMany({
+      where: {
+        OR: [{ expires_at: { lte: now } }, { consumed_at: { not: null } }],
+      },
+    });
+    const challenge = await this.prisma.socialAuthChallenge.create({
+      data: {
+        provider: dto.provider,
+        nonce_hash: nonceHash,
+        expires_at: new Date(now.getTime() + SOCIAL_CHALLENGE_TTL_SECONDS * 1000),
+      },
+    });
+    return {
+      challenge_id: challenge.id,
+      nonce,
+      expires_in: SOCIAL_CHALLENGE_TTL_SECONDS,
+    };
+  }
+
+  /** Atomically consumes a challenge so a nonce cannot be replayed. */
+  private async consumeSocialChallenge(challengeId: string, provider: string): Promise<string> {
+    const now = new Date();
+    const claimed = await this.prisma.socialAuthChallenge.updateMany({
+      where: { id: challengeId, provider, consumed_at: null, expires_at: { gt: now } },
+      data: { consumed_at: now },
+    });
+    if (claimed.count !== 1) {
+      throw new BadRequestException('Google sign-in expired. Try again.');
+    }
+    const challenge = await this.prisma.socialAuthChallenge.findUnique({
+      where: { id: challengeId },
+      select: { nonce_hash: true },
+    });
+    if (!challenge) throw new BadRequestException('Google sign-in expired. Try again.');
+    return challenge.nonce_hash;
+  }
+
   async socialLogin(dto: SocialLoginDto): Promise<OtpAuthResponse> {
-    const profile = await this.verifySocialCredential(dto);
+    const expectedGoogleNonceHash =
+      dto.provider === 'google'
+        ? await this.consumeSocialChallenge(dto.challenge_id ?? '', 'google')
+        : undefined;
+
+    const profile = await this.social.verify(
+      {
+        provider: dto.provider,
+        idToken: dto.id_token,
+        fullName: dto.full_name,
+        nonce: dto.nonce,
+      } satisfies SocialCredential,
+      expectedGoogleNonceHash,
+    );
 
     let user = await this.users.findByOAuth(profile.provider, profile.subject);
     let created = false;
 
     if (!user) {
-      const byEmail = await this.users.findByEmail(profile.email);
+      // Apple hides the email on repeat logins; returning users are found by `sub` above.
+      const email = profile.email;
+      if (!email) {
+        throw new UnauthorizedException('The sign-in provider did not return an email address');
+      }
+      const byEmail = await this.users.findByEmail(email);
       if (byEmail) {
         if (
           byEmail.oauth_provider &&
@@ -450,11 +559,16 @@ export class AuthService {
         ) {
           throw new ConflictException('This email is already linked to a different sign-in method');
         }
-        user = await this.users.linkOAuth(byEmail.id, profile.provider, profile.subject);
+        user = await this.users.linkOAuth(
+          byEmail.id,
+          profile.provider,
+          profile.subject,
+          profile.avatarUrl,
+        );
       } else {
         user = await this.users.create({
           name: profile.name,
-          email: profile.email,
+          email,
           avatar_url: profile.avatarUrl ?? null,
           oauth_provider: profile.provider,
           oauth_subject: profile.subject,
@@ -469,145 +583,6 @@ export class AuthService {
       created,
       needs_profile: isPlaceholderName(publicUser.name),
       ...(await this.issueTokens(publicUser)),
-    };
-  }
-
-  private async verifySocialCredential(dto: SocialLoginDto): Promise<SocialProfile> {
-    if (dto.provider === 'google') {
-      return this.verifyGoogle(dto.id_token);
-    }
-    if (dto.provider === 'apple') {
-      return this.verifyApple(dto.id_token, dto.full_name);
-    }
-    throw new BadRequestException('Unsupported sign-in provider');
-  }
-
-  private async verifyGoogle(idToken?: string): Promise<SocialProfile> {
-    const clientId = this.config.get<string>('auth.googleClientId');
-    if (!clientId) {
-      throw new ServiceUnavailableException(
-        'Google sign-in is not configured on this server. Use email or mobile instead.',
-      );
-    }
-    if (!idToken) throw new BadRequestException('A Google ID token is required');
-
-    let payload: {
-      aud?: string;
-      sub?: string;
-      email?: string;
-      email_verified?: string | boolean;
-      name?: string;
-      picture?: string;
-    };
-    try {
-      const response = await fetch(
-        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`,
-      );
-      if (!response.ok) throw new Error(`Google responded ${response.status}`);
-      payload = (await response.json()) as typeof payload;
-    } catch {
-      throw new UnauthorizedException('Google could not verify this sign-in');
-    }
-
-    if (payload.aud !== clientId) {
-      throw new UnauthorizedException('This Google token was issued for another app');
-    }
-    if (payload.email_verified === 'false' || payload.email_verified === false) {
-      throw new UnauthorizedException('This Google email is not verified');
-    }
-    if (!payload.sub || !payload.email) {
-      throw new UnauthorizedException('Google did not return an email address');
-    }
-
-    return {
-      provider: 'google',
-      subject: payload.sub,
-      email: payload.email.toLowerCase().trim(),
-      name: payload.name?.trim() || payload.email.split('@')[0],
-      avatarUrl: payload.picture ?? null,
-    };
-  }
-
-  /** Verifies an Apple identity token directly against Apple's public JWKS. */
-  private async verifyApple(idToken?: string, fullName?: string): Promise<SocialProfile> {
-    const clientId = this.config.get<string>('auth.appleClientId');
-    if (!clientId) {
-      throw new ServiceUnavailableException(
-        'Apple sign-in is not configured on this server. Use email or mobile instead.',
-      );
-    }
-    if (!idToken) throw new BadRequestException('An Apple identity token is required');
-
-    const segments = idToken.split('.');
-    if (segments.length !== 3) {
-      throw new UnauthorizedException('Apple could not verify this sign-in');
-    }
-
-    let header: { alg?: string; kid?: string };
-    let claims: {
-      iss?: string;
-      aud?: string;
-      exp?: number;
-      sub?: string;
-      email?: string;
-    };
-    try {
-      header = JSON.parse(Buffer.from(segments[0], 'base64url').toString('utf8')) as typeof header;
-      claims = JSON.parse(Buffer.from(segments[1], 'base64url').toString('utf8')) as typeof claims;
-    } catch {
-      throw new UnauthorizedException('Apple could not verify this sign-in');
-    }
-    if (header.alg !== 'RS256' || !header.kid) {
-      throw new UnauthorizedException('Apple could not verify this sign-in');
-    }
-
-    let keys: Array<{ kid?: string; kty?: string; n?: string; e?: string }>;
-    try {
-      const response = await fetch('https://appleid.apple.com/auth/keys');
-      if (!response.ok) throw new Error(`Apple responded ${response.status}`);
-      const jwks = (await response.json()) as { keys?: typeof keys };
-      keys = jwks.keys ?? [];
-    } catch {
-      throw new UnauthorizedException('Apple could not verify this sign-in');
-    }
-
-    const jwk = keys.find((key) => key.kid === header.kid);
-    if (!jwk?.n || !jwk?.e) {
-      throw new UnauthorizedException('Apple could not verify this sign-in');
-    }
-
-    try {
-      const publicKey = createPublicKey({ key: jwk as JsonWebKey, format: 'jwk' });
-      const valid = verifySignature(
-        'RS256',
-        Buffer.from(`${segments[0]}.${segments[1]}`),
-        publicKey,
-        Buffer.from(segments[2], 'base64url'),
-      );
-      if (!valid) throw new Error('Invalid Apple signature');
-    } catch {
-      throw new UnauthorizedException('Apple could not verify this sign-in');
-    }
-
-    const now = Math.floor(Date.now() / 1000);
-    if (
-      claims.iss !== 'https://appleid.apple.com' ||
-      claims.aud !== clientId ||
-      typeof claims.exp !== 'number' ||
-      claims.exp <= now ||
-      !claims.sub ||
-      !claims.email
-    ) {
-      throw new UnauthorizedException('Apple did not return a valid identity token');
-    }
-
-    const email = claims.email.toLowerCase().trim();
-    return {
-      provider: 'apple',
-      subject: claims.sub,
-      email,
-      name: fullName?.trim() || email.split('@')[0],
-      avatarUrl: null,
     };
   }
 

@@ -9,7 +9,7 @@ import { LinkPhoneDto, RequestOtpDto, VerifyOtpDto } from './dto/otp.dto';
 import { ForgotPasswordDto, ResetPasswordDto } from './dto/password.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { RegisterDto } from './dto/register.dto';
-import { SocialLoginDto } from './dto/social.dto';
+import { SocialChallengeDto, SocialLoginDto } from './dto/social.dto';
 import { RequestVerificationDto, VerifyVerificationDto } from './dto/verification.dto';
 
 @ApiTags('auth')
@@ -86,6 +86,14 @@ export class AuthController {
   @ApiOperation({ summary: 'Finish a password reset with a code or reset token' })
   resetPassword(@Body() dto: ResetPasswordDto) {
     return this.auth.resetPassword(dto);
+  }
+
+  @Public()
+  @Post('social/challenge')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Issue a one-time Google sign-in nonce' })
+  socialChallenge(@Body() dto: SocialChallengeDto) {
+    return this.auth.createSocialChallenge(dto);
   }
 
   @Public()

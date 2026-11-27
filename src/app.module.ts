@@ -15,6 +15,7 @@ import { AppController } from './app.controller';
 import { AuthModule } from './auth/auth.module';
 import { MarketplacesModule } from './marketplaces/marketplaces.module';
 import { CategoriesModule } from './categories/categories.module';
+import { ClientPolicyModule } from './client-policy/client-policy.module';
 import { ChatModule } from './chat/chat.module';
 import { CouponsModule } from './coupons/coupons.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
@@ -35,6 +36,7 @@ import { ProductsModule } from './products/products.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { UploadsModule } from './uploads/uploads.module';
 import { UsersModule } from './users/users.module';
+import { VideoAnalyticsModule } from './video-analytics/video-analytics.module';
 
 @Module({
   imports: [
@@ -70,6 +72,7 @@ import { UsersModule } from './users/users.module';
     AddressesModule,
     MarketplacesModule,
     CategoriesModule,
+    ClientPolicyModule,
     ProductsModule,
     OrdersModule,
     PaymentsModule,
@@ -78,6 +81,7 @@ import { UsersModule } from './users/users.module';
     RealtimeModule,
     PagesModule,
     AdsModule,
+    VideoAnalyticsModule,
     UploadsModule,
     CouponsModule,
   ],

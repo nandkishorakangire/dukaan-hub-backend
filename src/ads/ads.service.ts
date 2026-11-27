@@ -10,22 +10,33 @@ import { paginate, PaginatedResult } from '../common/dto/pagination.dto';
 import { AuthenticatedUser, isAdmin } from '../common/types/authenticated-user';
 import { probeVideoOrientation } from '../common/utils/video-orientation';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreateAdDto, ListAdsQueryDto, UpdateAdDto } from './dto/ad.dto';
+import { AdTrackingService } from '../video-analytics/ad-tracking.service';
+import {
+  CreateAdDto,
+  ListAdsQueryDto,
+  ListStoryAdsQueryDto,
+  UpdateAdDto,
+} from './dto/ad.dto';
 
 const adInclude = {
   marketplace: { select: { id: true, name: true, slug: true, logo_url: true } },
 } satisfies Prisma.AdInclude;
 
 export type AdWithMarketplace = Prisma.AdGetPayload<{ include: typeof adInclude }>;
+export type AdWithTracking = AdWithMarketplace & { tracking_token?: string | null };
 
 const isVideoMedia = (type: AdMediaType) => type === 'video' || type === 'status_video';
 const isStatusMedia = (type: AdMediaType) =>
   type === 'status_image' || type === 'status_video';
 
-/** Keep media_url aligned with the first item of the ordered list. */
-function resolveMediaList(mediaUrl: string, mediaUrls: string[] | undefined) {
-  const urls = mediaUrls?.length ? mediaUrls : [mediaUrl];
-  return { urls, primary: urls[0] ?? mediaUrl };
+/** Resolve the ordered media list; the first item is the primary media. */
+function resolveMediaList(mediaUrls: string[] | undefined, fallback: string[] = []) {
+  const urls = mediaUrls?.length ? mediaUrls : fallback;
+  const primary = urls[0];
+  if (!primary) {
+    throw new BadRequestException('media_urls must contain at least one item');
+  }
+  return { urls, primary };
 }
 
 @Injectable()
@@ -33,6 +44,7 @@ export class AdsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly marketplaces: MarketplacesService,
+    private readonly tracking: AdTrackingService,
   ) {}
 
   /** Ads that are currently live. */
@@ -41,6 +53,7 @@ export class AdsService {
     const where: Prisma.AdWhereInput = {
       is_active: true,
       ...(query.marketplace_id ? { marketplace_id: query.marketplace_id } : {}),
+      ...(query.media_type ? { media_type: query.media_type } : {}),
       AND: [
         { OR: [{ starts_at: null }, { starts_at: { lte: now } }] },
         { OR: [{ ends_at: null }, { ends_at: { gte: now } }] },
@@ -64,32 +77,51 @@ export class AdsService {
     return this.paginateAds(where, query);
   }
 
+  /**
+   * Status-style ads for the app-open story tray. Ads are ordered by the
+   * seller's sort_order and hard-capped so cold start stays fast.
+   */
+  async listStories(query: ListStoryAdsQueryDto): Promise<PaginatedResult<AdWithMarketplace>> {
+    const now = new Date();
+    const limit = Math.min(Math.max(query.limit || 2, 1), 5);
+    const where: Prisma.AdWhereInput = {
+      is_active: true,
+      media_type: { in: [AdMediaType.status_image, AdMediaType.status_video] },
+      ...(query.marketplace_id ? { marketplace_id: query.marketplace_id } : {}),
+      AND: [
+        { OR: [{ starts_at: null }, { starts_at: { lte: now } }] },
+        { OR: [{ ends_at: null }, { ends_at: { gte: now } }] },
+      ],
+    };
+    return this.paginateAds(where, { ...query, limit });
+  }
+
   async getById(id: string): Promise<AdWithMarketplace> {
     const ad = await this.prisma.ad.findUnique({ where: { id }, include: adInclude });
     if (!ad) throw new NotFoundException('Ad not found');
     return ad;
   }
 
-  async create(user: AuthenticatedUser, dto: CreateAdDto): Promise<AdWithMarketplace> {
+  async create(user: AuthenticatedUser, dto: CreateAdDto): Promise<AdWithTracking> {
     if (dto.marketplace_id) {
       await this.marketplaces.assertOwned(dto.marketplace_id, user);
     } else if (!isAdmin(user)) {
       throw new BadRequestException('marketplace_id is required for storefront ads');
     }
 
+    this.assertBillingFields(dto, user);
     this.assertDateRange(dto.starts_at, dto.ends_at);
 
     const mediaType = dto.media_type ?? 'image';
     const video = isVideoMedia(mediaType);
-    const { urls, primary } = resolveMediaList(dto.media_url, dto.media_urls);
+    const { urls, primary } = resolveMediaList(dto.media_urls);
     // Both status types wait for one play click, then run their list in order.
     const autoPlay = isStatusMedia(mediaType) ? false : (dto.auto_play ?? true);
 
-    return this.prisma.ad.create({
+    const ad = await this.prisma.ad.create({
       data: {
         marketplace_id: dto.marketplace_id ?? null,
         title: dto.title.trim(),
-        media_url: primary,
         media_urls: urls,
         media_type: mediaType,
         poster_url: dto.poster_url ?? null,
@@ -107,18 +139,23 @@ export class AdsService {
         starts_at: dto.starts_at ? new Date(dto.starts_at) : null,
         ends_at: dto.ends_at ? new Date(dto.ends_at) : null,
         is_active: dto.is_active ?? true,
+        is_sponsored: isAdmin(user) ? (dto.is_sponsored ?? false) : false,
+        payment_status: isAdmin(user)
+          ? (dto.payment_status ?? (dto.is_sponsored ? 'pending' : 'not_required'))
+          : 'not_required',
+        budget_cents: isAdmin(user) ? (dto.budget_cents ?? null) : null,
+        spent_cents: 0,
       },
       include: adInclude,
     });
+
+    return this.withTrackingToken(ad);
   }
 
-  async update(
-    id: string,
-    user: AuthenticatedUser,
-    dto: UpdateAdDto,
-  ): Promise<AdWithMarketplace> {
+  async update(id: string, user: AuthenticatedUser, dto: UpdateAdDto): Promise<AdWithTracking> {
     const ad = await this.getById(id);
     await this.assertCanManage(ad, user);
+    this.assertBillingFields(dto, user);
     this.assertDateRange(
       dto.starts_at ?? ad.starts_at?.toISOString(),
       dto.ends_at ?? ad.ends_at?.toISOString(),
@@ -126,13 +163,10 @@ export class AdsService {
 
     const mediaType = dto.media_type ?? ad.media_type;
     const video = isVideoMedia(mediaType);
-    const currentUrls = ad.media_urls?.length ? ad.media_urls : [ad.media_url];
-    const { urls, primary } = resolveMediaList(
-      dto.media_url ?? ad.media_url,
-      dto.media_urls ?? (dto.media_url === undefined ? currentUrls : undefined),
-    );
+    const currentUrls = ad.media_urls?.length ? ad.media_urls : [];
+    const { urls, primary } = resolveMediaList(dto.media_urls, currentUrls);
     const mediaChanged =
-      primary !== ad.media_url ||
+      primary !== (currentUrls[0] ?? '') ||
       JSON.stringify(urls) !== JSON.stringify(currentUrls) ||
       (dto.media_type !== undefined && dto.media_type !== ad.media_type);
     // Probe orientation only for a video, and only when its media actually
@@ -154,11 +188,10 @@ export class AdsService {
           ? true
           : undefined;
 
-    return this.prisma.ad.update({
+    const updated = await this.prisma.ad.update({
       where: { id },
       data: {
         ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
-        media_url: primary,
         media_urls: urls,
         ...(dto.media_type !== undefined ? { media_type: dto.media_type } : {}),
         ...(dto.poster_url !== undefined ? { poster_url: dto.poster_url } : {}),
@@ -182,9 +215,23 @@ export class AdsService {
           ? { ends_at: dto.ends_at ? new Date(dto.ends_at) : null }
           : {}),
         ...(dto.is_active !== undefined ? { is_active: dto.is_active } : {}),
+        ...(isAdmin(user) && dto.is_sponsored !== undefined
+          ? { is_sponsored: dto.is_sponsored }
+          : {}),
+        ...(isAdmin(user) && dto.payment_status !== undefined
+          ? { payment_status: dto.payment_status }
+          : {}),
+        ...(isAdmin(user) && dto.budget_cents !== undefined
+          ? { budget_cents: dto.budget_cents }
+          : {}),
+        ...(isAdmin(user) && dto.spent_cents !== undefined
+          ? { spent_cents: dto.spent_cents }
+          : {}),
       },
       include: adInclude,
     });
+
+    return this.withTrackingToken(updated);
   }
 
   async remove(id: string, user: AuthenticatedUser): Promise<{ success: true }> {
@@ -197,7 +244,7 @@ export class AdsService {
   private async paginateAds(
     where: Prisma.AdWhereInput,
     query: ListAdsQueryDto,
-  ): Promise<PaginatedResult<AdWithMarketplace>> {
+  ): Promise<PaginatedResult<AdWithTracking>> {
     const [data, total] = await this.prisma.$transaction([
       this.prisma.ad.findMany({
         where,
@@ -209,7 +256,36 @@ export class AdsService {
       this.prisma.ad.count({ where }),
     ]);
 
-    return paginate(data, total, query.page, query.limit);
+    return paginate(
+      data.map((ad) => this.withTrackingToken(ad)),
+      total,
+      query.page,
+      query.limit,
+    );
+  }
+
+  /**
+   * Sellers may echo the safe defaults their forms already send; any attempt
+   * to activate a paid placement or alter spend is rejected and re-defaulted.
+   */
+  private assertBillingFields(dto: CreateAdDto | UpdateAdDto, user: AuthenticatedUser): void {
+    if (isAdmin(user)) return;
+    if (dto.is_sponsored === true) {
+      throw new ForbiddenException('Only admins can mark an ad as sponsored');
+    }
+    if (dto.payment_status !== undefined && dto.payment_status !== 'not_required') {
+      throw new ForbiddenException('Only admins can change ad payment status');
+    }
+    if (dto.budget_cents !== undefined && dto.budget_cents !== 0) {
+      throw new ForbiddenException('Only admins can set an ad budget');
+    }
+    if (dto.spent_cents !== undefined && dto.spent_cents !== 0) {
+      throw new ForbiddenException('Only admins can change ad spend');
+    }
+  }
+
+  private withTrackingToken(ad: AdWithMarketplace): AdWithTracking {
+    return { ...ad, tracking_token: this.tracking.issue(ad.id) };
   }
 
   private async assertCanManage(ad: AdWithMarketplace, user: AuthenticatedUser): Promise<void> {

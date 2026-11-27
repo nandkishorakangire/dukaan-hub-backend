@@ -14,7 +14,12 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Public } from '../common/decorators/public.decorator';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { AdsService } from './ads.service';
-import { CreateAdDto, ListAdsQueryDto, UpdateAdDto } from './dto/ad.dto';
+import {
+  CreateAdDto,
+  ListAdsQueryDto,
+  ListStoryAdsQueryDto,
+  UpdateAdDto,
+} from './dto/ad.dto';
 
 @ApiTags('ads')
 @Controller('ads')
@@ -33,6 +38,13 @@ export class AdsController {
   @ApiOperation({ summary: 'Ads for the signed-in seller’s storefronts (admin: all ads)' })
   mine(@CurrentUser() user: AuthenticatedUser, @Query() query: ListAdsQueryDto) {
     return this.ads.mine(user, query);
+  }
+
+  @Public()
+  @Get('stories')
+  @ApiOperation({ summary: 'Startup status stories (1-5 live status ads)' })
+  stories(@Query() query: ListStoryAdsQueryDto) {
+    return this.ads.listStories(query);
   }
 
   @Public()

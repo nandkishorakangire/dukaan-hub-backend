@@ -3,6 +3,7 @@ import { PartialType, OmitType } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
   IsArray,
   IsBoolean,
   IsDateString,
@@ -28,18 +29,13 @@ export class CreateAdDto {
   @MaxLength(140)
   title: string;
 
-  /** Primary media item. For status ads this is also the first media_urls item. */
-  @IsUrl({ require_tld: false })
-  @MaxLength(2048)
-  media_url: string;
-
-  /** Ordered media items for a status ad; the first item is also media_url. */
-  @IsOptional()
+  /** Ordered media items for the ad; the first item is the primary media. */
   @IsArray()
+  @ArrayMinSize(1)
   @ArrayMaxSize(50)
   @IsUrl({ require_tld: false }, { each: true })
   @MaxLength(2048, { each: true })
-  media_urls?: string[];
+  media_urls: string[];
 
   /** Media kind. Status ads wait for play and run their list inside one tile. */
   @IsOptional()
@@ -110,6 +106,28 @@ export class CreateAdDto {
   @IsOptional()
   @IsBoolean()
   is_active?: boolean;
+
+  /** Seller-paid placement. Only admins can raise spend/limits beyond demo values. */
+  @IsOptional()
+  @IsBoolean()
+  is_sponsored?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  payment_status?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  budget_cents?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  spent_cents?: number;
 }
 
 export class UpdateAdDto extends PartialType(OmitType(CreateAdDto, ['marketplace_id'] as const)) {}
@@ -127,4 +145,15 @@ export class ListAdsQueryDto extends PaginationQueryDto {
   })
   @IsBoolean()
   active?: boolean;
+
+  @IsOptional()
+  @IsEnum(AdMediaType)
+  media_type?: AdMediaType;
+}
+
+/** Startup status stories only; capped server-side to keep app-opening fast. */
+export class ListStoryAdsQueryDto extends PaginationQueryDto {
+  @IsOptional()
+  @IsUUID()
+  marketplace_id?: string;
 }

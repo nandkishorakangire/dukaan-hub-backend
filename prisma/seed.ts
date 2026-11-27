@@ -20,9 +20,9 @@ const DEMO_PASSWORD = 'Password123!';
  */
 const DEMO_CAROUSEL_VIDEOS = {
   storeTour: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
-  productPick: 'https://www.w3schools.com/html/mov_bbb.mp4',
+  productPick: 'https://media.w3.org/2010/05/sintel/trailer.mp4',
   dealReel: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
-  bakeryPick: 'https://www.w3schools.com/html/mov_bbb.mp4',
+  bakeryPick: 'https://media.w3.org/2010/05/sintel/trailer.mp4',
   homeTour: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
 };
 
@@ -274,7 +274,13 @@ const CATEGORIES: {
     children: [
       { name: 'Notebooks', slug: 'notebooks', icon: 'notebook', emoji: '📓', sort_order: 1 },
       { name: 'Pens & Pencils', slug: 'pens-pencils', icon: 'pen', emoji: '✏️', sort_order: 2 },
-      { name: 'Office Supplies', slug: 'office-supplies', icon: 'folder', emoji: '📎', sort_order: 3 },
+      {
+        name: 'Office Supplies',
+        slug: 'office-supplies',
+        icon: 'folder',
+        emoji: '📎',
+        sort_order: 3,
+      },
       { name: 'Art Supplies', slug: 'art-supplies', icon: 'palette', emoji: '🎨', sort_order: 4 },
     ],
   },
@@ -288,7 +294,13 @@ const CATEGORIES: {
       { name: 'Repairs', slug: 'repairs', icon: 'wrench', emoji: '🔧', sort_order: 1 },
       { name: 'Cleaning', slug: 'cleaning', icon: 'mop', emoji: '🧹', sort_order: 2 },
       { name: 'Delivery', slug: 'delivery', icon: 'truck', emoji: '🚚', sort_order: 3 },
-      { name: 'Consulting', slug: 'consulting', icon: 'graduation-cap', emoji: '🤝', sort_order: 4 },
+      {
+        name: 'Consulting',
+        slug: 'consulting',
+        icon: 'graduation-cap',
+        emoji: '🤝',
+        sort_order: 4,
+      },
     ],
   },
 ];
@@ -317,7 +329,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
     trend_score: 920,
     is_featured: true,
     upi_id: 'sharmakirana@upi',
-    payment_qr_url: 'https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=sharmakirana@upi',
+    payment_qr_url:
+      'https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=sharmakirana@upi',
     accepts_internal_payments: true,
     timings: [
       { day: 'Mon-Sat', open: '08:00', close: '22:00' },
@@ -736,7 +749,11 @@ async function seed(): Promise<void> {
 
     await prisma.marketplacePage.upsert({
       where: { marketplace_id_slug: { marketplace_id: marketplace.id, slug: 'returns' } },
-      update: { title: 'Returns & Refunds', content: 'Contact the store within 24 hours for issues.', is_published: true },
+      update: {
+        title: 'Returns & Refunds',
+        content: 'Contact the store within 24 hours for issues.',
+        is_published: true,
+      },
       create: {
         marketplace_id: marketplace.id,
         title: 'Returns & Refunds',
@@ -801,8 +818,7 @@ async function seed(): Promise<void> {
   const ads: {
     marketplaceSlug?: string;
     title: string;
-    media_url: string;
-    media_urls?: string[];
+    media_urls: string[];
     media_type: AdMediaType;
     poster_url?: string;
     thumbnail_urls?: string[];
@@ -818,7 +834,6 @@ async function seed(): Promise<void> {
     {
       marketplaceSlug: 'sharma-kirana',
       title: 'Fresh groceries in 30 minutes',
-      media_url: DEMO_CAROUSEL_VIDEOS.storeTour,
       media_urls: [
         DEMO_CAROUSEL_VIDEOS.storeTour,
         DEMO_CAROUSEL_VIDEOS.bakeryPick,
@@ -844,7 +859,7 @@ async function seed(): Promise<void> {
     {
       marketplaceSlug: 'freshbake',
       title: 'Same-day cakes & bakes',
-      media_url: DEMO_CAROUSEL_VIDEOS.bakeryPick,
+      media_urls: [DEMO_CAROUSEL_VIDEOS.bakeryPick],
       media_type: 'video',
       poster_url: 'https://images.unsplash.com/photo-1578985545062-69928b1d9587?w=800',
       video_orientation: 'landscape',
@@ -858,7 +873,7 @@ async function seed(): Promise<void> {
     {
       marketplaceSlug: 'techzone',
       title: 'Latest audio deals',
-      media_url: DEMO_CAROUSEL_VIDEOS.dealReel,
+      media_urls: [DEMO_CAROUSEL_VIDEOS.dealReel],
       media_type: 'video',
       poster_url: 'https://images.unsplash.com/photo-1590658268037-6bf12165a8df?w=800',
       video_orientation: 'landscape',
@@ -868,7 +883,6 @@ async function seed(): Promise<void> {
     {
       marketplaceSlug: 'freshbake',
       title: 'Freshly baked today',
-      media_url: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=800',
       media_urls: [
         'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=800',
         'https://images.unsplash.com/photo-1490645935967-10de6ba17061?w=800',
@@ -887,7 +901,7 @@ async function seed(): Promise<void> {
     {
       marketplaceSlug: 'sharma-kirana',
       title: 'Everyday essentials',
-      media_url: 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=800',
+      media_urls: ['https://images.unsplash.com/photo-1542838132-92c53300491e?w=800'],
       media_type: 'image',
       link_url: '/marketplace/sharma-kirana',
       sort_order: 5,
@@ -911,12 +925,11 @@ async function seed(): Promise<void> {
     const linkUrl =
       ad.link_url && marketplace
         ? ad.link_url.replace(/\/marketplace\/[^/]+$/, `/marketplace/${marketplace.id}`)
-        : ad.link_url ?? null;
+        : (ad.link_url ?? null);
     const data = {
       marketplace_id: marketplace?.id ?? null,
       title: ad.title,
-      media_url: ad.media_url,
-      media_urls: ad.media_urls ?? [ad.media_url],
+      media_urls: ad.media_urls,
       media_type: ad.media_type,
       poster_url: ad.poster_url ?? null,
       thumbnail_urls: ad.thumbnail_urls ?? (ad.poster_url ? [ad.poster_url] : []),

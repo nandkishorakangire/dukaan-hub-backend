@@ -1,0 +1,32 @@
+{
+  "policyVersion": 7,
+  "force": false,
+  "forceOtaUpdate": false,
+  "forceMessage": "",
+  "forceMessages": {
+    "en": "A new version is required. Update the app to continue.",
+    "hi": "नया संस्करण आवश्यक है। जारी रखने के लिए ऐप अपडेट करें।"
+  },
+  "minAppVersion": "1.8.0",
+  "minBuildVersion": "180",
+  "minRuntimeVersion": "1.8.0",
+  "expectedApiOrigin": "https://api.dukaanhub.com",
+  "expectedApiBaseUrl": "https://api.dukaanhub.com/api/v1",
+  "expectedSocketOrigin": "https://api.dukaanhub.com",
+  "expectedAndroidPackage": "com.dukaanhub.app",
+  "expectedIosBundleId": "com.dukaanhub.app",
+  "androidStoreUrl": "https://play.google.com/store/apps/details?id=com.dukaanhub.app",
+  "iosStoreUrl": "https://apps.apple.com/app/dukaanhub/id0000000000",
+  "fallbackDownloadUrl": "https://downloads.dukaanhub.com/apks/dukaanhub-1.8.0.apk",
+  "webFallbackUrl": "https://www.dukaanhub.com/download",
+  "websiteUrl": "https://www.dukaanhub.com",
+  "downloadUrls": [
+    "https://downloads.dukaanhub.com/apks/dukaanhub-1.8.0.apk"
+  ],
+  "preferDownloadUrls": false,
+  "discontinuedVersions": ["1.6.0", "170"],
+  "policyUrls": [
+    "https://api.dukaanhub.com/api/v1/client-policy",
+    "https://cdn.dukaanhub.com/client-policy.json"
+  ]
+}
