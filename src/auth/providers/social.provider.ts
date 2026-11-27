@@ -46,6 +46,39 @@ export type GoogleCodeExchange = {
   redirectUri: string;
 };
 
+export type SocialProviderName = SocialCredential['provider'];
+
+/** Provider-neutral input collected from the existing `/auth/social` DTO. */
+export type SocialLoginInput = {
+  provider: SocialProviderName;
+  idToken?: string;
+  code?: string;
+  codeVerifier?: string;
+  clientId?: string;
+  redirectUri?: string;
+  fullName?: string;
+  nonce?: string;
+  challengeId?: string;
+};
+
+export type SocialPrepareContext = {
+  /** Reads the server-issued challenge without consuming it. */
+  peekChallenge: (provider: SocialProviderName) => Promise<string>;
+};
+
+export type PreparedSocialCredential = {
+  credential: SocialCredential;
+  expectedNonceHash?: string;
+  challengeId?: string;
+};
+
+type SocialProviderStrategy = {
+  readonly provider: SocialProviderName;
+  readonly label: string;
+  prepare(input: SocialLoginInput, context: SocialPrepareContext): Promise<PreparedSocialCredential>;
+  verify(credential: SocialCredential, expectedNonceHash?: string): Promise<SocialProfile>;
+};
+
 type Jwk = { kid?: string; kty?: string; n?: string; e?: string };
 
 type AppleClaims = {
@@ -89,19 +122,99 @@ export class SocialProviderService {
   private googleKeys?: Jwk[];
   private googleKeysFetchedAt = 0;
 
-  constructor(private readonly config: ConfigService) {}
+  /** Provider adapters. Add a new social provider here and in the DTO union only. */
+  private readonly strategies: Record<SocialProviderName, SocialProviderStrategy>;
+
+  constructor(private readonly config: ConfigService) {
+    this.strategies = {
+      google: this.googleStrategy(),
+      apple: this.appleStrategy(),
+    };
+  }
+
+  label(provider: SocialProviderName): string {
+    return this.strategies[provider]?.label ?? provider;
+  }
+
+  /** Validates and normalizes a provider payload before any verification happens. */
+  async prepare(
+    input: SocialLoginInput,
+    context: SocialPrepareContext,
+  ): Promise<PreparedSocialCredential> {
+    const strategy = this.strategies[input.provider];
+    if (!strategy) throw new BadRequestException('Unsupported sign-in provider');
+    return strategy.prepare(input, context);
+  }
 
   async verify(
     credential: SocialCredential,
-    expectedGoogleNonceHash?: string,
+    expectedNonceHash?: string,
   ): Promise<SocialProfile> {
-    if (credential.provider === 'google') {
-      return this.verifyGoogle(credential.idToken, expectedGoogleNonceHash);
-    }
-    if (credential.provider === 'apple') {
-      return this.verifyApple(credential.idToken, credential.fullName, credential.nonce);
-    }
-    throw new BadRequestException('Unsupported sign-in provider');
+    const strategy = this.strategies[credential.provider];
+    if (!strategy) throw new BadRequestException('Unsupported sign-in provider');
+    return strategy.verify(credential, expectedNonceHash);
+  }
+
+  private googleStrategy(): SocialProviderStrategy {
+    return {
+      provider: 'google',
+      label: 'Google',
+      prepare: async (input, context) => {
+        const hasIdToken = Boolean(input.idToken);
+        const hasCode = Boolean(input.code);
+        if (hasIdToken === hasCode) {
+          throw new BadRequestException('Provide either a Google ID token or an authorization code');
+        }
+        if (hasCode && (!input.clientId || !input.redirectUri)) {
+          throw new BadRequestException('Google code exchange requires its client and redirect URI');
+        }
+
+        const expectedNonceHash = await context.peekChallenge('google');
+        const idToken = hasCode
+          ? await this.exchangeGoogleCode({
+              code: input.code!,
+              codeVerifier: input.codeVerifier,
+              clientId: input.clientId!,
+              redirectUri: input.redirectUri!,
+            })
+          : input.idToken;
+
+        return {
+          credential: {
+            provider: 'google',
+            idToken,
+            fullName: input.fullName,
+            nonce: input.nonce,
+          },
+          expectedNonceHash,
+          challengeId: input.challengeId,
+        };
+      },
+      verify: (credential, expectedNonceHash) =>
+        this.verifyGoogle(credential.idToken, expectedNonceHash),
+    };
+  }
+
+  private appleStrategy(): SocialProviderStrategy {
+    return {
+      provider: 'apple',
+      label: 'Apple',
+      prepare: async (input) => {
+        if (input.code || input.codeVerifier || input.clientId || input.redirectUri) {
+          throw new BadRequestException('Authorization codes are only supported for Google');
+        }
+        return {
+          credential: {
+            provider: 'apple',
+            idToken: input.idToken,
+            fullName: input.fullName,
+            nonce: input.nonce,
+          },
+        };
+      },
+      verify: (credential) =>
+        this.verifyApple(credential.idToken, credential.fullName, credential.nonce),
+    };
   }
 
   /**
@@ -411,10 +524,6 @@ export class SocialProviderService {
     return new UnauthorizedException(
       `${this.label(provider)} could not verify this sign-in${publicStage}`,
     );
-  }
-
-  private label(provider: 'google' | 'apple'): string {
-    return provider === 'google' ? 'Google' : 'Apple';
   }
 
   private describe(error: unknown): string {

@@ -25,6 +25,24 @@ type PhoneOtpProvider = {
 export class PhoneOtpProviderService {
   private readonly logger = new Logger(PhoneOtpProviderService.name);
 
+  /** Register a sender here to add another server-side phone OTP channel. */
+  private readonly senders: Record<string, (name: string) => PhoneOtpProvider> = {
+    'phone.email': (name) => ({
+      name,
+      send: (phone, code) => this.sendPhoneEmail(phone, code),
+    }),
+    fast2sms: (name) => ({
+      name,
+      send: (phone, code) => this.sendFast2Sms(phone, code),
+    }),
+  };
+
+  /** Backward-compatible names for already-configured deployments. */
+  private readonly senderAliases: Record<string, string> = {
+    phoneemail: 'phone.email',
+    'phone-email': 'phone.email',
+  };
+
   constructor(
     private readonly config: ConfigService,
     private readonly firebaseAdmin: FirebaseAdminProviderService,
@@ -69,11 +87,9 @@ export class PhoneOtpProviderService {
   private provider(name: string): PhoneOtpProvider | null {
     // Firebase phone auth is a client flow verified by ID token, not a sender.
     if (name === 'firebase') return null;
-    if (name === 'phone.email' || name === 'phoneemail' || name === 'phone-email') {
-      return { name: 'phone.email', send: (phone, code) => this.sendPhoneEmail(phone, code) };
-    }
-    if (name === 'fast2sms') return { name, send: (phone, code) => this.sendFast2Sms(phone, code) };
-    return null;
+    const canonical = this.senderAliases[name] ?? name;
+    const create = this.senders[canonical];
+    return create ? create(canonical) : null;
   }
 
   /** Phone.Email does not publish a custom-code SMS API; use a configured HTTP endpoint. */

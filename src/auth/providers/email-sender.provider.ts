@@ -24,6 +24,25 @@ export class EmailSenderProviderService {
   private readonly logger = new Logger(EmailSenderProviderService.name);
   private transporter?: Transporter;
 
+  /** Register a sender here to add another transactional email provider. */
+  private readonly providers: Record<string, (name: string) => EmailProvider> = {
+    resend: (name) => ({ name, send: (message) => this.sendResend(message) }),
+    bravo: (name) => ({ name, send: (message) => this.sendWebhook(name, message) }),
+    smtp: (name) => ({ name, send: (message) => this.sendSmtp(message) }),
+  };
+
+  /** Webhook-only providers; add one entry here and in `providers` above. */
+  private readonly webhookProviders: Record<
+    string,
+    { label: string; url: () => string | undefined; token: () => string | undefined }
+  > = {
+    bravo: {
+      label: 'Bravo',
+      url: () => this.config.get<string>('email.bravoWebhookUrl'),
+      token: () => this.config.get<string>('email.bravoWebhookToken'),
+    },
+  };
+
   constructor(private readonly config: ConfigService) {}
 
   async sendVerificationCode(
@@ -85,10 +104,8 @@ export class EmailSenderProviderService {
   }
 
   private provider(name: string): EmailProvider | null {
-    if (name === 'resend') return { name, send: (message) => this.sendResend(message) };
-    if (name === 'bravo') return { name, send: (message) => this.sendWebhook('bravo', message) };
-    if (name === 'smtp') return { name, send: (message) => this.sendSmtp(message) };
-    return null;
+    const create = this.providers[name];
+    return create ? create(name) : null;
   }
 
   private async sendResend(message: EmailMessage): Promise<boolean> {
@@ -118,12 +135,13 @@ export class EmailSenderProviderService {
     return true;
   }
 
-  /** Bravo has no public transactional email API; configure its webhook endpoint. */
-  private async sendWebhook(kind: 'bravo', message: EmailMessage): Promise<boolean> {
-    const url = kind === 'bravo' ? this.config.get<string>('email.bravoWebhookUrl') : undefined;
-    if (!url) return false;
+  /** Webhook providers have no public transactional API; configure their endpoints. */
+  private async sendWebhook(kind: string, message: EmailMessage): Promise<boolean> {
+    const provider = this.webhookProviders[kind];
+    const url = provider?.url();
+    if (!url || !provider) return false;
 
-    const token = this.config.get<string>('email.bravoWebhookToken');
+    const token = provider.token();
     const response = await fetch(url, {
       method: 'POST',
       headers: {
@@ -133,7 +151,7 @@ export class EmailSenderProviderService {
       body: JSON.stringify(message),
     });
     if (!response.ok) {
-      this.logger.warn(`Bravo email webhook responded ${response.status}`);
+      this.logger.warn(`${provider.label} email webhook responded ${response.status}`);
       return false;
     }
     return true;

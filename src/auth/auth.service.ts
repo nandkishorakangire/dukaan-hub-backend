@@ -25,7 +25,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { FirebaseAdminProviderService } from './providers/firebase-admin.provider';
 import { PasswordProviderService } from './providers/password.provider';
 import { PhoneOtpProviderService } from './providers/phone-otp.provider';
-import { SocialCredential, SocialProviderService } from './providers/social.provider';
+import { SocialProviderName, SocialProviderService } from './providers/social.provider';
 import { PrismaService } from '../prisma/prisma.service';
 import { PublicUser } from '../users/user.select';
 import { UsersService } from '../users/users.service';
@@ -64,6 +64,21 @@ export interface OtpAuthResponse extends AuthResponse {
 /** Existing sign-in/profile/reset purposes are unchanged; verification codes use their own prefix. */
 type OtpPurpose =
   'signin' | 'profile' | 'reset' | `verify:${VerificationChannel}:${VerificationPurpose}`;
+
+type VerificationDelivery = Awaited<ReturnType<NotificationsService['sendSmsCode']>>;
+
+/** Add a new verification channel by registering one of these strategies. */
+type VerificationChannelStrategy = {
+  channel: VerificationChannel;
+  normalizeTarget(target: string): string;
+  validatePurpose(purpose: VerificationPurpose): void;
+  send(
+    target: string,
+    code: string,
+    purpose: VerificationPurpose,
+  ): Promise<VerificationDelivery | undefined>;
+  requiresDelivery: boolean;
+};
 
 /** A phone sign-up without a name keeps this placeholder until the profile is completed. */
 function isPlaceholderName(name: string): boolean {
@@ -355,20 +370,17 @@ export class AuthService {
   /* ------------------------------------------------------------------ */
 
   async requestVerification(dto: RequestVerificationDto) {
-    const target = this.verificationTarget(dto.channel, dto.target);
-    const purpose = this.verificationPurpose(dto.channel, dto.purpose);
+    const channel = this.verificationChannel(dto.channel);
+    const target = channel.normalizeTarget(dto.target);
+    channel.validatePurpose(dto.purpose);
+    const purpose = `verify:${dto.channel}:${dto.purpose}` as const;
     const expiresIn = this.otpTtlSeconds();
     const code = this.newOtpCode();
-    let delivery: Awaited<ReturnType<NotificationsService['sendSmsCode']>> | undefined;
-    if (dto.channel === 'email') {
-      await this.notifications.sendEmailCode(target, code, dto.purpose);
-    } else {
-      delivery = await this.notifications.sendSmsCode(target, code);
-      if (!delivery.delivered && !this.exposeCodes()) {
-        throw new ServiceUnavailableException(
-          'We could not send a code right now. Please try again shortly.',
-        );
-      }
+    const delivery = await channel.send(target, code, dto.purpose);
+    if (channel.requiresDelivery && !delivery?.delivered && !this.exposeCodes()) {
+      throw new ServiceUnavailableException(
+        'We could not send a code right now. Please try again shortly.',
+      );
     }
 
     await this.prisma.otpCode.deleteMany({ where: { phone: target, purpose, consumed_at: null } });
@@ -393,8 +405,10 @@ export class AuthService {
   }
 
   async verifyVerification(dto: VerifyVerificationDto) {
-    const target = this.verificationTarget(dto.channel, dto.target);
-    const purpose = this.verificationPurpose(dto.channel, dto.purpose);
+    const channel = this.verificationChannel(dto.channel);
+    const target = channel.normalizeTarget(dto.target);
+    channel.validatePurpose(dto.purpose);
+    const purpose = `verify:${dto.channel}:${dto.purpose}` as const;
     await this.consumeOtp(target, purpose, dto.code);
 
     const verification_token = await signVerificationToken(this.jwt, this.config, {
@@ -553,68 +567,59 @@ export class AuthService {
   }
 
   /** Reads an unused challenge without burning it; verification may still fail. */
-  private async peekSocialChallenge(challengeId: string, provider: string): Promise<string> {
-    if (!challengeId) throw new BadRequestException('A Google sign-in challenge is required');
+  private async peekSocialChallenge(
+    challengeId: string,
+    provider: SocialProviderName,
+  ): Promise<string> {
+    const label = this.social.label(provider);
+    if (!challengeId) throw new BadRequestException(`A ${label} sign-in challenge is required`);
     const challenge = await this.prisma.socialAuthChallenge.findFirst({
       where: { id: challengeId, provider, consumed_at: null, expires_at: { gt: new Date() } },
       select: { nonce_hash: true },
     });
-    if (!challenge) throw new BadRequestException('Google sign-in expired. Try again.');
+    if (!challenge) throw new BadRequestException(`${label} sign-in expired. Try again.`);
     return challenge.nonce_hash;
   }
 
   /** Claims the challenge only after the provider credential has been verified. */
-  private async claimSocialChallenge(challengeId: string, provider: string): Promise<void> {
+  private async claimSocialChallenge(
+    challengeId: string,
+    provider: SocialProviderName,
+  ): Promise<void> {
+    const label = this.social.label(provider);
     const claimed = await this.prisma.socialAuthChallenge.updateMany({
       where: { id: challengeId, provider, consumed_at: null, expires_at: { gt: new Date() } },
       data: { consumed_at: new Date() },
     });
     if (claimed.count !== 1) {
-      throw new BadRequestException('Google sign-in expired. Try again.');
+      throw new BadRequestException(`${label} sign-in expired. Try again.`);
     }
   }
 
   async socialLogin(dto: SocialLoginDto): Promise<OtpAuthResponse> {
-    if (dto.provider === 'google') {
-      const hasIdToken = Boolean(dto.id_token);
-      const hasCode = Boolean(dto.code);
-      if (hasIdToken === hasCode) {
-        throw new BadRequestException('Provide either a Google ID token or an authorization code');
-      }
-      if (hasCode && (!dto.client_id || !dto.redirect_uri)) {
-        throw new BadRequestException('Google code exchange requires its client and redirect URI');
-      }
-    } else if (dto.code || dto.code_verifier || dto.client_id || dto.redirect_uri) {
-      throw new BadRequestException('Authorization codes are only supported for Google');
-    }
-
-    const expectedGoogleNonceHash =
-      dto.provider === 'google'
-        ? await this.peekSocialChallenge(dto.challenge_id ?? '', 'google')
-        : undefined;
-
-    const idToken =
-      dto.provider === 'google' && dto.code
-        ? await this.social.exchangeGoogleCode({
-            code: dto.code,
-            codeVerifier: dto.code_verifier,
-            clientId: dto.client_id!,
-            redirectUri: dto.redirect_uri!,
-          })
-        : dto.id_token;
-
-    const profile = await this.social.verify(
+    // Provider-specific validation, code exchange and nonce selection live in
+    // the social provider adapters; the core service only orchestrates the flow.
+    const prepared = await this.social.prepare(
       {
         provider: dto.provider,
-        idToken,
+        idToken: dto.id_token,
+        code: dto.code,
+        codeVerifier: dto.code_verifier,
+        clientId: dto.client_id,
+        redirectUri: dto.redirect_uri,
         fullName: dto.full_name,
         nonce: dto.nonce,
-      } satisfies SocialCredential,
-      expectedGoogleNonceHash,
+        challengeId: dto.challenge_id,
+      },
+      {
+        peekChallenge: (provider) => this.peekSocialChallenge(dto.challenge_id ?? '', provider),
+      },
     );
 
-    if (dto.provider === 'google' && dto.challenge_id) {
-      await this.claimSocialChallenge(dto.challenge_id, 'google');
+    const profile = await this.social.verify(prepared.credential, prepared.expectedNonceHash);
+
+    if (prepared.challengeId) {
+      await this.claimSocialChallenge(prepared.challengeId, prepared.credential.provider);
     }
 
     let user = await this.users.findByOAuth(profile.provider, profile.subject);
@@ -705,30 +710,48 @@ export class AuthService {
     throw new BadRequestException('That code is not correct');
   }
 
-  private verificationTarget(channel: VerificationChannel, target: string): string {
+  /**
+   * Channel adapters keep target normalization, purpose rules and delivery
+   * behavior together. Adding an email/phone-style provider means registering
+   * one strategy here; verification storage and OTP consumption stay shared.
+   */
+  private verificationChannel(channel: VerificationChannel): VerificationChannelStrategy {
     if (channel === 'phone') {
-      const phone = normalizeVerificationTarget('phone', target);
-      if (!/^[6-9]\d{9}$/.test(phone)) {
-        throw new BadRequestException('Enter a valid 10-digit mobile number');
-      }
-      return phone;
+      return {
+        channel,
+        normalizeTarget: (target) => {
+          const phone = normalizeVerificationTarget('phone', target);
+          if (!/^[6-9]\d{9}$/.test(phone)) {
+            throw new BadRequestException('Enter a valid 10-digit mobile number');
+          }
+          return phone;
+        },
+        validatePurpose: (purpose) => {
+          if (purpose !== 'signup') {
+            throw new BadRequestException('Phone verification is only available for sign-up');
+          }
+        },
+        send: (target, code) => this.notifications.sendSmsCode(target, code),
+        requiresDelivery: true,
+      };
     }
 
-    const email = normalizeVerificationTarget('email', target);
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      throw new BadRequestException('Enter a valid email address');
-    }
-    return email;
-  }
-
-  private verificationPurpose(
-    channel: VerificationChannel,
-    purpose: VerificationPurpose,
-  ): `verify:${VerificationChannel}:${VerificationPurpose}` {
-    if (channel === 'phone' && purpose !== 'signup') {
-      throw new BadRequestException('Phone verification is only available for sign-up');
-    }
-    return `verify:${channel}:${purpose}`;
+    return {
+      channel,
+      normalizeTarget: (target) => {
+        const email = normalizeVerificationTarget('email', target);
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          throw new BadRequestException('Enter a valid email address');
+        }
+        return email;
+      },
+      validatePurpose: () => undefined,
+      send: async (target, code, purpose) => {
+        await this.notifications.sendEmailCode(target, code, purpose);
+        return undefined;
+      },
+      requiresDelivery: false,
+    };
   }
 
   private newOtpCode(): string {
