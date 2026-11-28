@@ -35,6 +35,7 @@ import { PrismaModule } from './prisma/prisma.module';
 import { ProductsModule } from './products/products.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { UploadsModule } from './uploads/uploads.module';
+import { TestStreamsModule } from './test-streams/test-streams.module';
 import { UsersModule } from './users/users.module';
 import { VideoAnalyticsModule } from './video-analytics/video-analytics.module';
 
@@ -82,6 +83,7 @@ import { VideoAnalyticsModule } from './video-analytics/video-analytics.module';
     PagesModule,
     AdsModule,
     VideoAnalyticsModule,
+    TestStreamsModule,
     UploadsModule,
     CouponsModule,
   ],

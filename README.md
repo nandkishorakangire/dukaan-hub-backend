@@ -349,6 +349,25 @@ breakdowns, top sources and sponsor totals. Use `source_id` to scope the result
 to one video, catalog item or OTT demo surface. The raw event endpoint supports
 `api.page()`-style pagination for drill-down.
 
+### Player test streams (`/test-streams`)
+
+Public, read-only QA catalog consumed by the Expo app's `/streaming` screen:
+
+| Method | Route | Notes |
+| --- | --- | --- |
+| GET | `/test-streams` | `{ verifiedAt, streams, referenceOnly, resources }`; optional `?protocol=hls\|dash\|progressive` and `?feature=` filters |
+| GET | `/test-streams/resources` | Upstream test-asset libraries (Mux, DASH-IF, Bitmovin, SVTA, OTTVerse, Google, Test-Videos) |
+| GET | `/test-streams/:id` | One stream by stable id; 404 when unknown |
+
+The static catalog in `src/test-streams/test-streams.data.ts` contains
+CORS-enabled HLS/DASH manifests and MP4 files covering ABR, multi-audio,
+IMSC/WebVTT captions, SAMPLE-AES, Widevine, live simulation and discontinuities.
+Every ready-to-use URL was reachable on 2026-11-28; `referenceOnly` holds
+published URLs that were already broken then (Bitmovin Sintel, Google sample
+bucket) and is never played by the app. Responses are cacheable
+(`public, max-age=300`). The Expo client falls back to the copy bundled in
+`@dukaanhub/video-player` when the API cannot be reached.
+
 ### Uploads (`/uploads`)
 
 `POST /uploads` (multipart field `file`) and `POST /uploads/multiple`
