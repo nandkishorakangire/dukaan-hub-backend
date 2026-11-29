@@ -40,6 +40,13 @@ export class AdsController {
     return this.ads.mine(user, query);
   }
 
+  @Get('mine/:id')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get an ad for editing, including paused or scheduled ads' })
+  mineById(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.ads.mineById(user, id);
+  }
+
   @Public()
   @Get('stories')
   @ApiOperation({ summary: 'Startup status stories (1-5 live status ads)' })
@@ -51,7 +58,7 @@ export class AdsController {
   @Get(':id')
   @ApiOperation({ summary: 'Get an ad by id' })
   byId(@Param('id', ParseUUIDPipe) id: string) {
-    return this.ads.getById(id);
+    return this.ads.getPublicById(id);
   }
 
   @Post()

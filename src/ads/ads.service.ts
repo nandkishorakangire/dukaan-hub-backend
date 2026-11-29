@@ -11,12 +11,7 @@ import { AuthenticatedUser, isAdmin } from '../common/types/authenticated-user';
 import { probeVideoOrientation } from '../common/utils/video-orientation';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdTrackingService } from '../video-analytics/ad-tracking.service';
-import {
-  CreateAdDto,
-  ListAdsQueryDto,
-  ListStoryAdsQueryDto,
-  UpdateAdDto,
-} from './dto/ad.dto';
+import { CreateAdDto, ListAdsQueryDto, ListStoryAdsQueryDto, UpdateAdDto } from './dto/ad.dto';
 
 const adInclude = {
   marketplace: { select: { id: true, name: true, slug: true, logo_url: true } },
@@ -26,8 +21,7 @@ export type AdWithMarketplace = Prisma.AdGetPayload<{ include: typeof adInclude 
 export type AdWithTracking = AdWithMarketplace & { tracking_token?: string | null };
 
 const isVideoMedia = (type: AdMediaType) => type === 'video' || type === 'status_video';
-const isStatusMedia = (type: AdMediaType) =>
-  type === 'status_image' || type === 'status_video';
+const isStatusMedia = (type: AdMediaType) => type === 'status_image' || type === 'status_video';
 
 /** Resolve the ordered media list; the first item is the primary media. */
 function resolveMediaList(mediaUrls: string[] | undefined, fallback: string[] = []) {
@@ -51,6 +45,7 @@ export class AdsService {
   async listPublic(query: ListAdsQueryDto): Promise<PaginatedResult<AdWithMarketplace>> {
     const now = new Date();
     const where: Prisma.AdWhereInput = {
+      // This endpoint is public; paused ads are only visible through /ads/mine.
       is_active: true,
       ...(query.marketplace_id ? { marketplace_id: query.marketplace_id } : {}),
       ...(query.media_type ? { media_type: query.media_type } : {}),
@@ -96,9 +91,30 @@ export class AdsService {
     return this.paginateAds(where, { ...query, limit });
   }
 
-  async getById(id: string): Promise<AdWithMarketplace> {
-    const ad = await this.prisma.ad.findUnique({ where: { id }, include: adInclude });
-    if (!ad) throw new NotFoundException('Ad not found');
+  async getById(id: string): Promise<AdWithTracking> {
+    // Deep links and detail views play ads directly, so they need the same
+    // short-lived tracking token that the list endpoints already attach.
+    return this.withTrackingToken(await this.findAdOrThrow(id));
+  }
+
+  /** Public detail must match the public list's live-only guarantee. */
+  async getPublicById(id: string): Promise<AdWithTracking> {
+    const ad = await this.findAdOrThrow(id);
+    const now = new Date();
+    if (
+      !ad.is_active ||
+      (ad.starts_at && new Date(ad.starts_at) > now) ||
+      (ad.ends_at && new Date(ad.ends_at) < now)
+    ) {
+      throw new NotFoundException('Ad not found');
+    }
+    return this.withTrackingToken(ad);
+  }
+
+  /** Editors need their own ad even when it is paused or scheduled. */
+  async mineById(user: AuthenticatedUser, id: string): Promise<AdWithTracking> {
+    const ad = await this.getById(id);
+    await this.assertCanManage(ad, user);
     return ad;
   }
 
@@ -127,7 +143,7 @@ export class AdsService {
         poster_url: dto.poster_url ?? null,
         thumbnail_urls: dto.thumbnail_urls ?? [],
         video_orientation: video
-          ? dto.video_orientation ?? (await probeVideoOrientation(primary))
+          ? (dto.video_orientation ?? (await probeVideoOrientation(primary)))
           : null,
         link_url: dto.link_url,
         sort_order: dto.sort_order ?? 0,
@@ -171,12 +187,9 @@ export class AdsService {
       (dto.media_type !== undefined && dto.media_type !== ad.media_type);
     // Probe orientation only for a video, and only when its media actually
     // changed. Switching an ad to an image clears the now-irrelevant hint.
-    const probedOrientation =
-      mediaChanged && video ? await probeVideoOrientation(primary) : null;
+    const probedOrientation = mediaChanged && video ? await probeVideoOrientation(primary) : null;
     const nextOrientation =
-      dto.video_orientation ??
-      probedOrientation ??
-      (mediaChanged && !video ? null : undefined);
+      dto.video_orientation ?? probedOrientation ?? (mediaChanged && !video ? null : undefined);
 
     // Both status types wait for one play click. Leaving one restores auto-play
     // so a type-only edit does not keep the old tap-to-start behaviour.
@@ -195,9 +208,7 @@ export class AdsService {
         media_urls: urls,
         ...(dto.media_type !== undefined ? { media_type: dto.media_type } : {}),
         ...(dto.poster_url !== undefined ? { poster_url: dto.poster_url } : {}),
-        ...(dto.thumbnail_urls !== undefined
-          ? { thumbnail_urls: dto.thumbnail_urls }
-          : {}),
+        ...(dto.thumbnail_urls !== undefined ? { thumbnail_urls: dto.thumbnail_urls } : {}),
         ...(nextOrientation !== undefined ? { video_orientation: nextOrientation } : {}),
         ...(dto.link_url !== undefined ? { link_url: dto.link_url } : {}),
         ...(dto.sort_order !== undefined ? { sort_order: dto.sort_order } : {}),
@@ -224,9 +235,7 @@ export class AdsService {
         ...(isAdmin(user) && dto.budget_cents !== undefined
           ? { budget_cents: dto.budget_cents }
           : {}),
-        ...(isAdmin(user) && dto.spent_cents !== undefined
-          ? { spent_cents: dto.spent_cents }
-          : {}),
+        ...(isAdmin(user) && dto.spent_cents !== undefined ? { spent_cents: dto.spent_cents } : {}),
       },
       include: adInclude,
     });
@@ -282,6 +291,12 @@ export class AdsService {
     if (dto.spent_cents !== undefined && dto.spent_cents !== 0) {
       throw new ForbiddenException('Only admins can change ad spend');
     }
+  }
+
+  private async findAdOrThrow(id: string): Promise<AdWithMarketplace> {
+    const ad = await this.prisma.ad.findUnique({ where: { id }, include: adInclude });
+    if (!ad) throw new NotFoundException('Ad not found');
+    return ad;
   }
 
   private withTrackingToken(ad: AdWithMarketplace): AdWithTracking {
