@@ -12,6 +12,9 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 import { Public } from '../common/decorators/public.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
+import { AuditService } from '../audit/audit.service';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { CategoriesService } from './categories.service';
 import {
   CreateCategoryDto,
@@ -45,42 +48,83 @@ export class CategoriesController {
     return this.categories.getCategoryIconMode();
   }
 
-  @Patch('icon-mode')
-  @ApiBearerAuth()
-  @Roles(Role.admin)
-  @ApiOperation({ summary: 'Set the category icon mode (admin)' })
-  setIconMode(@Body() dto: UpdateCategoryIconModeDto) {
-    return this.categories.setCategoryIconMode(dto.mode);
-  }
-
   @Public()
   @Get(':id')
   @ApiOperation({ summary: 'Get a category by id' })
   byId(@Param('id', ParseUUIDPipe) id: string) {
     return this.categories.getById(id);
   }
+}
+
+@ApiTags('categories')
+@ApiBearerAuth()
+@Roles(Role.admin)
+@Controller('admin/categories')
+export class AdminCategoriesController {
+  constructor(
+    private readonly categories: CategoriesService,
+    private readonly audit: AuditService,
+  ) {}
+
+  @Patch('icon-mode')
+  @ApiOperation({ summary: 'Set the category icon mode (admin)' })
+  async setIconMode(@CurrentUser() user: AuthenticatedUser, @Body() dto: UpdateCategoryIconModeDto) {
+    const result = await this.categories.setCategoryIconMode(dto.mode);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'category.icon_mode.update',
+      entityType: 'category',
+      details: { mode: dto.mode },
+    });
+    return result;
+  }
 
   @Post()
-  @ApiBearerAuth()
-  @Roles(Role.admin)
   @ApiOperation({ summary: 'Create a category (admin)' })
-  create(@Body() dto: CreateCategoryDto) {
-    return this.categories.create(dto);
+  async create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateCategoryDto) {
+    const result = await this.categories.create(dto);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'category.create',
+      entityType: 'category',
+      entityId: (result as any).id,
+      details: dto as any,
+    });
+    return result;
   }
 
   @Patch(':id')
-  @ApiBearerAuth()
-  @Roles(Role.admin)
   @ApiOperation({ summary: 'Update a category (admin)' })
-  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateCategoryDto) {
-    return this.categories.update(id, dto);
+  async update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateCategoryDto,
+  ) {
+    const result = await this.categories.update(id, dto);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'category.update',
+      entityType: 'category',
+      entityId: id,
+      details: dto as any,
+    });
+    return result;
   }
 
   @Delete(':id')
-  @ApiBearerAuth()
-  @Roles(Role.admin)
   @ApiOperation({ summary: 'Delete a category (admin)' })
-  remove(@Param('id', ParseUUIDPipe) id: string) {
-    return this.categories.remove(id);
+  async remove(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
+    const result = await this.categories.remove(id);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'category.delete',
+      entityType: 'category',
+      entityId: id,
+    });
+    return result;
   }
 }

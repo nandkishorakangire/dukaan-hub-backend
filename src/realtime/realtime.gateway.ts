@@ -13,6 +13,7 @@ import { Server, Socket } from 'socket.io';
 import { AuthenticatedUser, isAdmin } from '../common/types/authenticated-user';
 import { AuthService } from '../auth/auth.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { ROUTES } from '../common/constants/routes';
 import { RealtimeService } from './realtime.service';
 
 type SocketData = {
@@ -20,7 +21,7 @@ type SocketData = {
 };
 
 @WebSocketGateway({
-  path: '/api/v1/socket.io',
+  path: ROUTES.realtimeSocketPath,
   cors: { origin: true, credentials: true },
   transports: ['websocket', 'polling'],
 })

@@ -1,26 +1,21 @@
 import { Body, Controller, Get, Header, Post } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { Public } from '../common/decorators/public.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { AuthenticatedUser } from '../common/types/authenticated-user';
+import { AuditService } from '../audit/audit.service';
 import type { AppConfig } from '../config/configuration';
 import { Role } from '@prisma/client';
 import { ClientPolicyService } from './client-policy.service';
 import { AppUpdateNotificationDto } from './dto/app-update-notification.dto';
 
-/**
- * Public release metadata plus an admin broadcast channel. Installed apps read
- * the policy before any API call, and can still be reached through push when
- * REST/socket access is blocked.
- */
 @ApiTags('app')
 @Controller()
 export class ClientPolicyController {
-  constructor(
-    private readonly config: ConfigService,
-    private readonly service: ClientPolicyService,
-  ) {}
+  constructor(private readonly config: ConfigService) {}
 
   @Public()
   @Get('client-policy')
@@ -58,11 +53,29 @@ export class ClientPolicyController {
       },
     };
   }
+}
 
-  @Roles(Role.admin)
-  @Post('client-policy/notify')
-  @ApiOperation({ summary: 'Broadcast an app-update notice to installed apps' })
-  notify(@Body() dto: AppUpdateNotificationDto) {
-    return this.service.broadcast(dto);
+@ApiTags('admin-client-policy')
+@ApiBearerAuth()
+@Roles(Role.admin)
+@Controller('admin/client-policy')
+export class AdminClientPolicyController {
+  constructor(
+    private readonly service: ClientPolicyService,
+    private readonly audit: AuditService,
+  ) {}
+
+  @Post('notify')
+  @ApiOperation({ summary: 'Broadcast an app-update notice to installed apps (admin)' })
+  async notify(@CurrentUser() user: AuthenticatedUser, @Body() dto: AppUpdateNotificationDto) {
+    const result = await this.service.broadcast(dto);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'client_policy.notify',
+      entityType: 'client_policy',
+      details: dto as any,
+    });
+    return result;
   }
 }

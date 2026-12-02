@@ -1,3 +1,5 @@
+import { resolve } from 'node:path';
+
 function csv(value: string | undefined): string[] {
   return (value ?? '')
     .split(',')
@@ -76,6 +78,13 @@ export interface AppConfig {
     fastDeliveryFee: number;
     /** Pay-later settlements allowed per shopper per calendar month. */
     payLaterMonthlyLimit: number;
+    razorpayKeyId: string;
+    razorpayKeySecret: string;
+    razorpayWebhookSecret: string;
+  };
+  internal: {
+    /** Shared secret for /internal/v1/* service-to-service calls. */
+    serviceKey: string;
   };
   jwt: {
     accessSecret: string;
@@ -130,6 +139,11 @@ export interface AppConfig {
     ttl: number;
     limit: number;
   };
+  /** Frontend Jest suite exposed through the /monitor automated-testing tab. */
+  automatedTesting: {
+    projectPath: string;
+    timeoutMs: number;
+  };
   /** HMAC key for short-lived ad tracking tokens included with public ad lists. */
   videoAnalytics: {
     signingSecret: string;
@@ -171,6 +185,14 @@ export interface AppConfig {
     pushWebhookUrl: string;
     pushWebhookToken: string;
   };
+  legal: {
+    privacyPolicyUrl: string;
+    privacyPolicyContent: string;
+    privacyPolicyUpdatedAt: string;
+    termsUrl: string;
+    termsContent: string;
+    termsUpdatedAt: string;
+  };
 }
 
 export default (): AppConfig => ({
@@ -189,6 +211,12 @@ export default (): AppConfig => ({
     handlingFee: Number(process.env.HANDLING_FEE ?? 2),
     fastDeliveryFee: Number(process.env.FAST_DELIVERY_FEE ?? 50),
     payLaterMonthlyLimit: Number(process.env.PAY_LATER_MONTHLY_LIMIT ?? 3),
+    razorpayKeyId: process.env.RAZORPAY_KEY_ID ?? '',
+    razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET ?? '',
+    razorpayWebhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET ?? '',
+  },
+  internal: {
+    serviceKey: process.env.INTERNAL_SERVICE_KEY ?? '',
   },
   jwt: {
     accessSecret: process.env.JWT_ACCESS_SECRET ?? '',
@@ -237,6 +265,13 @@ export default (): AppConfig => ({
     ttl: Number(process.env.THROTTLE_TTL ?? 60),
     limit: Number(process.env.THROTTLE_LIMIT ?? 120),
   },
+  automatedTesting: {
+    projectPath: resolve(
+      process.cwd(),
+      process.env.AUTOMATED_TEST_PROJECT_PATH?.trim() || '../DukaanHub',
+    ),
+    timeoutMs: Number(process.env.AUTOMATED_TEST_TIMEOUT_MS ?? 180_000),
+  },
   videoAnalytics: {
     signingSecret: process.env.VIDEO_ANALYTICS_SIGNING_SECRET ?? '',
   },
@@ -274,5 +309,13 @@ export default (): AppConfig => ({
     downloadUrls: csv(process.env.STORE_UPDATE_DOWNLOAD_URLS),
     pushWebhookUrl: process.env.APP_UPDATE_PUSH_WEBHOOK_URL ?? '',
     pushWebhookToken: process.env.APP_UPDATE_PUSH_WEBHOOK_TOKEN ?? '',
+  },
+  legal: {
+    privacyPolicyUrl: process.env.LEGAL_PRIVACY_POLICY_URL ?? '',
+    privacyPolicyContent: process.env.LEGAL_PRIVACY_POLICY_CONTENT ?? '',
+    privacyPolicyUpdatedAt: process.env.LEGAL_PRIVACY_POLICY_UPDATED_AT ?? '',
+    termsUrl: process.env.LEGAL_TERMS_URL ?? '',
+    termsContent: process.env.LEGAL_TERMS_CONTENT ?? '',
+    termsUpdatedAt: process.env.LEGAL_TERMS_UPDATED_AT ?? '',
   },
 });

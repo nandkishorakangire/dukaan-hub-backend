@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Server } from 'socket.io';
+import { ROUTES } from '../common/constants/routes';
 
 /**
  * Thin wrapper around the Socket.IO server so domain services can publish
@@ -17,6 +18,16 @@ export class RealtimeService {
 
   setServer(server: Server): void {
     this.server = server;
+  }
+
+  getStats() {
+    const sockets = this.server?.sockets?.sockets;
+    return {
+      status: 'ok',
+      path: ROUTES.realtimeSocketPath,
+      connectedClients: sockets ? sockets.size : 0,
+      timestamp: new Date().toISOString(),
+    };
   }
 
   emitOrderUpdate(orderId: string, payload: unknown, participantIds: string[] = []): void {

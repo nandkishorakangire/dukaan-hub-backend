@@ -52,4 +52,44 @@ export class UploadsController {
   uploadMany(@UploadedFiles() files: Express.Multer.File[]) {
     return this.uploads.saveMany(files);
   }
+
+  @Post('image')
+  @ApiOperation({ summary: 'Upload an image' })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } }, required: ['file'] } })
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: HARD_LIMIT_BYTES } }))
+  uploadImage(@UploadedFile() file: Express.Multer.File) {
+    if (!file) throw new BadRequestException('file is required');
+    return this.uploads.save(file);
+  }
+
+  @Post('video')
+  @ApiOperation({ summary: 'Upload a video' })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } }, required: ['file'] } })
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: HARD_LIMIT_BYTES } }))
+  uploadVideo(@UploadedFile() file: Express.Multer.File) {
+    if (!file) throw new BadRequestException('file is required');
+    return this.uploads.save(file);
+  }
+
+  @Post('document')
+  @ApiOperation({ summary: 'Upload a document' })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } }, required: ['file'] } })
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: HARD_LIMIT_BYTES } }))
+  uploadDocument(@UploadedFile() file: Express.Multer.File) {
+    if (!file) throw new BadRequestException('file is required');
+    return this.uploads.save(file);
+  }
+
+  @Post('doc')
+  @ApiOperation({ summary: 'Upload a document (alias)' })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } }, required: ['file'] } })
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: HARD_LIMIT_BYTES } }))
+  uploadDoc(@UploadedFile() file: Express.Multer.File) {
+    if (!file) throw new BadRequestException('file is required');
+    return this.uploads.save(file);
+  }
 }

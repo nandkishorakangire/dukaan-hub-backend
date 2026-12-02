@@ -8,7 +8,10 @@ import {
 } from '@nestjs/core';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { AdsModule } from './ads/ads.module';
+import { AnalyticsModule } from './analytics/analytics.module';
+import { AutomatedTestingModule } from './automated-testing/automated-testing.module';
 import { MonitoringModule } from './monitoring/monitoring.module';
+import { MonitorToolsModule } from './monitor-tools/monitor-tools.module';
 import { RequestStatsMiddleware } from './monitoring/request-stats.middleware';
 import { AddressesModule } from './addresses/addresses.module';
 import { AppController } from './app.controller';
@@ -18,14 +21,21 @@ import { CategoriesModule } from './categories/categories.module';
 import { ClientPolicyModule } from './client-policy/client-policy.module';
 import { ChatModule } from './chat/chat.module';
 import { CouponsModule } from './coupons/coupons.module';
+import { SettingsModule } from './settings/settings.module';
+import { AuditModule } from './audit/audit.module';
+import { RefundsModule } from './refunds/refunds.module';
+import { DisputesModule } from './disputes/disputes.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
+import { AdminScopeGuard } from './common/guards/admin-scope.guard';
 import { AppThrottlerGuard } from './common/guards/throttler.guard';
 import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
 import { DecimalSerializerInterceptor } from './common/interceptors/decimal-serializer.interceptor';
 import configuration from './config/configuration';
 import { envValidationSchema } from './config/env.validation';
 import { HealthController } from './health/health.controller';
+import { InternalController } from './internal/internal.controller';
+import { PublicLegalController } from './legal/public-legal.controller';
 import { NotificationsModule } from './notifications/notifications.module';
 import { OrdersModule } from './orders/orders.module';
 import { PagesModule } from './pages/pages.module';
@@ -67,6 +77,8 @@ import { VideoAnalyticsModule } from './video-analytics/video-analytics.module';
     }),
     PrismaModule,
     MonitoringModule,
+    AutomatedTestingModule,
+    MonitorToolsModule,
     NotificationsModule,
     AuthModule,
     UsersModule,
@@ -83,15 +95,21 @@ import { VideoAnalyticsModule } from './video-analytics/video-analytics.module';
     PagesModule,
     AdsModule,
     VideoAnalyticsModule,
+    AnalyticsModule,
     TestStreamsModule,
     UploadsModule,
     CouponsModule,
+    SettingsModule,
+    AuditModule,
+    RefundsModule,
+    DisputesModule,
   ],
-  controllers: [AppController, HealthController],
+  controllers: [AppController, HealthController, InternalController, PublicLegalController],
   providers: [
     { provide: APP_GUARD, useClass: AppThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
+    { provide: APP_GUARD, useClass: AdminScopeGuard },
     {
       provide: APP_PIPE,
       useValue: new ValidationPipe({

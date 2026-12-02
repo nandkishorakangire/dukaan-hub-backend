@@ -1,8 +1,9 @@
 import { Controller, Get, Header } from '@nestjs/common';
 import { Public } from '../common/decorators/public.decorator';
+import { ROUTES } from '../common/constants/routes';
 import { MetricsService } from './metrics.service';
 
-@Controller('metrics')
+@Controller(ROUTES.metrics.replace(/^\//, ''))
 export class MetricsController {
   constructor(private readonly metrics: MetricsService) {}
 

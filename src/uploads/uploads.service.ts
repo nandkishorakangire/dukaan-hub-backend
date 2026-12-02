@@ -14,7 +14,30 @@ const MIME_EXTENSIONS: Record<string, string> = {
   'image/webp': '.webp',
   'image/gif': '.gif',
   'image/avif': '.avif',
+  'video/mp4': '.mp4',
+  'video/webm': '.webm',
+  'video/quicktime': '.mov',
   'application/pdf': '.pdf',
+  'text/plain': '.txt',
+  'text/csv': '.csv',
+  'application/msword': '.doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+};
+
+const MIME_KIND: Record<string, 'image' | 'video' | 'document'> = {
+  'image/jpeg': 'image',
+  'image/png': 'image',
+  'image/webp': 'image',
+  'image/gif': 'image',
+  'image/avif': 'image',
+  'video/mp4': 'video',
+  'video/webm': 'video',
+  'video/quicktime': 'video',
+  'application/pdf': 'document',
+  'text/plain': 'document',
+  'text/csv': 'document',
+  'application/msword': 'document',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'document',
 };
 
 export interface UploadedFileResult {
@@ -47,16 +70,14 @@ export class UploadsService {
       );
     }
 
+    const kind = MIME_KIND[file.mimetype] ?? 'document';
     const filename = `${randomUUID()}${extension}`;
-    const uploadDir = resolve(
-      process.cwd(),
-      this.config.get<string>('uploadDir') ?? 'uploads',
-    );
-    await mkdir(uploadDir, { recursive: true });
-    await writeFile(join(uploadDir, filename), file.buffer);
+    const mediaDir = resolve(process.cwd(), 'public', 'media', kind);
+    await mkdir(mediaDir, { recursive: true });
+    await writeFile(join(mediaDir, filename), file.buffer);
 
     const publicBaseUrl = (this.config.get<string>('publicBaseUrl') ?? '').replace(/\/$/, '');
-    const path = `/uploads/${filename}`;
+    const path = `/public/media/${kind}/${filename}`;
 
     return {
       filename,

@@ -32,26 +32,28 @@ export class VideoAnalyticsController {
   ingestBatch(@Body() dto: IngestVideoAnalyticsBatchDto, @CurrentUser() user?: AuthenticatedUser) {
     return this.analytics.ingestBatch(dto.events, user);
   }
+}
+
+@ApiTags('video-analytics')
+@ApiBearerAuth()
+@Roles(Role.admin)
+@Controller('admin/video-analytics')
+export class AdminVideoAnalyticsController {
+  constructor(private readonly analytics: VideoAnalyticsService) {}
 
   @Get('events')
-  @Roles(Role.admin)
-  @ApiBearerAuth()
   @ApiOperation({ summary: 'Admin: browse persisted player events' })
   list(@Query() query: ListVideoAnalyticsQueryDto) {
     return this.analytics.list(query);
   }
 
   @Get('summary')
-  @Roles(Role.admin)
-  @ApiBearerAuth()
   @ApiOperation({ summary: 'Admin: aggregate player and sponsor counters' })
   summary(@Query() query: SummaryQueryDto) {
     return this.analytics.summary(query.days);
   }
 
   @Get('overview')
-  @Roles(Role.admin)
-  @ApiBearerAuth()
   @ApiOperation({ summary: 'Admin: deep analytics dashboard aggregation' })
   overview(@Query() query: OverviewQueryDto) {
     return this.analytics.overview(query);

@@ -6,7 +6,7 @@ from mock/Supabase data to this API with minimal mapping.
 
 - **Stack:** NestJS 11, Next.js 15, Prisma 6, PostgreSQL, Passport JWT, Socket.IO, Swagger
 - **Base URL:** `http://localhost:4000/api/v1`
-- **Swagger UI:** `http://localhost:4000/docs`
+- **Docs index:** `http://localhost:4000/docs` (API: `/docs/api`, Webhooks: `/docs/webhooks`, Events: `/docs/events`)
 - **Monitoring dashboard:** `http://localhost:4000/monitor`
 
 ## Requirements
@@ -71,7 +71,9 @@ See [`.env.example`](./.env.example) for every variable.
 | `PUBLIC_BASE_URL` | Prefix used for uploaded file URLs |
 | `UPLOAD_DIR` | Local upload directory (served at `/uploads`) |
 | `MAX_UPLOAD_MB` | Maximum upload size |
-| `PAYMENT_WEBHOOK_SECRET` | HMAC secret for `POST /payments/webhook` |
+| `PAYMENT_WEBHOOK_SECRET` | HMAC secret for `POST /webhooks/v1/payments/internal` |
+| `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` | Razorpay API credentials for server-side order creation and signature checks |
+| `RAZORPAY_WEBHOOK_SECRET` | HMAC secret for `POST /webhooks/v1/payments/razorpay` |
 | `PAYMENTS_AUTO_CONFIRM` | Allow buyers to self-confirm internal payments |
 | `FREE_DELIVERY_THRESHOLD` / `DELIVERY_FEE` / `HANDLING_FEE` | Order pricing |
 | `THROTTLE_TTL` / `THROTTLE_LIMIT` | Rate limit window (seconds) and request count |
@@ -132,7 +134,7 @@ public; the notify route is admin-only.
 | --- | --- | --- |
 | GET | `/client-policy` | Full release policy consumed by the app's `loadClientPolicy()` |
 | GET | `/store-update` | Per-platform store metadata consumed by `StoreUpdateAdapter` |
-| POST | `/client-policy/notify` | Broadcasts `{ type: "app-update", ... }` over Socket.IO and `APP_UPDATE_PUSH_WEBHOOK_URL` |
+| POST | `/admin/client-policy/notify` | Broadcasts `{ type: "app-update", ... }` over Socket.IO and `APP_UPDATE_PUSH_WEBHOOK_URL` |
 
 Example `GET /api/v1/client-policy` response:
 
@@ -215,7 +217,7 @@ Example `GET /api/v1/store-update` response:
 Example admin broadcast:
 
 ```bash
-POST /api/v1/client-policy/notify
+POST /api/v1/admin/client-policy/notify
 Authorization: Bearer <adminAccessToken>
 Content-Type: application/json
 
@@ -271,14 +273,23 @@ cancellation allowed from `pending`, `confirmed` and `processing`.
 
 | Method | Route | Notes |
 | --- | --- | --- |
-| POST | `/intent` | Create an internal payment intent (returns UPI URI for `upi`) |
+| POST | `/intent` | Create an internal payment intent (returns UPI URI for `upi`, checkout details for `razorpay`) |
 | POST | `/confirm` | Seller confirms external payments; buyer only when `PAYMENTS_AUTO_CONFIRM=true` |
 | GET | `/` | List attempts (buyer, seller or admin) |
 
-Webhook: `POST /payments/webhook` with header
+Webhook: `POST /webhooks/v1/payments/internal` with header
 `x-dukaanhub-signature: sha256=<hmac>` over the raw JSON body and secret
 `PAYMENT_WEBHOOK_SECRET`. Body:
 `{ "reference": "...", "status": "paid" | "failed" | "refunded" }`.
+
+Razorpay: choose `provider: "razorpay"` on `/intent`. Keep
+`PAYMENTS_AUTO_CONFIRM=false` in production so only verified webhooks and seller
+actions can mark Razorpay orders paid. The response includes
+`razorpay: { key_id, order_id, amount, currency }` for checkout. On success,
+send `razorpay_payment_id`, `razorpay_order_id` and `razorpay_signature` with
+`/confirm`; the backend verifies the signature with `RAZORPAY_KEY_SECRET`.
+Provider webhooks go to `POST /webhooks/v1/payments/razorpay` with header
+`x-razorpay-signature` and secret `RAZORPAY_WEBHOOK_SECRET`.
 
 ### Chat (`/orders/:order_id/messages`)
 
@@ -349,6 +360,21 @@ breakdowns, top sources and sponsor totals. Use `source_id` to scope the result
 to one video, catalog item or OTT demo surface. The raw event endpoint supports
 `api.page()`-style pagination for drill-down.
 
+### Admin analytics overview (`/analytics`)
+
+| Method | Route | Notes |
+| --- | --- | --- |
+| GET | `/analytics/overview?days=30` | Admin: sample dashboard payload; `days` is 7, 30 or 90 |
+
+`src/analytics/analytics.data.ts` and `analytics.service.ts` generate a stable,
+date-seeded 180-day sample history: no database queries and no real user or order
+data. The response contains KPI values with previous-period baselines, a daily
+series, platform/city/channel breakdowns, a purchase funnel, and an identity
+sample that illustrates why reinstalls create new Firebase App Instance IDs while
+a signed-in `user.id` unifies them. The Expo admin screen
+`/admin/analytics-dashboard` consumes this endpoint; replace the service with
+real aggregates when production data is available.
+
 ### Player test streams (`/test-streams`)
 
 Public, read-only QA catalog consumed by the Expo app's `/streaming` screen:
@@ -368,17 +394,20 @@ bucket) and is never played by the app. Responses are cacheable
 (`public, max-age=300`). The Expo client falls back to the copy bundled in
 `@dukaanhub/video-player` when the API cannot be reached.
 
-### Uploads (`/uploads`)
+### Uploads (`/api/v1/uploads`)
 
-`POST /uploads` (multipart field `file`) and `POST /uploads/multiple`
-(field `files`, up to 10). Images (`jpeg`, `png`, `webp`, `gif`, `avif`) and PDFs
-are accepted. Files are written to `UPLOAD_DIR` and served from `/uploads/...`.
+`POST /api/v1/uploads` (multipart field `file`), `POST /api/v1/uploads/multiple`
+(field `files`, up to 10), and kind-specific routes `POST /api/v1/uploads/image`,
+`/video`, `/document`, `/doc`. Images (`jpeg`, `png`, `webp`, `gif`, `avif`) and
+PDFs are accepted. Files are written under `public/media/<kind>/...` and served
+from `/public/media/...` (also `/public/assets/...`, `/files/...`).
 
 ### Health
 
-`GET /health` (under the `/api/v1` prefix) is public and returns
-`status: ok|degraded` plus database state. The process starts even when
-PostgreSQL is unavailable so tooling and health checks still work.
+`GET /health`, `GET /readyz`, and `GET /livez` are public root-level ops
+endpoints (not under `/api/v1`) and return service/database probe status. The
+process starts even when PostgreSQL is unavailable so tooling and health checks
+still work.
 
 ## Monitoring
 
@@ -408,12 +437,48 @@ All monitoring endpoints are public (no JWT required):
 | --- | --- |
 | `GET /api/v1/monitor/status` | Status, database, uptime, system info and request analytics |
 | `GET /api/v1/monitor/health` | Lightweight health probe (`status`, `database`) |
-| `GET /api/v1/metrics` | Prometheus text-format metrics for Prometheus/Grafana scraping |
+| `GET /metrics` | Prometheus text-format metrics for Prometheus/Grafana scraping |
+| `GET /health` | Service and database health |
+| `GET /readyz` | Readiness probe (database) |
+| `GET /livez` | Liveness probe |
 
 Exported metrics include default Node.js process metrics (CPU, memory, event
 loop, GC), `http_requests_total`, `http_request_failures_total` and
 `http_requests_active`. Dashboard polling traffic is excluded from application
 request analytics.
+
+### Automated testing tab
+
+The dashboard's **Automated Testing** tab (`/monitor/automated-testing/`) runs
+the companion frontend's Jest suite and renders per-suite/per-test results,
+including failure messages and runner output. It uses these public endpoints:
+
+| Endpoint | Description |
+| --- | --- |
+| `GET /api/v1/monitor/automated-testing/status` | Current run state and summary |
+| `GET /api/v1/monitor/automated-testing/results` | Full report: suites, tests, failures |
+| `POST /api/v1/monitor/automated-testing/run` | Start a run (returns 202 immediately) |
+
+Only one run can be in flight at a time. Set `AUTOMATED_TEST_PROJECT_PATH` to
+the frontend checkout (defaults to `../DukaanHub`) and optionally
+`AUTOMATED_TEST_TIMEOUT_MS` (default 180000). The command is fixed —
+`npm test -- --ci --runInBand --json` — with no shell and no user-supplied
+arguments. Because these endpoints are public like the rest of `/monitor`,
+expose the dashboard only on a trusted network.
+
+### Settings, utilities and routes tabs
+
+Three more read-only tabs are available at `/monitor/settings/`,
+`/monitor/utilities/` and `/monitor/routes/`:
+
+| Endpoint | Description |
+| --- | --- |
+| `GET /api/v1/monitor/settings` | Redacted configuration and feature flags (secret values are never returned) |
+| `GET /api/v1/monitor/utilities/health` | Deep health probes, disk space, process/memory and key dependency versions |
+| `GET /api/v1/monitor/utilities/routes` | Live inventory of registered HTTP routes with method, path and access level |
+
+These endpoints are public like the other monitor APIs. They do not accept
+input or modify server state.
 
 ## Realtime (Socket.IO)
 

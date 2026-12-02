@@ -8,6 +8,7 @@ import helmet from 'helmet';
 import { existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { AppModule } from './app.module';
+import { ROUTES } from './common/constants/routes';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -17,35 +18,65 @@ async function bootstrap(): Promise<void> {
   const config = app.get(ConfigService);
   const port = config.get<number>('port') ?? 4000;
   const uploadDir = resolve(process.cwd(), config.get<string>('uploadDir') ?? 'uploads');
+  const publicMediaDir = resolve(process.cwd(), 'public', 'media');
+  const publicAssetsDir = resolve(process.cwd(), 'public', 'assets');
+  const filesDir = resolve(process.cwd(), 'files');
   const corsOrigins = config.get<string[]>('corsOrigins') ?? ['*'];
 
   mkdirSync(uploadDir, { recursive: true });
+  mkdirSync(publicMediaDir, { recursive: true });
+  mkdirSync(publicAssetsDir, { recursive: true });
+  mkdirSync(filesDir, { recursive: true });
 
-  app.setGlobalPrefix('api/v1');
+  app.setGlobalPrefix(ROUTES.apiBase.replace(/^\//, ''), {
+    exclude: [
+      ROUTES.metrics.replace(/^\//, ''),
+      ROUTES.health.replace(/^\//, ''),
+      ROUTES.readyz.replace(/^\//, ''),
+      ROUTES.livez.replace(/^\//, ''),
+      'webhooks/v1/(.*)',
+      'webhooks/v1',
+      'realtime/v1/(.*)',
+      'realtime/v1',
+      'internal/v1/(.*)',
+      'internal/v1',
+    ],
+  });
 
-  // Strict CSP for API responses. The static Next.js dashboard relies on inline
-  // bootstrap scripts, so it gets a slightly relaxed policy scoped to /monitor.
+  // Strict CSP for API responses. Dashboard and Swagger UI need inline scripts/styles.
   const apiHelmet = helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } });
-  const dashboardHelmet = helmet({
+  const docsHelmet = helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
     contentSecurityPolicy: {
       useDefaults: true,
       directives: {
         'script-src': ["'self'", "'unsafe-inline'"],
         'style-src': ["'self'", "'unsafe-inline'"],
+        'img-src': ["'self'", 'data:', 'https:'],
       },
     },
   });
   app.use((req: Request, res: Response, next: NextFunction) => {
-    const policy = req.path.startsWith('/monitor') ? dashboardHelmet : apiHelmet;
-    policy(req, res, next);
+    const relaxed = req.path.startsWith(ROUTES.monitor) || req.path.startsWith(ROUTES.docs);
+    (relaxed ? docsHelmet : apiHelmet)(req, res, next);
   });
 
-  app.enableCors({
-    origin: corsOrigins.includes('*') ? true : corsOrigins,
-    credentials: true,
+  app.enableCors((req: Request, callback) => {
+    const path = req.path || '';
+    // /api/v1/public/* is reserved for intentional public/embed APIs: no CORS.
+    if (path.startsWith(`${ROUTES.publicApiBase}/`)) {
+      return callback(null, { origin: false });
+    }
+    // Health/ops special cases are public non-CORS endpoints.
+    if (([ROUTES.health, ROUTES.readyz, ROUTES.livez, ROUTES.metrics] as string[]).includes(path)) {
+      return callback(null, { origin: false });
+    }
+    const origin = corsOrigins.includes('*') ? true : corsOrigins;
+    callback(null, { origin, credentials: true });
   });
-  app.useStaticAssets(uploadDir, { prefix: '/uploads/' });
+  app.useStaticAssets(publicMediaDir, { prefix: `${ROUTES.publicMedia}/` });
+  app.useStaticAssets(publicAssetsDir, { prefix: `${ROUTES.publicAssets}/` });
+  app.useStaticAssets(filesDir, { prefix: `${ROUTES.files}/` });
   app.enableShutdownHooks();
 
   // Serve the statically exported Next.js dashboard at /monitor/.
@@ -58,33 +89,238 @@ async function bootstrap(): Promise<void> {
       }
       next();
     });
-    app.useStaticAssets(dashboardDir, { prefix: '/monitor/' });
+    app.useStaticAssets(dashboardDir, { prefix: `${ROUTES.monitor}/` });
   } else {
     new Logger('Bootstrap').warn(
       'Dashboard not built - run `npm run build:dashboard` to enable /monitor',
     );
   }
 
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('DukaanHub API')
-    .setDescription(
-      'Multi-vendor commerce API for DukaanHub: storefronts, catalog, orders, payments, chat, pages, ads and realtime.',
-    )
-    .setVersion('1.0.0')
-    .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT' })
-    .addServer('/api/v1')
-    .build();
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('docs', app, document, {
+  const apiDocument = SwaggerModule.createDocument(
+    app,
+    new DocumentBuilder()
+      .setTitle('DukaanHub API Docs')
+      .setDescription(
+        'Main REST API documentation for DukaanHub: storefronts, catalog, orders, payments, chat, pages, ads and platform services.',
+      )
+      .setVersion('1.0.0')
+      .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT' })
+      .addServer(ROUTES.apiBase)
+      .build(),
+  );
+
+  const webhookDocument = SwaggerModule.createDocument(
+    app,
+    new DocumentBuilder()
+      .setTitle('DukaanHub Webhook Docs')
+      .setDescription(
+        'Inbound webhook endpoints received and processed by DukaanHub. Provider callbacks are under /webhooks/v1/*.',
+      )
+      .setVersion('1.0.0')
+      .addServer('/')
+      .build(),
+  );
+
+  const eventsDocument = SwaggerModule.createDocument(
+    app,
+    new DocumentBuilder()
+      .setTitle('DukaanHub Events Docs')
+      .setDescription(
+        'Realtime Socket.IO events and event-related endpoints exposed by DukaanHub.',
+      )
+      .setVersion('1.0.0')
+      .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT' })
+      .addServer('/')
+      .build(),
+  );
+
+  const filterDocument = (
+    source: any,
+    predicate: (path: string, methods: any) => boolean,
+    mutate?: (doc: any) => void,
+  ) => {
+    const doc = JSON.parse(JSON.stringify(source));
+    const paths: Record<string, any> = {};
+    for (const [path, methods] of Object.entries<any>(doc.paths ?? {})) {
+      if (predicate(path, methods)) paths[path] = methods;
+    }
+    doc.paths = paths;
+    const usedTags = new Set<string>();
+    for (const methods of Object.values<any>(paths)) {
+      for (const op of Object.values<any>(methods)) {
+        for (const tag of op?.tags ?? []) usedTags.add(tag);
+      }
+    }
+    if (Array.isArray(doc.tags)) doc.tags = doc.tags.filter((t: any) => usedTags.has(t?.name));
+    mutate?.(doc);
+    return doc;
+  };
+
+  const isWebhookPath = (path: string) => /webhook/i.test(path);
+  const isEventPath = (path: string) =>
+    /\/events\b/i.test(path) || /webhook-events/i.test(path) || /socket\.io/i.test(path) || /realtime/i.test(path);
+
+  const webhookDoc = filterDocument(webhookDocument, (path) => isWebhookPath(path), (doc) => {
+    doc.servers = [{ url: '/' }];
+  });
+
+  const socketEvent = (
+    name: string,
+    direction: 'server->client' | 'client->server',
+    summary: string,
+    description: string,
+    payload: any = { type: 'object', additionalProperties: true },
+  ) => ({
+    post: {
+      tags: ['Socket.IO Events'],
+      summary: `[${direction}] ${name}`,
+      description: `${summary}\n\n${description}\n\n**Transport:** Socket.IO at path \`/realtime/v1/socket.io\`.`,
+      requestBody: {
+        required: false,
+        content: { 'application/json': { schema: payload } },
+      },
+      responses: { '200': { description: 'Socket.IO event (documentation only)' } },
+    },
+  });
+
+  const eventsDoc = filterDocument(eventsDocument, (path) => isEventPath(path), (doc) => {
+    doc.servers = [{ url: '/' }];
+    doc.paths['/realtime/v1/socket.io'] = {
+      get: {
+        tags: ['Socket.IO Events'],
+        summary: 'Socket.IO realtime connection',
+        description:
+          'Connect using Socket.IO client with path `/realtime/v1/socket.io`. Auth token can be sent in `auth.token` or `Authorization: Bearer <token>` header during handshake.',
+        responses: {
+          '101': { description: 'WebSocket upgrade / Socket.IO handshake' },
+        },
+      },
+    };
+
+    Object.assign(doc.paths, {
+      '/realtime/v1/socket.io/events/authenticated': socketEvent(
+        'authenticated',
+        'server->client',
+        'Emitted after a valid handshake token is verified.',
+        'Client receives authenticated user identity.',
+        { type: 'object', properties: { id: { type: 'string' }, role: { type: 'string' }, roles: { type: 'array', items: { type: 'string' } } } },
+      ),
+      '/realtime/v1/socket.io/events/unauthorized': socketEvent(
+        'unauthorized',
+        'server->client',
+        'Emitted when handshake token is invalid/expired.',
+        'Client is disconnected after this event.',
+        { type: 'object', properties: { message: { type: 'string' } } },
+      ),
+      '/realtime/v1/socket.io/events/marketplace:join': socketEvent(
+        'marketplace:join',
+        'client->server',
+        'Join a marketplace room for public storefront updates.',
+        'Room: `marketplace:<marketplace_id>`.',
+        { type: 'object', properties: { marketplace_id: { type: 'string' } }, required: ['marketplace_id'] },
+      ),
+      '/realtime/v1/socket.io/events/marketplace:leave': socketEvent(
+        'marketplace:leave',
+        'client->server',
+        'Leave a marketplace room.',
+        'Room: `marketplace:<marketplace_id>`.',
+        { type: 'object', properties: { marketplace_id: { type: 'string' } } },
+      ),
+      '/realtime/v1/socket.io/events/order:join': socketEvent(
+        'order:join',
+        'client->server',
+        'Join an order room (buyer, marketplace owner, or admin).',
+        'Requires authenticated socket. Room: `order:<order_id>`.',
+        { type: 'object', properties: { order_id: { type: 'string' } }, required: ['order_id'] },
+      ),
+      '/realtime/v1/socket.io/events/order:leave': socketEvent(
+        'order:leave',
+        'client->server',
+        'Leave an order room.',
+        'Room: `order:<order_id>`.',
+        { type: 'object', properties: { order_id: { type: 'string' } } },
+      ),
+      '/realtime/v1/socket.io/events/chat:typing': socketEvent(
+        'chat:typing',
+        'client->server',
+        'Send typing indicator to an order chat room.',
+        'Also emitted server->client to other participants in the same order room.',
+        { type: 'object', properties: { order_id: { type: 'string' }, typing: { type: 'boolean' } }, required: ['order_id'] },
+      ),
+      '/realtime/v1/socket.io/events/order:update': socketEvent(
+        'order:update',
+        'server->client',
+        'Order status/details updated.',
+        'Emitted to `order:<orderId>` and `user:<participantId>` rooms.',
+      ),
+      '/realtime/v1/socket.io/events/marketplace:update': socketEvent(
+        'marketplace:update',
+        'server->client',
+        'Marketplace/storefront updated.',
+        'Emitted to `marketplace:<id>` and `public` rooms.',
+      ),
+      '/realtime/v1/socket.io/events/product:stock': socketEvent(
+        'product:stock',
+        'server->client',
+        'Product stock/availability changed.',
+        'Emitted to `marketplace:<marketplaceId>` room.',
+      ),
+      '/realtime/v1/socket.io/events/notification:new': socketEvent(
+        'notification:new',
+        'server->client',
+        'New notification for a user or public broadcast.',
+        'Emitted to `user:<userId>` or `public` depending on notification type.',
+      ),
+      '/realtime/v1/socket.io/events/chat:message': socketEvent(
+        'chat:message',
+        'server->client',
+        'New chat message in an order conversation.',
+        'Emitted to `order:<orderId>` room.',
+      ),
+      '/realtime/v1/socket.io/events/app-update': socketEvent(
+        'app-update',
+        'server->client',
+        'Client policy/app update broadcast.',
+        'Emitted to `public` room when app update policy is pushed.',
+      ),
+    });
+
+    doc.tags = [
+      ...(doc.tags ?? []).filter((t: any) => t?.name !== 'Realtime Events'),
+      {
+        name: 'Socket.IO Events',
+        description:
+          'Socket.IO realtime events. Connection path: `/realtime/v1/socket.io`. Rooms: `user:<id>`, `marketplace:<id>`, `order:<id>`, `public`.',
+      },
+    ];
+  });
+
+  app.getHttpAdapter().get('/docs', (_req: any, res: any) => {
+    res.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>DukaanHub Docs</title><style>body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0b1220;color:#e5eefc}main{max-width:860px;margin:0 auto;padding:40px 20px}a{color:#67e8f9;text-decoration:none}.card{display:block;background:#111827;border:1px solid #223049;border-radius:14px;padding:18px;margin:14px 0}.card:hover{border-color:#334155}h1{margin:0 0 8px}p{color:#94a3b8;margin:0}</style></head><body><main><h1>DukaanHub Docs</h1><p>Separate documentation surfaces.</p><a class="card" href="/docs/api"><strong>API Docs</strong><p>REST API Swagger documentation.</p></a><a class="card" href="/docs/webhooks"><strong>Webhook Docs</strong><p>Inbound webhook endpoints and contracts.</p></a><a class="card" href="/docs/events"><strong>Events Docs</strong><p>Realtime Socket.IO events and event-related endpoints.</p></a></main></body></html>`);
+  });
+
+  SwaggerModule.setup(ROUTES.docsApi.replace(/^\//, ''), app, apiDocument, {
+    swaggerOptions: { persistAuthorization: true },
+  });
+  SwaggerModule.setup(ROUTES.docsWebhooks.replace(/^\//, ''), app, webhookDoc, {
+    swaggerOptions: { persistAuthorization: true },
+  });
+  SwaggerModule.setup(ROUTES.docsEvents.replace(/^\//, ''), app, eventsDoc, {
     swaggerOptions: { persistAuthorization: true },
   });
 
   await app.listen(port, '0.0.0.0');
 
   const logger = new Logger('Bootstrap');
-  logger.log(`DukaanHub API listening on http://localhost:${port}/api/v1`);
-  logger.log(`Swagger docs at http://localhost:${port}/docs`);
-  logger.log(`Monitoring dashboard at http://localhost:${port}/monitor`);
+  logger.log(`DukaanHub API listening on http://localhost:${port}${ROUTES.apiBase}`);
+  logger.log(`Docs index at http://localhost:${port}${ROUTES.docs}`);
+  logger.log(`API Swagger docs at http://localhost:${port}${ROUTES.docsApi}`);
+  logger.log(`Webhook Swagger docs at http://localhost:${port}${ROUTES.docsWebhooks}`);
+  logger.log(`Events Swagger docs at http://localhost:${port}${ROUTES.docsEvents}`);
+  logger.log(`Realtime Socket.IO at http://localhost:${port}${ROUTES.realtimeSocketPath}`);
+  logger.log(`Metrics at http://localhost:${port}${ROUTES.metrics}`);
+  logger.log(`Health at http://localhost:${port}${ROUTES.health}`);
+  logger.log(`Monitoring dashboard at http://localhost:${port}${ROUTES.monitor}`);
 }
 
 void bootstrap();
