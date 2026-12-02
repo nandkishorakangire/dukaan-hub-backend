@@ -40,15 +40,19 @@ export class AdsController {
   @Get('mine')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Ads for the signed-in seller’s storefronts (admin: all ads)' })
-  mine(@CurrentUser() user: AuthenticatedUser, @Query() query: ListAdsQueryDto) {
-    return this.ads.mine(user, query);
+  async mine(@CurrentUser() user: AuthenticatedUser, @Query() query: ListAdsQueryDto) {
+    const result = await this.ads.mine(user, query);
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'ad.read_mine', entityType: 'ad', details: { count: Array.isArray((result as any)?.data) ? (result as any).data.length : undefined } as any });
+    return result;
   }
 
   @Get('mine/:id')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get an ad for editing, including paused or scheduled ads' })
-  mineById(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser) {
-    return this.ads.mineById(user, id);
+  async mineById(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser) {
+    const result = await this.ads.mineById(user, id);
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'ad.read_detail', entityType: 'ad', entityId: id } as any);
+    return result;
   }
 
   @Public()
