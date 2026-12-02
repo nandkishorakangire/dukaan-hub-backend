@@ -47,4 +47,14 @@ describe('PaymentsService gateway webhook dedupe/idempotency', () => {
     expect(prisma.refund.update).toHaveBeenCalled();
     expect((svc as any).syncRefundPaymentStatus).toHaveBeenCalledWith('p1');
   });
+
+  it('ignores refund webhook when no matching refund record exists', async () => {
+    const { svc, prisma, gateways } = build();
+    gateways.webhook.mockReturnValue({ normalizeWebhook: jest.fn().mockResolvedValue({ eventId: 'evt_rf_2', event: 'refund.failed', refund: { providerRefundId: 'rf_missing', status: 'failed' } }) });
+    prisma.webhookEventLog.create.mockResolvedValue({});
+    prisma.refund.findFirst.mockResolvedValue(null);
+    const res = await svc.handleGatewayWebhook('razorpay', Buffer.from('{}'), 'sig');
+    expect(res).toEqual({ received: true });
+    expect(prisma.webhookEventLog.update).toHaveBeenCalled();
+  });
 });
