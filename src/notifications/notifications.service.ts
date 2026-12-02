@@ -117,6 +117,22 @@ export class NotificationsService {
     return row;
   }
 
+  getPublicPushConfig() {
+    const vapidPublicKey = this.config.get<string>('VAPID_PUBLIC_KEY') || '';
+    const fcmConfigured = !!this.getFcmServiceAccount();
+    const apnsConfigured = !!(this.config.get<string>('APNS_KEY_ID') && this.config.get<string>('APNS_TEAM_ID') && this.config.get<string>('APNS_BUNDLE_ID') && this.config.get<string>('APNS_PRIVATE_KEY'));
+    const webPushConfigured = !!(vapidPublicKey && this.config.get<string>('VAPID_PRIVATE_KEY'));
+    return {
+      vapidPublicKey: vapidPublicKey || null,
+      providers: {
+        expo: true,
+        fcm: fcmConfigured,
+        apns: apnsConfigured,
+        webpush: webPushConfigured,
+      },
+    };
+  }
+
   async unregisterPushToken(userId: string, token: string) {
     await (this.prisma as any).pushDeviceToken.updateMany({ where: { user_id: userId, token }, data: { enabled: false } });
     return { ok: true };
@@ -132,8 +148,9 @@ export class NotificationsService {
     let anySent = false;
     for (const t of tokens) {
       try {
-        const ok = await this.sendPushToToken(t, title, body, data);
-        anySent = anySent || ok;
+        const result = await this.sendPushToToken(t, title, body, data);
+        if (result.ok) anySent = true;
+        if (result.permanentFail) await this.disablePushToken(t.id, result.reason);
       } catch (e) {
         this.logger.warn(`Push send failed for token ${t.id}: ${(e as any)?.message || e}`);
       }
@@ -141,7 +158,12 @@ export class NotificationsService {
     return anySent;
   }
 
-  private async sendPushToToken(t: any, title: string, body?: string, data?: any) {
+  private async disablePushToken(id: string, reason?: string) {
+    await (this.prisma as any).pushDeviceToken.updateMany({ where: { id }, data: { enabled: false } }).catch(() => {});
+    this.logger.warn(`Disabled push token ${id}${reason ? ': ' + reason : ''}`);
+  }
+
+  private async sendPushToToken(t: any, title: string, body?: string, data?: any): Promise<{ ok: boolean; permanentFail?: boolean; reason?: string }> {
     const token = String(t.token || '');
     const isExpo = t.provider === 'expo' || token.startsWith('ExponentPushToken[') || token.startsWith('ExpoPushToken[');
     if (isExpo) return this.sendExpoPush(token, title, body, data);
@@ -149,19 +171,24 @@ export class NotificationsService {
     if (t.provider === 'apns') return this.sendApnsPush(token, title, body, data);
     if (t.provider === 'webpush') return this.sendWebPush(token, title, body, data);
     this.logger.debug(`Push skipped: unknown provider ${t.provider}`);
-    return false;
+    return { ok: false };
   }
 
-  private async sendExpoPush(token: string, title: string, body?: string, data?: any) {
+  private async sendExpoPush(token: string, title: string, body?: string, data?: any): Promise<{ ok: boolean; permanentFail?: boolean; reason?: string }> {
     const res = await fetch('https://exp.host/--/api/v2/push/send', {
       method: 'POST',
       headers: { 'Accept': 'application/json', 'Accept-Encoding': 'gzip, deflate', 'Content-Type': 'application/json' },
       body: JSON.stringify({ to: token, sound: 'default', title, body: body || '', data: data || {} }),
     });
-    if (!res.ok) { this.logger.warn(`Expo push responded ${res.status}`); return false; }
+    if (!res.ok) { this.logger.warn(`Expo push responded ${res.status}`); return { ok: false }; }
     const json: any = await res.json().catch(() => null);
-    if (json?.data?.status === 'error') { this.logger.warn(`Expo push error: ${json.data.message || json.data.details?.error}`); return false; }
-    return true;
+    if (json?.data?.status === 'error') {
+      const errCode = json.data.details?.error || '';
+      const permanent = errCode === 'DeviceNotRegistered';
+      this.logger.warn(`Expo push error: ${json.data.message || errCode}`);
+      return { ok: false, permanentFail: permanent, reason: errCode || 'expo_error' };
+    }
+    return { ok: true };
   }
 
   private getFcmServiceAccount(): { projectId: string; clientEmail: string; privateKey: string } | null {
@@ -203,11 +230,11 @@ export class NotificationsService {
     }
   }
 
-  private async sendFcmPush(token: string, title: string, body?: string, data?: any) {
+  private async sendFcmPush(token: string, title: string, body?: string, data?: any): Promise<{ ok: boolean; permanentFail?: boolean; reason?: string }> {
     const sa = this.getFcmServiceAccount();
-    if (!sa) { this.logger.debug('FCM push skipped: service account not configured'); return false; }
+    if (!sa) { this.logger.debug('FCM push skipped: service account not configured'); return { ok: false }; }
     const accessToken = await this.getFcmAccessToken(sa);
-    if (!accessToken) return false;
+    if (!accessToken) return { ok: false };
     const message: any = {
       message: {
         token,
@@ -222,16 +249,23 @@ export class NotificationsService {
       headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(message),
     });
-    if (!res.ok) { const txt = await res.text().catch(() => ''); this.logger.warn(`FCM send failed ${res.status}: ${txt.slice(0,200)}`); return false; }
-    return true;
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      let errStatus = '';
+      try { errStatus = JSON.parse(txt)?.error?.status || ''; } catch {}
+      const permanent = res.status === 404 || errStatus === 'UNREGISTERED' || errStatus === 'INVALID_ARGUMENT';
+      this.logger.warn(`FCM send failed ${res.status}: ${txt.slice(0,200)}`);
+      return { ok: false, permanentFail: permanent, reason: errStatus || `http_${res.status}` };
+    }
+    return { ok: true };
   }
 
-  private async sendApnsPush(deviceToken: string, title: string, body?: string, data?: any) {
+  private async sendApnsPush(deviceToken: string, title: string, body?: string, data?: any): Promise<{ ok: boolean; permanentFail?: boolean; reason?: string }> {
     const keyId = this.config.get<string>('APNS_KEY_ID') || '';
     const teamId = this.config.get<string>('APNS_TEAM_ID') || '';
     const bundleId = this.config.get<string>('APNS_BUNDLE_ID') || '';
     const privateKey = (this.config.get<string>('APNS_PRIVATE_KEY') || '').replace(/\\n/g, '\n');
-    if (!keyId || !teamId || !bundleId || !privateKey) { this.logger.debug('APNs push skipped: APNs credentials not configured'); return false; }
+    if (!keyId || !teamId || !bundleId || !privateKey) { this.logger.debug('APNs push skipped: APNs credentials not configured'); return { ok: false }; }
     try {
       const now = Math.floor(Date.now() / 1000);
       if (!this.apnsJwt || this.apnsJwt.exp < now + 60) {
@@ -246,26 +280,30 @@ export class NotificationsService {
       const prod = String(this.config.get<string>('APNS_PRODUCTION') || 'false') === 'true';
       const host = prod ? 'api.push.apple.com' : 'api.sandbox.push.apple.com';
       const payload = JSON.stringify({ aps: { alert: { title, body: body || '' }, sound: 'default' }, ...(data || {}) });
-      const status = await new Promise<number>((resolve) => {
+      const result = await new Promise<{ status: number; body: string }>((resolve) => {
         const client = http2.connect(`https://${host}`);
-        client.on('error', () => { try { client.close(); } catch {} resolve(0); });
+        client.on('error', () => { try { client.close(); } catch {} resolve({ status: 0, body: '' }); });
         const req = client.request({ ':method': 'POST', ':path': `/3/device/${deviceToken}`, 'authorization': `bearer ${this.apnsJwt!.token}`, 'apns-topic': bundleId, 'apns-push-type': 'alert', 'apns-priority': '10' });
-        let code = 0;
+        let code = 0; let body = '';
         req.on('response', (headers) => { code = Number(headers[':status'] || 0); });
-        req.on('end', () => { try { client.close(); } catch {} resolve(code); });
-        req.on('error', () => { try { client.close(); } catch {} resolve(0); });
+        req.on('data', (chunk) => { body += chunk.toString(); });
+        req.on('end', () => { try { client.close(); } catch {} resolve({ status: code, body }); });
+        req.on('error', () => { try { client.close(); } catch {} resolve({ status: 0, body: '' }); });
         req.write(payload); req.end();
       });
-      if (status >= 200 && status < 300) return true;
-      this.logger.warn(`APNs push failed status ${status}`);
-      return false;
+      if (result.status >= 200 && result.status < 300) return { ok: true };
+      let reason = '';
+      try { reason = JSON.parse(result.body)?.reason || ''; } catch {}
+      const permanent = result.status === 410 || reason === 'BadDeviceToken' || reason === 'Unregistered';
+      this.logger.warn(`APNs push failed status ${result.status} ${reason}`);
+      return { ok: false, permanentFail: permanent, reason: reason || `http_${result.status}` };
     } catch (e) {
       this.logger.warn(`APNs push failed: ${(e as any)?.message || e}`);
-      return false;
+      return { ok: false };
     }
   }
 
-  private async sendWebPush(token: string, title: string, body?: string, data?: any) {
+  private async sendWebPush(token: string, title: string, body?: string, data?: any): Promise<{ ok: boolean; permanentFail?: boolean; reason?: string }> {
     const publicKey = this.config.get<string>('VAPID_PUBLIC_KEY') || '';
     const privateKey = this.config.get<string>('VAPID_PRIVATE_KEY') || '';
     const subject = this.config.get<string>('VAPID_SUBJECT') || 'mailto:admin@dukaanhub.com';
@@ -275,14 +313,16 @@ export class NotificationsService {
       // Plain token (e.g. web FCM token) - try FCM if configured.
       return this.sendFcmPush(token, title, body, data);
     }
-    if (!publicKey || !privateKey) { this.logger.debug('WebPush skipped: VAPID keys not configured'); return false; }
+    if (!publicKey || !privateKey) { this.logger.debug('WebPush skipped: VAPID keys not configured'); return { ok: false }; }
     try {
       webpush.setVapidDetails(subject, publicKey, privateKey);
       await webpush.sendNotification(subscription, JSON.stringify({ title, body: body || '', data: data || {} }));
-      return true;
-    } catch (e) {
-      this.logger.warn(`WebPush send failed: ${(e as any)?.message || e}`);
-      return false;
+      return { ok: true };
+    } catch (e: any) {
+      const status = e?.statusCode || e?.status;
+      const permanent = status === 404 || status === 410;
+      this.logger.warn(`WebPush send failed: ${e?.message || e}`);
+      return { ok: false, permanentFail: permanent, reason: `http_${status || 'error'}` };
     }
   }
 

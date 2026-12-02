@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { Public } from '../common/decorators/public.decorator';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { NotificationsService } from './notifications.service';
 
@@ -44,6 +45,13 @@ export class NotificationsController {
   @ApiOperation({ summary: 'Mark all notifications as read' })
   markAllRead(@CurrentUser() user: AuthenticatedUser) {
     return this.notifications.markAllRead(user.id);
+  }
+
+  @Public()
+  @Get('push-config')
+  @ApiOperation({ summary: 'Get public push configuration (no secrets)' })
+  getPushConfig() {
+    return this.notifications.getPublicPushConfig();
   }
 
   @Get('push-tokens')
