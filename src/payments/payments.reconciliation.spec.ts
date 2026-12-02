@@ -58,4 +58,13 @@ describe('PaymentsService reconciliation suggest/auto-fix', () => {
     expect(res.fixed).toBe(1);
     expect(res.failed).toBe(0);
   });
+
+  it('resolves mismatch with note', async () => {
+    const { svc, prisma } = build();
+    prisma.reconciliationMismatch.findUnique.mockResolvedValue({ id: 'm9', status: ReconciliationMismatchStatus.open });
+    prisma.reconciliationMismatch.update.mockResolvedValue({ id: 'm9', status: ReconciliationMismatchStatus.resolved, resolution_note: 'checked' });
+    const res = await svc.adminResolveMismatch('m9', 'admin1', { status: ReconciliationMismatchStatus.resolved, resolution_note: 'checked' } as any);
+    expect(prisma.reconciliationMismatch.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'm9' } }));
+    expect(res.status).toBe(ReconciliationMismatchStatus.resolved);
+  });
 });
