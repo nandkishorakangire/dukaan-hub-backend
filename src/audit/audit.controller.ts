@@ -17,7 +17,7 @@ export class AuditController {
 
   @Get()
   @ApiOperation({ summary: 'List admin audit logs' })
-  list(
+  async list(
     @CurrentUser() user: AuthenticatedUser,
     @Query('page') page = '1',
     @Query('limit') limit = '20',
@@ -29,7 +29,7 @@ export class AuditController {
     @Query('dateFrom') dateFrom?: string,
     @Query('dateTo') dateTo?: string,
   ) {
-    return this.audit.list(user, {
+    const result = await this.audit.list(user, {
       page: Math.max(1, Number(page) || 1),
       limit: Math.min(100, Math.max(1, Number(limit) || 20)),
       entityType,
@@ -40,6 +40,8 @@ export class AuditController {
       dateFrom,
       dateTo,
     });
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'audit.read', entityType: 'audit_log', details: { entityType, actorId, actorType, action } as any });
+    return result;
   }
 
   @Get('export')

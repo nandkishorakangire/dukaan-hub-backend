@@ -43,6 +43,14 @@ describe('NotificationsService dispatch/prefs', () => {
     expect(emailSender.send).toHaveBeenCalledWith(expect.objectContaining({ to: 'u@example.com', subject: '[DukaanHub] Approved' }));
   });
 
+  it('upsertPreferences merges routing', async () => {
+    const { svc, prisma } = build();
+    prisma.notificationPreference.upsert.mockResolvedValue({ in_app_enabled: true, email_enabled: true, push_enabled: false, routing: { 'refund.requested': { in_app: true, email: true, push: false } } });
+    const res = await svc.upsertPreferences('u1', { email_enabled: true, routing: { 'refund.requested': { in_app: true, email: true, push: false } } });
+    expect(res.email_enabled).toBe(true);
+    expect(res.routing['refund.requested'].email).toBe(true);
+  });
+
   it('registers push token and public config reports no secrets', async () => {
     const { svc, prisma } = build();
     prisma.pushDeviceToken.upsert.mockResolvedValue({ id: 't1', token: 'ExponentPushToken[abc]' });
