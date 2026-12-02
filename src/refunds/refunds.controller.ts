@@ -20,8 +20,10 @@ export class RefundsController {
   @Get('summary')
   @Roles(Role.admin, Role.seller)
   @ApiOperation({ summary: 'Refund summary counts' })
-  summary(@CurrentUser() user: AuthenticatedUser) {
-    return this.refunds.summary(user);
+  async summary(@CurrentUser() user: AuthenticatedUser) {
+    const result = await this.refunds.summary(user);
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'refund.read_summary', entityType: 'refund' }).catch(() => undefined);
+    return result;
   }
 
   @Get()

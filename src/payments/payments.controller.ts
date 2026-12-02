@@ -159,8 +159,10 @@ export class AdminPaymentsController {
 
   @Get('reconciliation')
   @ApiOperation({ summary: 'Reconciliation summary (admin)' })
-  reconciliation() {
-    return this.payments.adminReconciliationSummary();
+  async reconciliation(@CurrentUser() user: AuthenticatedUser) {
+    const result = await this.payments.adminReconciliationSummary();
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'reconciliation.read_summary', entityType: 'reconciliation' }).catch(() => undefined);
+    return result;
   }
 
   @Post('reconciliation/run')
@@ -200,8 +202,10 @@ export class AdminPaymentsController {
 
   @Get('reconciliation/mismatches/:id/suggest')
   @ApiOperation({ summary: 'Suggest reconciliation mismatch fix (admin)' })
-  suggestMismatchFix(@Param('id', ParseUUIDPipe) id: string) {
-    return this.payments.adminSuggestMismatchFix(id);
+  async suggestMismatchFix(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
+    const result = await this.payments.adminSuggestMismatchFix(id);
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'reconciliation.mismatch.suggest', entityType: 'reconciliation_mismatch', entityId: id }).catch(() => undefined);
+    return result;
   }
 
   @Post('reconciliation/mismatches/:id/auto-fix')

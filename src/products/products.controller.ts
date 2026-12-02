@@ -85,13 +85,16 @@ export class ProductsController {
   @ApiBearerAuth()
   @Roles(Role.admin)
   @ApiOperation({ summary: 'List all products across marketplaces (admin)' })
-  adminList(
+  async adminList(
+    @CurrentUser() user: AuthenticatedUser,
     @Query() query: ListProductsQueryDto,
     @Query('marketplace_id') marketplace_id?: string,
     @Query('active') active?: string,
   ) {
     const parsedActive = active === 'true' ? true : active === 'false' ? false : undefined;
-    return this.products.adminList({ ...query, marketplace_id, active: parsedActive });
+    const result = await this.products.adminList({ ...query, marketplace_id, active: parsedActive });
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'product.admin_read', entityType: 'product', details: { marketplace_id, active, page: (query as any).page, limit: (query as any).limit } as any }).catch(() => undefined);
+    return result;
   }
 
   @Public()

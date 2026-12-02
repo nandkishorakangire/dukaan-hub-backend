@@ -22,8 +22,10 @@ export class DisputesController {
 
   @Get('overdue')
   @ApiOperation({ summary: 'List overdue disputes (admin)' })
-  overdue(@Query('page') page = '1', @Query('limit') limit = '20') {
-    return this.disputes.listOverdue({ page: Math.max(1, Number(page) || 1), limit: Math.min(100, Math.max(1, Number(limit) || 20)) });
+  async overdue(@CurrentUser() user: AuthenticatedUser, @Query('page') page = '1', @Query('limit') limit = '20') {
+    const result = await this.disputes.listOverdue({ page: Math.max(1, Number(page) || 1), limit: Math.min(100, Math.max(1, Number(limit) || 20)) });
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'dispute.read_overdue', entityType: 'dispute', details: { page, limit } as any }).catch(() => undefined);
+    return result;
   }
 
   @Post('sla/check')
@@ -57,7 +59,7 @@ export class DisputesController {
   @ApiOperation({ summary: 'Create dispute record (admin)' })
   async create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateDisputeDto) {
     const result = await this.disputes.create(dto, user.id);
-    await this.audit.log({ actorId: user.id, actorName: user.name, action: 'dispute.create', entityType: 'dispute', entityId: (result as any).id, details: dto as any });
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'dispute.create', entityType: 'dispute', entityId: (result as any).id, details: dto as any });
     return result;
   }
 
@@ -89,7 +91,7 @@ export class DisputesController {
   @ApiOperation({ summary: 'Update dispute (admin)' })
   async update(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateDisputeDto) {
     const result = await this.disputes.update(id, dto, user.id);
-    await this.audit.log({ actorId: user.id, actorName: user.name, action: 'dispute.update', entityType: 'dispute', entityId: id, details: dto as any });
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'dispute.update', entityType: 'dispute', entityId: id, details: dto as any });
     return result;
   }
 }
