@@ -73,3 +73,11 @@ describe('DisputesService', () => {
     prisma.dispute.findUnique.mockResolvedValue({ id: 'd1', status: DisputeStatus.open, metadata: {}, order: { marketplace: { owner_id: 's1' } } });
     await expect(service.addEvidence('d1', { type: 'text', content: 'hi' } as any, { id: 's1', role: 'seller', roles: ['seller'] } as any)).rejects.toThrow('disabled by policy');
   });
+
+
+  it('blocks seller evidence type not permitted by policy', async () => {
+    const { service, prisma, settings } = build();
+    settings.list.mockResolvedValue({ dispute_seller_evidence_enabled: 'true', dispute_seller_evidence_types: 'text' });
+    prisma.dispute.findUnique.mockResolvedValue({ id: 'd1', status: DisputeStatus.open, metadata: {}, order: { marketplace: { owner_id: 's1' } } });
+    await expect(service.addEvidence('d1', { type: 'image', content: 'hi' } as any, { id: 's1', role: 'seller', roles: ['seller'] } as any)).rejects.toThrow('not permitted');
+  });

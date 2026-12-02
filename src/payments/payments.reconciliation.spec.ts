@@ -44,4 +44,18 @@ describe('PaymentsService reconciliation suggest/auto-fix', () => {
     prisma.reconciliationMismatch.findUnique.mockResolvedValue({ id: 'm3', type: 'db_paid_gateway_failed', status: ReconciliationMismatchStatus.open });
     await expect(svc.adminAutoFixMismatch('m3', 'admin1')).rejects.toBeInstanceOf(BadRequestException);
   });
+
+  it('batch auto-fixes safe mismatches and skips unsafe ones', async () => {
+    const { svc, prisma } = build();
+    prisma.reconciliationMismatch.findMany.mockResolvedValue([{ id: 'm4', type: 'refunded_without_refund_record', status: ReconciliationMismatchStatus.open }]);
+    prisma.reconciliationMismatch.findUnique.mockResolvedValue({ id: 'm4', type: 'refunded_without_refund_record', status: ReconciliationMismatchStatus.open, payment_id: 'p4' });
+    prisma.payment.findUnique.mockResolvedValue({ id: 'p4', order_id: 'o4', amount: 50, currency: 'INR', provider: 'mock', status: PaymentStatus.refunded });
+    prisma.refund.count.mockResolvedValue(0);
+    prisma.refund.create.mockResolvedValue({ id: 'r4' });
+    prisma.reconciliationMismatch.update.mockResolvedValue({ id: 'm4', status: ReconciliationMismatchStatus.auto_fixed });
+    const res = await svc.adminAutoFixSafeMismatches('admin1', 10);
+    expect(res.requested).toBe(1);
+    expect(res.fixed).toBe(1);
+    expect(res.failed).toBe(0);
+  });
 });
