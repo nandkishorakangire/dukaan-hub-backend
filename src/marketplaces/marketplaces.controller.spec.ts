@@ -7,8 +7,8 @@ import { MarketplacesController } from './marketplaces.controller';
  * `IS_PUBLIC_KEY` from each handler, so asserting the metadata is enough.
  */
 describe('MarketplacesController route visibility', () => {
-  const isPublic = (handler: keyof MarketplacesController) =>
-    Reflect.getMetadata(IS_PUBLIC_KEY, MarketplacesController.prototype[handler]) === true;
+  const isPublic = (handler: string) =>
+    Reflect.getMetadata(IS_PUBLIC_KEY, (MarketplacesController.prototype as any)[handler]) === true;
 
   it.each(['list', 'trending', 'bySlug', 'byId'] as const)('%s is public', (handler) => {
     expect(isPublic(handler)).toBe(true);

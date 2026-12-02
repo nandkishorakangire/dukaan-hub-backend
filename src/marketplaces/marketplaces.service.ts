@@ -192,6 +192,7 @@ export class MarketplacesService {
           : {}),
         ...(dto.is_published !== undefined ? { is_published: dto.is_published } : {}),
         ...(dto.accepts_cod !== undefined ? { accepts_cod: dto.accepts_cod } : {}),
+        ...(dto.is_featured !== undefined && isAdmin(user) ? { is_featured: dto.is_featured } : {}),
       },
     });
   }
@@ -200,6 +201,35 @@ export class MarketplacesService {
     await this.assertOwned(id, user);
     await this.prisma.marketplace.delete({ where: { id } });
     return { success: true };
+  }
+
+  async adminList(query: { page: number; limit: number; search?: string; published?: boolean; featured?: boolean }) {
+    const search = query.search?.trim();
+    const where: Prisma.MarketplaceWhereInput = {
+      ...(query.published !== undefined ? { is_published: query.published } : {}),
+      ...(query.featured !== undefined ? { is_featured: query.featured } : {}),
+      ...(search
+        ? {
+            OR: [
+              { name: { contains: search, mode: 'insensitive' } },
+              { slug: { contains: search, mode: 'insensitive' } },
+              { category: { contains: search, mode: 'insensitive' } },
+              { owner: { name: { contains: search, mode: 'insensitive' } } },
+            ],
+          }
+        : {}),
+    };
+    const [data, total] = await this.prisma.$transaction([
+      this.prisma.marketplace.findMany({
+        where,
+        include: { owner: { select: { id: true, name: true, email: true } } },
+        orderBy: [{ created_at: 'desc' }],
+        skip: (query.page - 1) * query.limit,
+        take: query.limit,
+      }),
+      this.prisma.marketplace.count({ where }),
+    ]);
+    return paginate(data, total, query.page, query.limit);
   }
 
   /** Loads a marketplace and verifies that the caller owns it (admins bypass). */

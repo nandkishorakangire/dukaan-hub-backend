@@ -47,6 +47,47 @@ export class ProductsService {
     return this.list({ is_active: true, marketplace: { is_published: true } }, query);
   }
 
+  async adminList(query: ListProductsQueryDto & { marketplace_id?: string; active?: boolean }) {
+    const where: Prisma.ProductWhereInput = {
+      ...(query.marketplace_id ? { marketplace_id: query.marketplace_id } : {}),
+      ...(query.category_id ? { category_id: query.category_id } : {}),
+      ...(query.active !== undefined ? { is_active: query.active } : {}),
+      ...(query.search
+        ? {
+            OR: [
+              { name: { contains: query.search, mode: 'insensitive' } },
+              { description: { contains: query.search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+
+    const orderBy: Prisma.ProductOrderByWithRelationInput =
+      query.sort === 'price_asc'
+        ? { price: 'asc' }
+        : query.sort === 'price_desc'
+          ? { price: 'desc' }
+          : query.sort === 'name'
+            ? { name: 'asc' }
+            : { created_at: 'desc' };
+
+    const [data, total] = await this.prisma.$transaction([
+      this.prisma.product.findMany({
+        where,
+        include: {
+          ...productInclude,
+          marketplace: { select: { id: true, name: true, slug: true, logo_url: true } },
+        },
+        orderBy,
+        skip: (query.page - 1) * query.limit,
+        take: query.limit,
+      }),
+      this.prisma.product.count({ where }),
+    ]);
+
+    return paginate(data, total, query.page, query.limit);
+  }
+
   async listAllForOwner(
     marketplaceId: string,
     user: AuthenticatedUser,

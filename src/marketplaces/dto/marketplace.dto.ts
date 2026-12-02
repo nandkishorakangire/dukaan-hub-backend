@@ -132,6 +132,11 @@ export class CreateMarketplaceDto {
   @IsOptional()
   @IsBoolean()
   accepts_cod?: boolean;
+
+  /** Admin-only in practice; service enforces. */
+  @IsOptional()
+  @IsBoolean()
+  is_featured?: boolean;
 }
 
 export class UpdateMarketplaceDto extends PartialType(CreateMarketplaceDto) {}

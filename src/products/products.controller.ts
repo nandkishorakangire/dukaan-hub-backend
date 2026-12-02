@@ -10,8 +10,11 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Role } from '@prisma/client';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Public } from '../common/decorators/public.decorator';
+import { Roles } from '../common/decorators/roles.decorator';
+import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import {
   CreateProductDto,
@@ -24,7 +27,10 @@ import { ProductsService } from './products.service';
 @ApiTags('products')
 @Controller()
 export class ProductsController {
-  constructor(private readonly products: ProductsService) {}
+  constructor(
+    private readonly products: ProductsService,
+    private readonly audit: AuditService,
+  ) {}
 
   @Public()
   @Get('marketplaces/:marketplace_id/products')
@@ -50,12 +56,21 @@ export class ProductsController {
   @Post('marketplaces/:marketplace_id/products')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Create a product (owner/admin)' })
-  create(
+  async create(
     @Param('marketplace_id', ParseUUIDPipe) marketplaceId: string,
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: CreateProductDto,
   ) {
-    return this.products.create(marketplaceId, user, dto);
+    const result = await this.products.create(marketplaceId, user, dto);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'product.create',
+      entityType: 'product',
+      entityId: (result as any).id,
+      details: { marketplaceId, name: dto.name } as any,
+    });
+    return result;
   }
 
   @Public()
@@ -63,6 +78,19 @@ export class ProductsController {
   @ApiOperation({ summary: 'List active products across all storefronts' })
   global(@Query() query: ListProductsQueryDto) {
     return this.products.listGlobal(query);
+  }
+
+  @Get('admin/products')
+  @ApiBearerAuth()
+  @Roles(Role.admin)
+  @ApiOperation({ summary: 'List all products across marketplaces (admin)' })
+  adminList(
+    @Query() query: ListProductsQueryDto,
+    @Query('marketplace_id') marketplace_id?: string,
+    @Query('active') active?: string,
+  ) {
+    const parsedActive = active === 'true' ? true : active === 'false' ? false : undefined;
+    return this.products.adminList({ ...query, marketplace_id, active: parsedActive });
   }
 
   @Public()
@@ -75,29 +103,55 @@ export class ProductsController {
   @Patch('products/:id')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Update a product (owner/admin)' })
-  update(
+  async update(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: UpdateProductDto,
   ) {
-    return this.products.update(id, user, dto);
+    const result = await this.products.update(id, user, dto);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'product.update',
+      entityType: 'product',
+      entityId: id,
+      details: dto as any,
+    });
+    return result;
   }
 
   @Patch('products/:id/stock')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Set stock quantity (owner/admin)' })
-  stock(
+  async stock(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: UpdateStockDto,
   ) {
-    return this.products.updateStock(id, user, dto.stock_quantity);
+    const result = await this.products.updateStock(id, user, dto.stock_quantity);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'product.stock.update',
+      entityType: 'product',
+      entityId: id,
+      details: { stock_quantity: dto.stock_quantity } as any,
+    });
+    return result;
   }
 
   @Delete('products/:id')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Delete a product (owner/admin)' })
-  remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser) {
-    return this.products.remove(id, user);
+  async remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser) {
+    const result = await this.products.remove(id, user);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'product.delete',
+      entityType: 'product',
+      entityId: id,
+    });
+    return result;
   }
 }

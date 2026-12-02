@@ -1,0 +1,63 @@
+import { BadRequestException } from '@nestjs/common';
+import { PaymentStatus, RefundStatus, Role } from '@prisma/client';
+import { RefundsService } from './refunds.service';
+import { PrismaService } from '../prisma/prisma.service';
+
+function build() {
+  const tx = {
+    payment: { findUnique: jest.fn(), update: jest.fn() },
+    refund: { findMany: jest.fn(), create: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
+    order: { update: jest.fn() },
+  };
+  const prisma = {
+    refund: { findMany: jest.fn(), count: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
+    $transaction: jest.fn(async (fn: any) => fn(tx)),
+  } as any;
+  const settings = { list: jest.fn().mockResolvedValue({}) } as any;
+  const gateways = { get: jest.fn() } as any;
+  const notifications = { createNotification: jest.fn().mockResolvedValue(null), createManyNotifications: jest.fn().mockResolvedValue({ count: 0 }), dispatch: jest.fn().mockResolvedValue({}), dispatchMany: jest.fn().mockResolvedValue({ count: 0 }) } as any;
+  return { service: new RefundsService(prisma as PrismaService, settings, gateways, notifications), prisma, tx, settings, gateways, notifications };
+}
+
+const admin = { id: 'admin1', name: 'Admin', email: 'a@a.com', role: Role.admin, roles: [Role.admin] } as any;
+
+describe('RefundsService', () => {
+  it('creates a manual refund record and syncs payment status', async () => {
+    const { service, tx } = build();
+    tx.payment.findUnique
+      .mockResolvedValueOnce({ id: 'p1', order_id: 'o1', amount: 100, currency: 'INR', provider: 'mock', status: PaymentStatus.paid, order: { marketplace: { owner_id: 's1' } } })
+      .mockResolvedValueOnce({ id: 'p1', order_id: 'o1', amount: 100, status: PaymentStatus.paid });
+    tx.refund.findMany
+      .mockResolvedValueOnce([]) // counted before create
+      .mockResolvedValueOnce([{ amount: 50, status: RefundStatus.recorded }]); // sync
+    tx.refund.create.mockResolvedValue({ id: 'r1', status: RefundStatus.recorded });
+
+    const result = await service.create({ order_id: 'o1', payment_id: 'p1', amount: 50 } as any, admin);
+
+    expect(result.id).toBe('r1');
+    expect(tx.payment.update).toHaveBeenCalledWith({ where: { id: 'p1' }, data: { status: PaymentStatus.partially_refunded } });
+  });
+
+  it('rejects refund amount above remaining refundable amount', async () => {
+    const { service, tx } = build();
+    tx.payment.findUnique.mockResolvedValue({ id: 'p1', order_id: 'o1', amount: 100, currency: 'INR', provider: 'mock', status: PaymentStatus.paid, order: { marketplace: { owner_id: 's1' } } });
+    tx.refund.findMany.mockResolvedValue([{ amount: 80, status: RefundStatus.recorded }]);
+
+    await expect(service.create({ order_id: 'o1', payment_id: 'p1', amount: 30 } as any, admin)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('batch retries failed provider refunds', async () => {
+    const { service, prisma } = build();
+    prisma.refund.findMany.mockResolvedValueOnce([{ id: 'r1' }]); // candidates
+    // retry() calls findUnique, update, tryExecuteProviderRefund (findUnique with include), then findUnique
+    prisma.refund.findUnique
+      .mockResolvedValueOnce({ id: 'r1', mode: 'provider', status: RefundStatus.failed, metadata: {} })
+      .mockResolvedValueOnce({ id: 'r1', mode: 'provider', status: RefundStatus.approved, provider: 'cod', payment: { provider: 'cod' }, order: {}, metadata: {} })
+      .mockResolvedValueOnce({ id: 'r1', status: RefundStatus.approved });
+    prisma.refund.update.mockResolvedValue({ id: 'r1', status: RefundStatus.approved, mode: 'provider' });
+
+    const result = await service.retryFailedProviderRefunds(admin, 10);
+    expect(result.requested).toBe(1);
+    expect(result.results[0].ok).toBe(true);
+  });
+});

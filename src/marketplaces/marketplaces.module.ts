@@ -1,9 +1,9 @@
 import { Module } from '@nestjs/common';
-import { MarketplacesController } from './marketplaces.controller';
+import { AdminMarketplacesController, MarketplacesController } from './marketplaces.controller';
 import { MarketplacesService } from './marketplaces.service';
 
 @Module({
-  controllers: [MarketplacesController],
+  controllers: [MarketplacesController, AdminMarketplacesController],
   providers: [MarketplacesService],
   exports: [MarketplacesService],
 })

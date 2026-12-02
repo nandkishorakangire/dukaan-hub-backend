@@ -167,6 +167,8 @@ export class PaymentMethodsService {
           brand,
           last4,
           expiry,
+          gateway: dto.gateway ?? null,
+          gateway_token: dto.gateway_token ?? null,
         };
       }
 

@@ -20,8 +20,8 @@ describe('Health (e2e)', () => {
     await app?.close();
   });
 
-  it('GET /api/v1/health reports service status', async () => {
-    const response = await request(app.getHttpServer()).get('/api/v1/health').expect(200);
+  it('GET /health reports service status', async () => {
+    const response = await request(app.getHttpServer()).get('/health').expect(200);
 
     expect(response.body).toMatchObject({
       status: expect.stringMatching(/^(ok|degraded)$/),
@@ -71,9 +71,9 @@ describe('Health (e2e)', () => {
     });
   });
 
-  it('GET /api/v1/metrics exposes Prometheus metrics', async () => {
+  it('GET /metrics exposes Prometheus metrics', async () => {
     const response = await request(app.getHttpServer())
-      .get('/api/v1/metrics')
+      .get('/metrics')
       .expect(200);
 
     expect(response.text).toContain('http_requests_total');

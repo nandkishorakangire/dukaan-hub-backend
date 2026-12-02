@@ -1,12 +1,32 @@
 import { Module } from '@nestjs/common';
 import { OrdersModule } from '../orders/orders.module';
-import { OrderPaymentsController, PayLaterController, PaymentWebhookController } from './payments.controller';
+import {
+  AdminPaymentsController,
+  OrderPaymentsController,
+  PayLaterController,
+  PaymentWebhookController,
+} from './payments.controller';
 import { PaymentsService } from './payments.service';
+import { LocalPaymentGateway } from './providers/local-payment.gateway';
+import { PayLaterPaymentGateway } from './providers/pay-later.gateway';
+import { PaymentGatewayService } from './providers/payment-gateway.service';
+import { RazorpayPaymentGateway } from './providers/razorpay-payment.gateway';
 
 @Module({
   imports: [OrdersModule],
-  controllers: [OrderPaymentsController, PayLaterController, PaymentWebhookController],
-  providers: [PaymentsService],
-  exports: [PaymentsService],
+  controllers: [
+    OrderPaymentsController,
+    PayLaterController,
+    PaymentWebhookController,
+    AdminPaymentsController,
+  ],
+  providers: [
+    PaymentsService,
+    LocalPaymentGateway,
+    PayLaterPaymentGateway,
+    RazorpayPaymentGateway,
+    PaymentGatewayService,
+  ],
+  exports: [PaymentsService, PaymentGatewayService],
 })
 export class PaymentsModule {}

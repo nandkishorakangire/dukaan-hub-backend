@@ -11,6 +11,7 @@ import { verifyVerificationToken } from '../auth/verification-token';
 import { composeName, NameParts, splitName } from '../common/utils/name';
 import { PrismaService } from '../prisma/prisma.service';
 import { PaginationQueryDto, paginate, PaginatedResult } from '../common/dto/pagination.dto';
+import { AdminListUsersQueryDto, AdminUpdateUserDto } from './dto/admin-user.dto';
 import { normalizePhone } from '../common/utils/phone';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { PublicUser, publicUserSelect } from './user.select';
@@ -321,5 +322,69 @@ export class UsersService {
       this.prisma.user.count({ where }),
     ]);
     return paginate(data, total, query.page, query.limit);
+  }
+
+  async adminList(query: AdminListUsersQueryDto): Promise<PaginatedResult<PublicUser>> {
+    const search = query.search?.trim();
+    const where: Prisma.UserWhereInput = {
+      ...(query.role ? { roles: { has: query.role } } : {}),
+      ...(query.disabled !== undefined ? { is_disabled: query.disabled } : {}),
+      ...(search
+        ? {
+            OR: [
+              { name: { contains: search, mode: 'insensitive' } },
+              { email: { contains: search, mode: 'insensitive' } },
+              { phone: { contains: search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+    const [data, total] = await this.prisma.$transaction([
+      this.prisma.user.findMany({
+        where,
+        select: publicUserSelect,
+        orderBy: { created_at: 'desc' },
+        skip: (query.page - 1) * query.limit,
+        take: query.limit,
+      }),
+      this.prisma.user.count({ where }),
+    ]);
+    return paginate(data, total, query.page, query.limit);
+  }
+
+  async adminGetById(id: string) {
+    return this.getById(id);
+  }
+
+  async adminUpdate(id: string, dto: AdminUpdateUserDto) {
+    const user = await this.prisma.user.findUnique({ where: { id }, select: { id: true, role: true } });
+    if (!user) throw new NotFoundException('User not found');
+
+    const data: Prisma.UserUpdateInput = {};
+    if (dto.name !== undefined) data.name = dto.name.trim();
+    if (dto.roles !== undefined) {
+      const roles = Array.from(new Set(dto.roles));
+      if (roles.length === 0) throw new BadRequestException('At least one role is required');
+      data.roles = roles;
+      // Keep primary role sensible; preserve admin if present.
+      data.role = roles.includes(Role.admin) ? Role.admin : roles.includes(Role.seller) ? Role.seller : Role.buyer;
+    }
+    if (dto.is_disabled !== undefined) {
+      data.is_disabled = dto.is_disabled;
+      data.disabled_at = dto.is_disabled ? new Date() : null;
+    }
+
+    if (dto.is_disabled === true) {
+      const [, updated] = await this.prisma.$transaction([
+        this.prisma.refreshToken.updateMany({
+          where: { user_id: id, revoked_at: null },
+          data: { revoked_at: new Date() },
+        }),
+        this.prisma.user.update({ where: { id }, data, select: publicUserSelect }),
+      ]);
+      return updated;
+    }
+
+    return this.prisma.user.update({ where: { id }, data, select: publicUserSelect });
   }
 }

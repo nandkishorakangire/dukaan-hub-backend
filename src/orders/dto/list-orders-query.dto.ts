@@ -1,4 +1,4 @@
-import { IsEnum, IsOptional, IsUUID } from 'class-validator';
+import { IsEnum, IsOptional, IsString, IsUUID } from 'class-validator';
 import { OrderStatus } from '@prisma/client';
 import { PaginationQueryDto } from '../../common/dto/pagination.dto';
 
@@ -11,4 +11,8 @@ export class ListOrdersQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsUUID()
   marketplace_id?: string;
+
+  @IsOptional()
+  @IsString()
+  search?: string;
 }

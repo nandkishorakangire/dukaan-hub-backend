@@ -6,13 +6,15 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DeliverySpeed, OrderStatus, PaymentMode, Prisma } from '@prisma/client';
+import { DeliverySpeed, OrderStatus, PaymentMode, PaymentStatus, Prisma, RefundStatus } from '@prisma/client';
 import { randomBytes } from 'node:crypto';
 import { paginate, PaginatedResult } from '../common/dto/pagination.dto';
 import { AuthenticatedUser, isAdmin } from '../common/types/authenticated-user';
 import { MarketplacesService } from '../marketplaces/marketplaces.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
+import { SettingsService } from '../settings/settings.service';
+import { AuditService } from '../audit/audit.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
 import { UpdateOrderAddressDto } from './dto/update-order-address.dto';
@@ -39,6 +41,8 @@ export class OrdersService {
     private readonly marketplaces: MarketplacesService,
     private readonly realtime: RealtimeService,
     private readonly config: ConfigService,
+    private readonly settings: SettingsService,
+    private readonly audit: AuditService,
   ) {}
 
   async create(buyer: AuthenticatedUser, dto: CreateOrderDto): Promise<OrderWithRelations> {
@@ -219,9 +223,23 @@ export class OrdersService {
       where: isAdmin(user) ? {} : { owner_id: user.id },
       select: { id: true },
     });
+    const ownedIds = marketplaces.map((marketplace) => marketplace.id);
+    if (query.marketplace_id && !isAdmin(user) && !ownedIds.includes(query.marketplace_id)) {
+      return paginate([], 0, query.page, query.limit);
+    }
+    const search = query.search?.trim();
     const where: Prisma.OrderWhereInput = {
-      marketplace_id: { in: marketplaces.map((marketplace) => marketplace.id) },
+      marketplace_id: query.marketplace_id ? query.marketplace_id : { in: ownedIds },
       ...(query.status ? { status: query.status } : {}),
+      ...(search
+        ? {
+            OR: [
+              { order_number: { contains: search, mode: 'insensitive' } },
+              { buyer: { name: { contains: search, mode: 'insensitive' } } },
+              { marketplace: { name: { contains: search, mode: 'insensitive' } } },
+            ],
+          }
+        : {}),
     };
     return this.paginateOrders(where, query);
   }
@@ -365,7 +383,15 @@ export class OrdersService {
       .map((item) => item.product_id)
       .filter((id): id is string => Boolean(id));
 
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const settings = await this.settings.list();
+    const autoRefundEnabled = settings.refund_auto_enabled === 'true';
+    const autoMaxGlobal = Number(settings.refund_auto_max_amount || 0);
+    let sellerPerms: any = {};
+    try { sellerPerms = JSON.parse(settings.refund_seller_permissions || '{}'); } catch {}
+    const ownerPerms = (sellerPerms?.sellers?.[order.marketplace.owner_id]) ?? sellerPerms?.default ?? {};
+    const autoMax = ownerPerms.max_amount != null ? Number(ownerPerms.max_amount) : autoMaxGlobal;
+
+    const { updated, autoRefunds } = await this.prisma.$transaction(async (tx) => {
       for (const item of order.items) {
         if (!item.product_id) continue;
         await tx.product.update({
@@ -374,29 +400,77 @@ export class OrdersService {
         });
       }
 
-      return tx.order.update({
+      let paymentStatus = order.payment_status;
+      const autoRefunds: Array<{ id: string; payment_id: string; amount: any; status: string }> = [];
+      const refundablePayments = await tx.payment.findMany({
+        where: { order_id: order.id, status: { in: [PaymentStatus.paid, PaymentStatus.partially_refunded] } },
+      });
+      for (const payment of refundablePayments) {
+        if (payment.provider === 'cod') continue;
+        const counted = await tx.refund.aggregate({
+          where: { payment_id: payment.id, status: { in: [RefundStatus.requested, RefundStatus.approved, RefundStatus.processing, RefundStatus.succeeded, RefundStatus.recorded] } },
+          _sum: { amount: true },
+        });
+        const remaining = Number(payment.amount) - Number(counted._sum.amount ?? 0);
+        if (remaining <= 0) continue;
+        const eligibleAuto = autoRefundEnabled && (autoMax <= 0 || remaining <= autoMax);
+        if (!eligibleAuto) continue;
+        const isMock = payment.provider === 'mock';
+        const refund = await tx.refund.create({
+          data: {
+            order_id: order.id,
+            payment_id: payment.id,
+            amount: remaining,
+            currency: payment.currency,
+            reason: `Auto-refund on cancellation: ${reason}`,
+            status: isMock ? RefundStatus.succeeded : RefundStatus.requested,
+            mode: 'manual_record',
+            provider: payment.provider,
+            requested_by_id: actor.id,
+            processed_by_id: isMock ? actor.id : null,
+            processed_at: isMock ? new Date() : null,
+            metadata: { source: 'order_cancel', auto: true } as any,
+          },
+        });
+        autoRefunds.push({ id: refund.id, payment_id: payment.id, amount: remaining, status: refund.status });
+        const succeeded = await tx.refund.aggregate({
+          where: { payment_id: payment.id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } },
+          _sum: { amount: true },
+        });
+        const succeededTotal = Number(succeeded._sum.amount ?? 0);
+        const next = succeededTotal >= Number(payment.amount) - 0.0001 ? PaymentStatus.refunded : succeededTotal > 0 ? PaymentStatus.partially_refunded : payment.status;
+        await tx.payment.update({ where: { id: payment.id }, data: { status: next } });
+        paymentStatus = next;
+      }
+
+      const updated = await tx.order.update({
         where: { id: order.id },
         data: {
           status: 'cancelled',
-          payment_status: order.payment_status === 'paid' ? 'refunded' : order.payment_status,
+          payment_status: paymentStatus,
           notes: reason ? `${order.notes ? `${order.notes}\n` : ''}${reason}` : order.notes,
         },
         include: orderInclude,
       });
+      return { updated, autoRefunds };
     });
 
+    for (const r of autoRefunds) {
+      await this.audit.log({ actorId: actor.id, actorName: actor.name, actorType: 'system', source: 'order_cancel', action: 'refund.auto_create', entityType: 'refund', entityId: r.id, details: { order_id: updated.id, payment_id: r.payment_id, amount: r.amount, status: r.status } as any }).catch(() => undefined);
+    }
     this.emitOrderChanged(updated, `Order ${updated.order_number} was cancelled`);
     if (actor.id === updated.buyer_id) {
       this.realtime.emitNotification(updated.marketplace.owner_id, {
         type: 'order:cancelled',
         order_id: updated.id,
         title: 'Buyer cancelled an order',
-        body: `${updated.order_number} · ₹${updated.total}`,
+        body: `${updated.order_number}`,
       });
     }
     await this.broadcastStock(productIds);
     return updated;
   }
+
 
   private emitOrderChanged(order: OrderWithRelations, message: string): void {
     this.realtime.emitOrderUpdate(order.id, order, [order.buyer_id, order.marketplace.owner_id]);

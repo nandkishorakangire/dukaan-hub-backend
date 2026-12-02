@@ -13,8 +13,10 @@ import { Role } from '@prisma/client';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
+import { AdminListUsersQueryDto, AdminUpdateUserDto } from './dto/admin-user.dto';
 import { ListEmailChangesQueryDto, RequestEmailChangeDto } from './dto/email-change.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
+import { AuditService } from '../audit/audit.service';
 import { UsersService } from './users.service';
 
 @ApiTags('users')
@@ -55,7 +57,10 @@ export class UsersController {
 @Roles(Role.admin)
 @Controller('admin/email-change-requests')
 export class AdminEmailChangeController {
-  constructor(private readonly users: UsersService) {}
+  constructor(
+    private readonly users: UsersService,
+    private readonly audit: AuditService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: 'List email change requests awaiting or after review' })
@@ -65,16 +70,51 @@ export class AdminEmailChangeController {
 
   @Post(':id/approve')
   @ApiOperation({ summary: 'Approve an email change and apply the new address' })
-  approve(
-    @CurrentUser('id') adminId: string,
+  async approve(
+    @CurrentUser() admin: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
   ) {
-    return this.users.reviewEmailChange(id, adminId, true);
+    const result = await this.users.reviewEmailChange(id, admin.id, true);
+    await this.audit.log({ actorId: admin.id, actorName: admin.name, action: 'email_change.approve', entityType: 'email_change_request', entityId: id });
+    return result;
   }
 
   @Post(':id/reject')
   @ApiOperation({ summary: 'Reject an email change request' })
-  reject(@CurrentUser('id') adminId: string, @Param('id', ParseUUIDPipe) id: string) {
-    return this.users.reviewEmailChange(id, adminId, false);
+  async reject(@CurrentUser() admin: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
+    const result = await this.users.reviewEmailChange(id, admin.id, false);
+    await this.audit.log({ actorId: admin.id, actorName: admin.name, action: 'email_change.reject', entityType: 'email_change_request', entityId: id });
+    return result;
+  }
+}
+
+@ApiTags('users')
+@ApiBearerAuth()
+@Roles(Role.admin)
+@Controller('admin/users')
+export class AdminUsersController {
+  constructor(
+    private readonly users: UsersService,
+    private readonly audit: AuditService,
+  ) {}
+
+  @Get()
+  @ApiOperation({ summary: 'List users (admin)' })
+  list(@Query() query: AdminListUsersQueryDto) {
+    return this.users.adminList(query);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Get user by id (admin)' })
+  byId(@Param('id', ParseUUIDPipe) id: string) {
+    return this.users.adminGetById(id);
+  }
+
+  @Patch(':id')
+  @ApiOperation({ summary: 'Update user roles/profile (admin)' })
+  async update(@CurrentUser() actor: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: AdminUpdateUserDto) {
+    const result = await this.users.adminUpdate(id, dto);
+    await this.audit.log({ actorId: actor.id, actorName: actor.name, action: 'user.update', entityType: 'user', entityId: id, details: dto as any });
+    return result;
   }
 }

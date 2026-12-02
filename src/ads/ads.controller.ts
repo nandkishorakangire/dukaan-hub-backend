@@ -13,6 +13,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Public } from '../common/decorators/public.decorator';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
+import { AuditService } from '../audit/audit.service';
 import { AdsService } from './ads.service';
 import {
   CreateAdDto,
@@ -24,7 +25,10 @@ import {
 @ApiTags('ads')
 @Controller('ads')
 export class AdsController {
-  constructor(private readonly ads: AdsService) {}
+  constructor(
+    private readonly ads: AdsService,
+    private readonly audit: AuditService,
+  ) {}
 
   @Public()
   @Get()
@@ -64,25 +68,51 @@ export class AdsController {
   @Post()
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Create an ad (storefront owner or admin)' })
-  create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateAdDto) {
-    return this.ads.create(user, dto);
+  async create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateAdDto) {
+    const result = await this.ads.create(user, dto);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'ad.create',
+      entityType: 'ad',
+      entityId: (result as any).id,
+      details: { title: dto.title } as any,
+    });
+    return result;
   }
 
   @Patch(':id')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Update an ad (storefront owner or admin)' })
-  update(
+  async update(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: UpdateAdDto,
   ) {
-    return this.ads.update(id, user, dto);
+    const result = await this.ads.update(id, user, dto);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'ad.update',
+      entityType: 'ad',
+      entityId: id,
+      details: dto as any,
+    });
+    return result;
   }
 
   @Delete(':id')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Delete an ad (storefront owner or admin)' })
-  remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser) {
-    return this.ads.remove(id, user);
+  async remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser) {
+    const result = await this.ads.remove(id, user);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'ad.delete',
+      entityType: 'ad',
+      entityId: id,
+    });
+    return result;
   }
 }

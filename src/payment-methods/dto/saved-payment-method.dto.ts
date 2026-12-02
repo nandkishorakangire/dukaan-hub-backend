@@ -51,6 +51,18 @@ export class CreateSavedPaymentMethodDto {
   @Length(2, 60)
   cardholder_name?: string;
 
+  /** Set only by a tokenization flow; the UI never accepts a raw token. */
+  @IsOptional()
+  @ValidateIf((dto: CreateSavedPaymentMethodDto) => dto.kind === SavedPaymentMethodKind.card)
+  @IsIn(['razorpay'])
+  gateway?: string;
+
+  @IsOptional()
+  @ValidateIf((dto: CreateSavedPaymentMethodDto) => dto.kind === SavedPaymentMethodKind.card)
+  @IsString()
+  @Length(1, 256)
+  gateway_token?: string;
+
   @ValidateIf((dto: CreateSavedPaymentMethodDto) => dto.kind === SavedPaymentMethodKind.netbanking)
   @IsString()
   @IsIn(NET_BANKING_IDS)

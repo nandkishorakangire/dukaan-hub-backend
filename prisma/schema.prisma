@@ -44,6 +44,7 @@ enum PaymentStatus {
   pending
   paid
   failed
+  partially_refunded
   refunded
 }
 
@@ -56,6 +57,31 @@ enum PaymentProvider {
   cod
   vendor_qr
   pay_later
+  razorpay
+}
+
+enum RefundStatus {
+  requested
+  approved
+  processing
+  succeeded
+  failed
+  cancelled
+  recorded
+}
+
+enum RefundMode {
+  manual_record
+  provider
+}
+
+enum DisputeStatus {
+  open
+  needs_evidence
+  under_review
+  won
+  lost
+  closed
 }
 
 enum DeliverySpeed {
@@ -100,6 +126,8 @@ model User {
   avatar_url     String?
   oauth_provider String?
   oauth_subject  String?
+  is_disabled    Boolean  @default(false)
+  disabled_at    DateTime?
   created_at     DateTime @default(now())
   updated_at     DateTime @updatedAt
 
@@ -333,6 +361,8 @@ model Order {
   marketplace Marketplace      @relation(fields: [marketplace_id], references: [id], onDelete: Restrict)
   items    OrderItem[]
   payments Payment[]
+  refunds  Refund[]
+  disputes Dispute[]
   messages ChatMessage[]
 
   @@index([buyer_id])
@@ -375,10 +405,117 @@ model Payment {
 
   order        Order               @relation(fields: [order_id], references: [id], onDelete: Cascade)
   saved_method SavedPaymentMethod? @relation(fields: [saved_method_id], references: [id], onDelete: SetNull)
+  refunds      Refund[]
+  disputes     Dispute[]
 
   @@index([order_id])
   @@index([saved_method_id])
   @@map("payments")
+}
+
+model Refund {
+  id                 String       @id @default(uuid()) @db.Uuid
+  order_id           String       @db.Uuid
+  payment_id         String       @db.Uuid
+  amount             Decimal      @db.Decimal(12, 2)
+  currency           String       @default("INR")
+  reason             String?
+  status             RefundStatus @default(requested)
+  mode               RefundMode   @default(manual_record)
+  provider           PaymentProvider?
+  provider_refund_id String?
+  requested_by_id    String?      @db.Uuid
+  approved_by_id     String?      @db.Uuid
+  processed_by_id    String?      @db.Uuid
+  metadata           Json?
+  created_at         DateTime     @default(now())
+  updated_at         DateTime     @updatedAt
+  processed_at       DateTime?
+
+  order   Order   @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  payment Payment @relation(fields: [payment_id], references: [id], onDelete: Cascade)
+
+  @@index([order_id])
+  @@index([payment_id])
+  @@index([status])
+  @@index([created_at])
+  @@map("refunds")
+}
+
+model Dispute {
+  id                  String        @id @default(uuid()) @db.Uuid
+  order_id            String        @db.Uuid
+  payment_id          String?       @db.Uuid
+  provider            PaymentProvider?
+  provider_dispute_id String?
+  status              DisputeStatus @default(open)
+  reason              String?
+  amount              Decimal       @db.Decimal(12, 2)
+  currency            String        @default("INR")
+  evidence_due_at     DateTime?
+  resolution_note     String?
+  metadata            Json?
+  opened_by_id        String?       @db.Uuid
+  resolved_by_id      String?       @db.Uuid
+  created_at          DateTime      @default(now())
+  updated_at          DateTime      @updatedAt
+  resolved_at         DateTime?
+
+  order   Order    @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  payment Payment? @relation(fields: [payment_id], references: [id], onDelete: SetNull)
+
+  @@index([order_id])
+  @@index([payment_id])
+  @@index([status])
+  @@index([created_at])
+  @@map("disputes")
+}
+
+enum ReconciliationMismatchStatus {
+  open
+  auto_fixed
+  suggested
+  manual_review
+  resolved
+  ignored
+}
+
+model ReconciliationMismatch {
+  id               String                       @id @default(uuid()) @db.Uuid
+  order_id         String?                      @db.Uuid
+  payment_id       String?                      @db.Uuid
+  type             String
+  severity         String                       @default("medium")
+  status           ReconciliationMismatchStatus @default(open)
+  source_of_truth  String?                      @default("db")
+  details          Json?
+  resolution_note  String?
+  resolved_by_id   String?                      @db.Uuid
+  created_at       DateTime                     @default(now())
+  updated_at       DateTime                     @updatedAt
+  resolved_at      DateTime?
+
+  @@index([status])
+  @@index([order_id])
+  @@index([payment_id])
+  @@index([created_at])
+  @@map("reconciliation_mismatches")
+}
+
+model WebhookEventLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  provider     String
+  event_id     String
+  event_type   String?
+  payload_hash String?
+  status       String   @default("received")
+  error        String?
+  processed_at DateTime?
+  created_at   DateTime @default(now())
+
+  @@unique([provider, event_id])
+  @@index([provider, created_at])
+  @@map("webhook_event_logs")
 }
 
 /**
@@ -395,6 +532,9 @@ model SavedPaymentMethod {
   brand      String?
   last4      String?
   expiry     String?
+  /// Reusable instrument token issued by an external processor, when enabled.
+  gateway       String?
+  gateway_token String?
   is_default Boolean                @default(false)
   created_at DateTime               @default(now())
   updated_at DateTime               @updatedAt
@@ -544,4 +684,56 @@ model Coupon {
   updated_at   DateTime   @updatedAt
 
   @@map("coupons")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  actor_id    String?  @db.Uuid
+  actor_name  String?
+  actor_type  String?  @default("admin")
+  source      String?  @default("api")
+  request_id  String?
+  action      String
+  entity_type String
+  entity_id   String?
+  details     Json?
+  created_at  DateTime @default(now())
+
+  @@index([created_at])
+  @@index([entity_type, entity_id])
+  @@index([actor_id])
+  @@index([action])
+  @@index([actor_type])
+  @@map("audit_logs")
+}
+
+model Notification {
+  id         String   @id @default(uuid()) @db.Uuid
+  user_id    String   @db.Uuid
+  type       String
+  title      String
+  body       String?
+  data       Json?
+  read_at    DateTime?
+  created_at DateTime @default(now())
+
+  @@index([user_id, created_at])
+  @@index([user_id, read_at])
+  @@index([type, created_at])
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  id              String   @id @default(uuid()) @db.Uuid
+  user_id         String   @unique @db.Uuid
+  in_app_enabled  Boolean  @default(true)
+  email_enabled   Boolean  @default(false)
+  push_enabled    Boolean  @default(false)
+  /// Per-type routing overrides: { "refund.requested": { "in_app": true, "email": true, "push": false } }
+  routing         Json?
+  created_at      DateTime @default(now())
+  updated_at      DateTime @updatedAt
+
+  @@index([user_id])
+  @@map("notification_preferences")
 }

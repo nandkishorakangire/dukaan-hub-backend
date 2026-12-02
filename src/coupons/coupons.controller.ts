@@ -1,8 +1,23 @@
-import { Controller, Get, Query } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Role } from '@prisma/client';
 import { Public } from '../common/decorators/public.decorator';
+import { Roles } from '../common/decorators/roles.decorator';
+import { AuditService } from '../audit/audit.service';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { CouponsService } from './coupons.service';
-import { ListCouponsQueryDto } from './dto/coupon.dto';
+import { CreateCouponDto, ListCouponsQueryDto, UpdateCouponDto } from './dto/coupon.dto';
 
 @ApiTags('coupons')
 @Controller('coupons')
@@ -14,5 +29,76 @@ export class CouponsController {
   @ApiOperation({ summary: 'List running coupons, optionally priced for a subtotal' })
   list(@Query() query: ListCouponsQueryDto) {
     return this.coupons.list(query);
+  }
+}
+
+@ApiTags('coupons')
+@ApiBearerAuth()
+@Roles(Role.admin)
+@Controller('admin/coupons')
+export class AdminCouponsController {
+  constructor(
+    private readonly coupons: CouponsService,
+    private readonly audit: AuditService,
+  ) {}
+
+  @Get()
+  @ApiOperation({ summary: 'List all coupons (admin)' })
+  list() {
+    return this.coupons.listAll();
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Get a coupon by id (admin)' })
+  byId(@Param('id', ParseUUIDPipe) id: string) {
+    return this.coupons.getById(id);
+  }
+
+  @Post()
+  @ApiOperation({ summary: 'Create a coupon (admin)' })
+  async create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateCouponDto) {
+    const result = await this.coupons.create(dto);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'coupon.create',
+      entityType: 'coupon',
+      entityId: (result as any).id,
+      details: dto as any,
+    });
+    return result;
+  }
+
+  @Patch(':id')
+  @ApiOperation({ summary: 'Update a coupon (admin)' })
+  async update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateCouponDto,
+  ) {
+    const result = await this.coupons.update(id, dto);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'coupon.update',
+      entityType: 'coupon',
+      entityId: id,
+      details: dto as any,
+    });
+    return result;
+  }
+
+  @Delete(':id')
+  @ApiOperation({ summary: 'Delete a coupon (admin)' })
+  async remove(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
+    const result = await this.coupons.remove(id);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'coupon.delete',
+      entityType: 'coupon',
+      entityId: id,
+    });
+    return result;
   }
 }

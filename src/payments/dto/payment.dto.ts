@@ -9,6 +9,7 @@ const INTERNAL_PROVIDERS = [
   PaymentProvider.wallet,
   PaymentProvider.cod,
   PaymentProvider.pay_later,
+  PaymentProvider.razorpay,
 ] as const;
 
 export class PaymentIntentDto {
@@ -30,6 +31,22 @@ export class ConfirmPaymentDto {
   @IsOptional()
   @IsEnum(PaymentProvider)
   provider?: PaymentProvider;
+
+  /** Razorpay checkout result. Verified server-side before the order is marked paid. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  razorpay_payment_id?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  razorpay_order_id?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  razorpay_signature?: string;
 }
 
 export class PaymentWebhookDto {

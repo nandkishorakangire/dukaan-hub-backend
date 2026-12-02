@@ -71,9 +71,15 @@ export const envValidationSchema = Joi.object({
   HANDLING_FEE: Joi.number().min(0).default(2),
   FAST_DELIVERY_FEE: Joi.number().min(0).default(50),
   PAY_LATER_MONTHLY_LIMIT: Joi.number().min(1).max(50).default(3),
+  RAZORPAY_KEY_ID: Joi.string().allow('').default(''),
+  RAZORPAY_KEY_SECRET: Joi.string().allow('').default(''),
+  RAZORPAY_WEBHOOK_SECRET: Joi.string().allow('').default(''),
 
   THROTTLE_TTL: Joi.number().min(1).default(60),
   THROTTLE_LIMIT: Joi.number().min(1).default(120),
+  /** Directory of the companion frontend whose Jest suite the monitor tab runs. */
+  AUTOMATED_TEST_PROJECT_PATH: Joi.string().allow('').default(''),
+  AUTOMATED_TEST_TIMEOUT_MS: Joi.number().min(1000).max(900000).default(180000),
   VIDEO_ANALYTICS_SIGNING_SECRET: Joi.string().allow('').default(''),
 
   // Public client policy served by GET /api/v1/client-policy. Empty values mean

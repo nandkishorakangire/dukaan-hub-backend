@@ -12,6 +12,8 @@ export const publicUserSelect = {
   role: true,
   roles: true,
   avatar_url: true,
+  is_disabled: true,
+  disabled_at: true,
   created_at: true,
   updated_at: true,
 } satisfies Prisma.UserSelect;

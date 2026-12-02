@@ -155,6 +155,7 @@ export class AuthService {
   async login(dto: LoginDto): Promise<AuthResponse> {
     const user = await this.users.findByEmail(dto.email);
     if (!user) throw new UnauthorizedException('Invalid email or password');
+    if (user.is_disabled) throw new UnauthorizedException('Account is disabled');
     if (!user.password_hash) {
       throw new UnauthorizedException('This account uses phone or social sign-in');
     }
@@ -197,6 +198,7 @@ export class AuthService {
 
     const user = await this.users.findById(payload.sub);
     if (!user) throw new UnauthorizedException('Account no longer exists');
+    if ((user as any).is_disabled) throw new UnauthorizedException('Account is disabled');
 
     // Rotate atomically: only one caller may claim a given refresh token.
     const claimed = await this.prisma.refreshToken.updateMany({
@@ -221,6 +223,7 @@ export class AuthService {
   async getAuthenticatedUser(id: string) {
     const user = await this.users.findById(id);
     if (!user) throw new UnauthorizedException('Account no longer exists');
+    if ((user as any).is_disabled) throw new UnauthorizedException('Account is disabled');
     return {
       id: user.id,
       email: user.email,

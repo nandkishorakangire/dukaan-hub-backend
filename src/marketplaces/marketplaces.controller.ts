@@ -10,9 +10,12 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Role } from '@prisma/client';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Public } from '../common/decorators/public.decorator';
+import { Roles } from '../common/decorators/roles.decorator';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
+import { AuditService } from '../audit/audit.service';
 import { MarketplacesService } from './marketplaces.service';
 import {
   CreateMarketplaceDto,
@@ -23,7 +26,10 @@ import {
 @ApiTags('marketplaces')
 @Controller('marketplaces')
 export class MarketplacesController {
-  constructor(private readonly marketplaces: MarketplacesService) {}
+  constructor(
+    private readonly marketplaces: MarketplacesService,
+    private readonly audit: AuditService,
+  ) {}
 
   @Public()
   @Get()
@@ -63,25 +69,100 @@ export class MarketplacesController {
   @Post()
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Create a storefront (the account becomes a seller)' })
-  create(@CurrentUser('id') userId: string, @Body() dto: CreateMarketplaceDto) {
-    return this.marketplaces.create(userId, dto);
+  async create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateMarketplaceDto) {
+    const result = await this.marketplaces.create(user.id, dto);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'marketplace.create',
+      entityType: 'marketplace',
+      entityId: (result as any).id,
+      details: { name: dto.name } as any,
+    });
+    return result;
   }
 
   @Patch(':id')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Update a storefront (owner or admin)' })
-  update(
+  async update(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: UpdateMarketplaceDto,
   ) {
-    return this.marketplaces.update(id, user, dto);
+    const result = await this.marketplaces.update(id, user, dto);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'marketplace.update',
+      entityType: 'marketplace',
+      entityId: id,
+      details: dto as any,
+    });
+    return result;
   }
 
   @Delete(':id')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Delete a storefront (owner or admin)' })
-  remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser) {
-    return this.marketplaces.remove(id, user);
+  async remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser) {
+    const result = await this.marketplaces.remove(id, user);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'marketplace.delete',
+      entityType: 'marketplace',
+      entityId: id,
+    });
+    return result;
+  }
+}
+
+@ApiTags('marketplaces')
+@ApiBearerAuth()
+@Roles(Role.admin)
+@Controller('admin/marketplaces')
+export class AdminMarketplacesController {
+  constructor(
+    private readonly marketplaces: MarketplacesService,
+    private readonly audit: AuditService,
+  ) {}
+
+  @Get()
+  @ApiOperation({ summary: 'List all marketplaces (admin)' })
+  list(
+    @Query('page') page = '1',
+    @Query('limit') limit = '20',
+    @Query('search') search?: string,
+    @Query('published') published?: string,
+    @Query('featured') featured?: string,
+  ) {
+    const parseBool = (v?: string) => (v === 'true' ? true : v === 'false' ? false : undefined);
+    return this.marketplaces.adminList({
+      page: Math.max(1, Number(page) || 1),
+      limit: Math.min(100, Math.max(1, Number(limit) || 20)),
+      search,
+      published: parseBool(published),
+      featured: parseBool(featured),
+    });
+  }
+
+  @Patch(':id')
+  @ApiOperation({ summary: 'Update/moderate a marketplace (admin)' })
+  async update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: UpdateMarketplaceDto,
+  ) {
+    const result = await this.marketplaces.update(id, user, dto);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'marketplace.update',
+      entityType: 'marketplace',
+      entityId: id,
+      details: dto as any,
+    });
+    return result;
   }
 }

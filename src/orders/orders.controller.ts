@@ -12,6 +12,7 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
+import { AuditService } from '../audit/audit.service';
 import { CancelOrderDto } from './dto/cancel-order.dto';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
@@ -24,7 +25,10 @@ import { OrdersService } from './orders.service';
 @ApiBearerAuth()
 @Controller('orders')
 export class OrdersController {
-  constructor(private readonly orders: OrdersService) {}
+  constructor(
+    private readonly orders: OrdersService,
+    private readonly audit: AuditService,
+  ) {}
 
   @Post()
   @ApiOperation({ summary: 'Place an order (prices and totals are calculated server-side)' })
@@ -69,22 +73,40 @@ export class OrdersController {
 
   @Patch(':id/status')
   @ApiOperation({ summary: 'Move an order to the next status (seller/admin)' })
-  updateStatus(
+  async updateStatus(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: UpdateOrderStatusDto,
   ) {
-    return this.orders.updateStatus(id, user, dto.status);
+    const result = await this.orders.updateStatus(id, user, dto.status);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'order.status.update',
+      entityType: 'order',
+      entityId: id,
+      details: { status: dto.status } as any,
+    });
+    return result;
   }
 
   @Post(':id/cancel')
   @HttpCode(200)
   @ApiOperation({ summary: 'Cancel an order (buyer before shipment, seller or admin)' })
-  cancel(
+  async cancel(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: CancelOrderDto,
   ) {
-    return this.orders.cancel(id, user, dto.reason);
+    const result = await this.orders.cancel(id, user, dto.reason);
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      action: 'order.cancel',
+      entityType: 'order',
+      entityId: id,
+      details: dto.reason ? ({ reason: dto.reason } as any) : undefined,
+    });
+    return result;
   }
 }
