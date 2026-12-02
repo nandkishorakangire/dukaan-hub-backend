@@ -61,3 +61,11 @@ describe('NotificationsService dispatch/prefs', () => {
     expect(cfg).not.toHaveProperty('VAPID_PRIVATE_KEY');
   });
 });
+
+
+  it('markAllRead returns count', async () => {
+    const { svc, prisma } = build();
+    prisma.notification.updateMany.mockResolvedValue({ count: 3 });
+    const res = await svc.markAllRead('u1');
+    expect(res).toEqual({ ok: true, count: 3 });
+  });

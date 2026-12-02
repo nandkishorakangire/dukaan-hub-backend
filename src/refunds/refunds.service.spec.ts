@@ -1,6 +1,6 @@
 jest.mock('web-push', () => ({ setVapidDetails: jest.fn(), sendNotification: jest.fn() }), { virtual: true });
 
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { PaymentStatus, RefundStatus, Role } from '@prisma/client';
 import { RefundsService } from './refunds.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -78,4 +78,12 @@ describe('RefundsService', () => {
     expect(res.order.id).toBe('o1');
     expect(res.items[0].remaining_qty).toBe(1);
     expect(res.payments[0].remaining_refundable).toBe(75);
+  });
+
+
+  it('denies order context for non-owner seller', async () => {
+    const { service, prisma } = build();
+    prisma.order.findUnique.mockResolvedValue({ id: 'o1', marketplace: { owner_id: 'other-seller' }, items: [], payments: [] });
+    const seller = { id: 's1', name: 'S', email: 's@s.com', role: 'seller', roles: ['seller'] } as any;
+    await expect(service.orderContext('o1', seller)).rejects.toBeInstanceOf(ForbiddenException);
   });

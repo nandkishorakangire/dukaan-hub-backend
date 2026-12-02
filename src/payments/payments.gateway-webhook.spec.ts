@@ -58,3 +58,12 @@ describe('PaymentsService gateway webhook dedupe/idempotency', () => {
     expect(prisma.webhookEventLog.update).toHaveBeenCalled();
   });
 });
+
+
+  it('ignores webhook event with null status', async () => {
+    const { svc, prisma, gateways } = build();
+    gateways.webhook.mockReturnValue({ normalizeWebhook: jest.fn().mockResolvedValue({ eventId: 'evt_null', event: 'unknown', status: null }) });
+    prisma.webhookEventLog.create.mockResolvedValue({});
+    const res = await svc.handleGatewayWebhook('razorpay', Buffer.from('{}'), 'sig');
+    expect(res).toEqual({ received: true });
+  });
