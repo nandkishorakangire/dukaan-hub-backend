@@ -1,5 +1,8 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import * as crypto from 'crypto';
+import * as http2 from 'http2';
+import webpush from 'web-push';
 import type { VerificationPurpose } from '../auth/verification-token';
 import { EmailSenderProviderService } from '../auth/providers/email-sender.provider';
 import type { PhoneOtpDelivery } from '../auth/providers/phone-otp.provider';
@@ -11,6 +14,8 @@ type NotifPrefs = { in_app_enabled?: boolean; email_enabled?: boolean; push_enab
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
+  private fcmAccessToken: { token: string; exp: number } | null = null;
+  private apnsJwt: { token: string; exp: number } | null = null;
   constructor(
     private readonly emailSender: EmailSenderProviderService,
     private readonly phoneOtp: PhoneOtpProviderService,
@@ -141,6 +146,7 @@ export class NotificationsService {
     const isExpo = t.provider === 'expo' || token.startsWith('ExponentPushToken[') || token.startsWith('ExpoPushToken[');
     if (isExpo) return this.sendExpoPush(token, title, body, data);
     if (t.provider === 'fcm') return this.sendFcmPush(token, title, body, data);
+    if (t.provider === 'apns') return this.sendApnsPush(token, title, body, data);
     if (t.provider === 'webpush') return this.sendWebPush(token, title, body, data);
     this.logger.debug(`Push skipped: unknown provider ${t.provider}`);
     return false;
@@ -158,20 +164,126 @@ export class NotificationsService {
     return true;
   }
 
-  private async sendFcmPush(_token: string, _title: string, _body?: string, _data?: any) {
-    // Config-dependent: requires FCM service account credentials (FCM_PROJECT_ID, FCM_CLIENT_EMAIL, FCM_PRIVATE_KEY or FCM_SERVICE_ACCOUNT_JSON).
-    const projectId = this.config.get<string>('FCM_PROJECT_ID');
-    if (!projectId) { this.logger.debug('FCM push skipped: FCM_PROJECT_ID not configured'); return false; }
-    this.logger.warn('FCM push provider is configured partially; full FCM HTTP v1 delivery requires service-account OAuth implementation and credentials.');
-    return false;
+  private getFcmServiceAccount(): { projectId: string; clientEmail: string; privateKey: string } | null {
+    const json = this.config.get<string>('FCM_SERVICE_ACCOUNT_JSON');
+    if (json) {
+      try {
+        const sa = JSON.parse(json);
+        if (sa.project_id && sa.client_email && sa.private_key) return { projectId: sa.project_id, clientEmail: sa.client_email, privateKey: String(sa.private_key).replace(/\\n/g, '\n') };
+      } catch {}
+    }
+    const projectId = this.config.get<string>('FCM_PROJECT_ID') || '';
+    const clientEmail = this.config.get<string>('FCM_CLIENT_EMAIL') || '';
+    const privateKey = (this.config.get<string>('FCM_PRIVATE_KEY') || '').replace(/\\n/g, '\n');
+    if (projectId && clientEmail && privateKey) return { projectId, clientEmail, privateKey };
+    return null;
   }
 
-  private async sendWebPush(_token: string, _title: string, _body?: string, _data?: any) {
-    // Config-dependent: requires VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT and web-push library integration.
-    const vapid = this.config.get<string>('VAPID_PUBLIC_KEY');
-    if (!vapid) { this.logger.debug('WebPush skipped: VAPID_PUBLIC_KEY not configured'); return false; }
-    this.logger.warn('WebPush provider is configured partially; full WebPush delivery requires web-push integration and credentials.');
-    return false;
+  private async getFcmAccessToken(sa: { clientEmail: string; privateKey: string }): Promise<string | null> {
+    const now = Math.floor(Date.now() / 1000);
+    if (this.fcmAccessToken && this.fcmAccessToken.exp > now + 60) return this.fcmAccessToken.token;
+    try {
+      const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+      const claim = Buffer.from(JSON.stringify({ iss: sa.clientEmail, scope: 'https://www.googleapis.com/auth/firebase.messaging', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 })).toString('base64url');
+      const unsigned = `${header}.${claim}`;
+      const signer = crypto.createSign('RSA-SHA256');
+      signer.update(unsigned);
+      signer.end();
+      const sig = signer.sign(sa.privateKey).toString('base64url');
+      const jwt = `${unsigned}.${sig}`;
+      const res = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: jwt }) });
+      if (!res.ok) { this.logger.warn(`FCM OAuth token exchange failed ${res.status}`); return null; }
+      const json: any = await res.json();
+      if (!json.access_token) return null;
+      this.fcmAccessToken = { token: json.access_token, exp: now + (Number(json.expires_in) || 3600) };
+      return json.access_token;
+    } catch (e) {
+      this.logger.warn(`FCM OAuth failed: ${(e as any)?.message || e}`);
+      return null;
+    }
+  }
+
+  private async sendFcmPush(token: string, title: string, body?: string, data?: any) {
+    const sa = this.getFcmServiceAccount();
+    if (!sa) { this.logger.debug('FCM push skipped: service account not configured'); return false; }
+    const accessToken = await this.getFcmAccessToken(sa);
+    if (!accessToken) return false;
+    const message: any = {
+      message: {
+        token,
+        notification: { title, body: body || '' },
+        data: Object.fromEntries(Object.entries(data || {}).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)])),
+        android: { priority: 'HIGH' },
+        apns: { headers: { 'apns-priority': '10' } },
+      },
+    };
+    const res = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(sa.projectId)}/messages:send`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(message),
+    });
+    if (!res.ok) { const txt = await res.text().catch(() => ''); this.logger.warn(`FCM send failed ${res.status}: ${txt.slice(0,200)}`); return false; }
+    return true;
+  }
+
+  private async sendApnsPush(deviceToken: string, title: string, body?: string, data?: any) {
+    const keyId = this.config.get<string>('APNS_KEY_ID') || '';
+    const teamId = this.config.get<string>('APNS_TEAM_ID') || '';
+    const bundleId = this.config.get<string>('APNS_BUNDLE_ID') || '';
+    const privateKey = (this.config.get<string>('APNS_PRIVATE_KEY') || '').replace(/\\n/g, '\n');
+    if (!keyId || !teamId || !bundleId || !privateKey) { this.logger.debug('APNs push skipped: APNs credentials not configured'); return false; }
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      if (!this.apnsJwt || this.apnsJwt.exp < now + 60) {
+        const header = Buffer.from(JSON.stringify({ alg: 'ES256', kid: keyId })).toString('base64url');
+        const claims = Buffer.from(JSON.stringify({ iss: teamId, iat: now })).toString('base64url');
+        const unsigned = `${header}.${claims}`;
+        const signer = crypto.createSign('SHA256');
+        signer.update(unsigned); signer.end();
+        const sig = signer.sign(privateKey).toString('base64url');
+        this.apnsJwt = { token: `${unsigned}.${sig}`, exp: now + 3500 };
+      }
+      const prod = String(this.config.get<string>('APNS_PRODUCTION') || 'false') === 'true';
+      const host = prod ? 'api.push.apple.com' : 'api.sandbox.push.apple.com';
+      const payload = JSON.stringify({ aps: { alert: { title, body: body || '' }, sound: 'default' }, ...(data || {}) });
+      const status = await new Promise<number>((resolve) => {
+        const client = http2.connect(`https://${host}`);
+        client.on('error', () => { try { client.close(); } catch {} resolve(0); });
+        const req = client.request({ ':method': 'POST', ':path': `/3/device/${deviceToken}`, 'authorization': `bearer ${this.apnsJwt!.token}`, 'apns-topic': bundleId, 'apns-push-type': 'alert', 'apns-priority': '10' });
+        let code = 0;
+        req.on('response', (headers) => { code = Number(headers[':status'] || 0); });
+        req.on('end', () => { try { client.close(); } catch {} resolve(code); });
+        req.on('error', () => { try { client.close(); } catch {} resolve(0); });
+        req.write(payload); req.end();
+      });
+      if (status >= 200 && status < 300) return true;
+      this.logger.warn(`APNs push failed status ${status}`);
+      return false;
+    } catch (e) {
+      this.logger.warn(`APNs push failed: ${(e as any)?.message || e}`);
+      return false;
+    }
+  }
+
+  private async sendWebPush(token: string, title: string, body?: string, data?: any) {
+    const publicKey = this.config.get<string>('VAPID_PUBLIC_KEY') || '';
+    const privateKey = this.config.get<string>('VAPID_PRIVATE_KEY') || '';
+    const subject = this.config.get<string>('VAPID_SUBJECT') || 'mailto:admin@dukaanhub.com';
+    let subscription: any = null;
+    try { subscription = typeof token === 'string' ? JSON.parse(token) : token; } catch { subscription = null; }
+    if (!subscription?.endpoint) {
+      // Plain token (e.g. web FCM token) - try FCM if configured.
+      return this.sendFcmPush(token, title, body, data);
+    }
+    if (!publicKey || !privateKey) { this.logger.debug('WebPush skipped: VAPID keys not configured'); return false; }
+    try {
+      webpush.setVapidDetails(subject, publicKey, privateKey);
+      await webpush.sendNotification(subscription, JSON.stringify({ title, body: body || '', data: data || {} }));
+      return true;
+    } catch (e) {
+      this.logger.warn(`WebPush send failed: ${(e as any)?.message || e}`);
+      return false;
+    }
   }
 
   async createNotification(input: { user_id: string; type: string; title: string; body?: string; data?: any }) {

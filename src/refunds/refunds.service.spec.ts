@@ -1,3 +1,5 @@
+jest.mock('web-push', () => ({ setVapidDetails: jest.fn(), sendNotification: jest.fn() }), { virtual: true });
+
 import { BadRequestException } from '@nestjs/common';
 import { PaymentStatus, RefundStatus, Role } from '@prisma/client';
 import { RefundsService } from './refunds.service';

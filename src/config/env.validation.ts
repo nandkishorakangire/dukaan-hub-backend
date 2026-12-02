@@ -123,4 +123,9 @@ export const envValidationSchema = Joi.object({
   VAPID_PUBLIC_KEY: Joi.string().allow('').default(''),
   VAPID_PRIVATE_KEY: Joi.string().allow('').default(''),
   VAPID_SUBJECT: Joi.string().allow('').default(''),
+  APNS_KEY_ID: Joi.string().allow('').default(''),
+  APNS_TEAM_ID: Joi.string().allow('').default(''),
+  APNS_BUNDLE_ID: Joi.string().allow('').default(''),
+  APNS_PRIVATE_KEY: Joi.string().allow('').default(''),
+  APNS_PRODUCTION: Joi.string().allow('').default('false'),
 });
