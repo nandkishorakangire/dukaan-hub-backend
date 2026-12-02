@@ -251,7 +251,7 @@ export class AdminPaymentsController {
     @Body() body: { amount?: number; reason?: string },
   ) {
     const result = await this.payments.adminMarkRefunded(id, user.id, body);
-    await this.audit.log({ actorId: user.id, actorName: user.name, action: 'payment.refund.record', entityType: 'payment', entityId: id, details: body as any });
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'payment.refund.record', entityType: 'payment', entityId: id, details: { ...body, manual_override: true, override_action: 'record_refund' } as any });
     return result;
   }
 }

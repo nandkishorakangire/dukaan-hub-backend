@@ -44,14 +44,18 @@ export class AdminCouponsController {
 
   @Get()
   @ApiOperation({ summary: 'List all coupons (admin)' })
-  list() {
-    return this.coupons.listAll();
+  async list(@CurrentUser() user: AuthenticatedUser) {
+    const result = await this.coupons.listAll();
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'coupon.read', entityType: 'coupon', details: { count: Array.isArray(result) ? result.length : undefined } as any });
+    return result;
   }
 
   @Get(':id')
   @ApiOperation({ summary: 'Get a coupon by id (admin)' })
-  byId(@Param('id', ParseUUIDPipe) id: string) {
-    return this.coupons.getById(id);
+  async byId(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
+    const result = await this.coupons.getById(id);
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'coupon.read_detail', entityType: 'coupon', entityId: id });
+    return result;
   }
 
   @Post()
