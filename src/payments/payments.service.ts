@@ -583,6 +583,27 @@ export class PaymentsService {
     throw new BadRequestException('No auto-fix handler for this mismatch');
   }
 
+  async adminAutoFixSafeMismatches(actorId: string, limit = 50) {
+    const take = Math.min(200, Math.max(1, Number(limit) || 50));
+    const candidates = await this.prisma.reconciliationMismatch.findMany({
+      where: { status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.suggested] } },
+      orderBy: { created_at: 'asc' },
+      take,
+    });
+    const results: Array<{ id: string; ok: boolean; action?: string; error?: string; skipped?: boolean }> = [];
+    for (const m of candidates) {
+      try {
+        const suggestion = await this.adminSuggestMismatchFix(m.id);
+        if (!suggestion.safe_auto_fix) { results.push({ id: m.id, ok: true, skipped: true, action: suggestion.suggestion }); continue; }
+        const r = await this.adminAutoFixMismatch(m.id, actorId);
+        results.push({ id: m.id, ok: true, action: (r as any).action });
+      } catch (e: any) {
+        results.push({ id: m.id, ok: false, error: e?.message || 'failed' });
+      }
+    }
+    return { requested: candidates.length, fixed: results.filter((r) => r.ok && !r.skipped).length, skipped: results.filter((r) => r.skipped).length, failed: results.filter((r) => !r.ok).length, results };
+  }
+
   async adminListWebhookEvents(query: { page: number; limit: number; provider?: string }) {
     const where: Prisma.WebhookEventLogWhereInput = { ...(query.provider ? { provider: query.provider } : {}) };
     const [data, total] = await this.prisma.$transaction([

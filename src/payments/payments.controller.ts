@@ -111,7 +111,7 @@ export class PaymentWebhookController {
 @ApiBearerAuth()
 @Roles(Role.admin)
 @AdminScopes('finance')
-@Controller('realtime/v1/admin/webhook-events')
+@Controller('admin/payments/webhook-events')
 export class AdminWebhookController {
   constructor(
     private readonly payments: PaymentsService,

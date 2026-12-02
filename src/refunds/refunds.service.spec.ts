@@ -13,6 +13,7 @@ function build() {
   };
   const prisma = {
     refund: { findMany: jest.fn(), count: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
+    order: { findUnique: jest.fn(), update: jest.fn() },
     $transaction: jest.fn(async (fn: any) => fn(tx)),
   } as any;
   const settings = { list: jest.fn().mockResolvedValue({}) } as any;
@@ -63,3 +64,18 @@ describe('RefundsService', () => {
     expect(result.results[0].ok).toBe(true);
   });
 });
+
+
+  it('returns order context with remaining refundable amounts', async () => {
+    const { service, prisma } = build();
+    prisma.order.findUnique.mockResolvedValue({
+      id: 'o1', order_number: 'ORD-1', status: 'pending', payment_status: 'paid', total: 100, delivery_fee: 0, tip_amount: 0, donation_amount: 0, handling_fee: 0, discount: 0,
+      marketplace: { id: 'm1', name: 'M', owner_id: 's1' },
+      items: [{ id: 'i1', product_id: 'p1', name: 'Item', quantity: 2, price: 50 }],
+      payments: [{ id: 'pay1', reference: 'R1', provider: 'mock', status: 'paid', amount: 100, currency: 'INR', refunds: [{ id: 'r1', amount: 25, status: 'succeeded', metadata: { items: [{ order_item_id: 'i1', quantity: 1 }] }, created_at: new Date() }] }],
+    });
+    const res = await service.orderContext('o1', admin);
+    expect(res.order.id).toBe('o1');
+    expect(res.items[0].remaining_qty).toBe(1);
+    expect(res.payments[0].remaining_refundable).toBe(75);
+  });
