@@ -24,8 +24,10 @@ export class SettingsController {
 
   @Get()
   @ApiOperation({ summary: 'Get admin-managed app settings' })
-  list() {
-    return this.settings.list();
+  async list(@CurrentUser() user: AuthenticatedUser) {
+    const result = await this.settings.list();
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'settings.read', entityType: 'settings', details: { keys: Object.keys(result || {}).length } as any });
+    return result;
   }
 
   @Patch()

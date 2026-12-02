@@ -100,14 +100,18 @@ export class AdminUsersController {
 
   @Get()
   @ApiOperation({ summary: 'List users (admin)' })
-  list(@Query() query: AdminListUsersQueryDto) {
-    return this.users.adminList(query);
+  async list(@CurrentUser() actor: AuthenticatedUser, @Query() query: AdminListUsersQueryDto) {
+    const result = await this.users.adminList(query);
+    await this.audit.log({ actorId: actor.id, actorName: actor.name, actorType: actor.role, source: 'api', action: 'user.read', entityType: 'user', details: { page: query.page, limit: query.limit, hasFilters: !!(query.search || query.role) } as any });
+    return result;
   }
 
   @Get(':id')
   @ApiOperation({ summary: 'Get user by id (admin)' })
-  byId(@Param('id', ParseUUIDPipe) id: string) {
-    return this.users.adminGetById(id);
+  async byId(@CurrentUser() actor: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
+    const result = await this.users.adminGetById(id);
+    await this.audit.log({ actorId: actor.id, actorName: actor.name, actorType: actor.role, source: 'api', action: 'user.read_detail', entityType: 'user', entityId: id });
+    return result;
   }
 
   @Patch(':id')
