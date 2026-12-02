@@ -116,4 +116,11 @@ export const envValidationSchema = Joi.object({
   STORE_UPDATE_DOWNLOAD_URLS: Joi.string().allow('').default(''),
   APP_UPDATE_PUSH_WEBHOOK_URL: Joi.string().uri().allow('').default(''),
   APP_UPDATE_PUSH_WEBHOOK_TOKEN: Joi.string().allow('').default(''),
+  FCM_PROJECT_ID: Joi.string().allow('').default(''),
+  FCM_CLIENT_EMAIL: Joi.string().allow('').default(''),
+  FCM_PRIVATE_KEY: Joi.string().allow('').default(''),
+  FCM_SERVICE_ACCOUNT_JSON: Joi.string().allow('').default(''),
+  VAPID_PUBLIC_KEY: Joi.string().allow('').default(''),
+  VAPID_PRIVATE_KEY: Joi.string().allow('').default(''),
+  VAPID_SUBJECT: Joi.string().allow('').default(''),
 });

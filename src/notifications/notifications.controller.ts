@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
@@ -44,5 +44,23 @@ export class NotificationsController {
   @ApiOperation({ summary: 'Mark all notifications as read' })
   markAllRead(@CurrentUser() user: AuthenticatedUser) {
     return this.notifications.markAllRead(user.id);
+  }
+
+  @Get('push-tokens')
+  @ApiOperation({ summary: 'List my registered push tokens' })
+  listPushTokens(@CurrentUser() user: AuthenticatedUser) {
+    return this.notifications.listPushTokens(user.id);
+  }
+
+  @Post('push-tokens')
+  @ApiOperation({ summary: 'Register/upsert a push device token' })
+  registerPushToken(@CurrentUser() user: AuthenticatedUser, @Body() body: { token: string; platform: string; provider?: string; device_id?: string }) {
+    return this.notifications.registerPushToken(user.id, body);
+  }
+
+  @Delete('push-tokens')
+  @ApiOperation({ summary: 'Disable a push device token' })
+  unregisterPushToken(@CurrentUser() user: AuthenticatedUser, @Body() body: { token: string }) {
+    return this.notifications.unregisterPushToken(user.id, body.token);
   }
 }

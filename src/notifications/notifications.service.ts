@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import type { VerificationPurpose } from '../auth/verification-token';
 import { EmailSenderProviderService } from '../auth/providers/email-sender.provider';
 import type { PhoneOtpDelivery } from '../auth/providers/phone-otp.provider';
@@ -14,6 +15,7 @@ export class NotificationsService {
     private readonly emailSender: EmailSenderProviderService,
     private readonly phoneOtp: PhoneOtpProviderService,
     private readonly prisma: PrismaService,
+    private readonly config: ConfigService,
   ) {}
 
   async sendEmailCode(email: string, code: string, purpose: VerificationPurpose): Promise<void> {
@@ -97,10 +99,78 @@ export class NotificationsService {
     }
   }
 
-  /** Push delivery is provider/config dependent. This is an extensible no-op until FCM/APNs/WebPush is configured. */
-  private async sendPushNotification(_userId: string, _title: string, _body?: string, _data?: any) {
-    // TODO/integration: wire FCM/APNs/WebPush provider when credentials are configured.
-    this.logger.debug('Push notification skipped: no push provider configured');
+  async registerPushToken(userId: string, dto: { token: string; platform: string; provider?: string; device_id?: string }) {
+    const token = String(dto.token || '').trim();
+    if (!token) throw new BadRequestException('token is required');
+    const platform = ['ios','android','web'].includes(dto.platform) ? dto.platform : 'web';
+    const provider = dto.provider || (token.startsWith('ExponentPushToken[') || token.startsWith('ExpoPushToken[') ? 'expo' : 'fcm');
+    const row = await (this.prisma as any).pushDeviceToken.upsert({
+      where: { user_id_token: { user_id: userId, token } },
+      create: { user_id: userId, token, platform, provider, device_id: dto.device_id, enabled: true, last_seen_at: new Date() },
+      update: { platform, provider, device_id: dto.device_id, enabled: true, last_seen_at: new Date() },
+    });
+    return row;
+  }
+
+  async unregisterPushToken(userId: string, token: string) {
+    await (this.prisma as any).pushDeviceToken.updateMany({ where: { user_id: userId, token }, data: { enabled: false } });
+    return { ok: true };
+  }
+
+  async listPushTokens(userId: string) {
+    return (this.prisma as any).pushDeviceToken.findMany({ where: { user_id: userId, enabled: true }, orderBy: { last_seen_at: 'desc' } });
+  }
+
+  private async sendPushNotification(userId: string, title: string, body?: string, data?: any) {
+    const tokens = await (this.prisma as any).pushDeviceToken.findMany({ where: { user_id: userId, enabled: true } }).catch(() => []);
+    if (!tokens.length) { this.logger.debug(`Push skipped for ${userId}: no enabled tokens`); return false; }
+    let anySent = false;
+    for (const t of tokens) {
+      try {
+        const ok = await this.sendPushToToken(t, title, body, data);
+        anySent = anySent || ok;
+      } catch (e) {
+        this.logger.warn(`Push send failed for token ${t.id}: ${(e as any)?.message || e}`);
+      }
+    }
+    return anySent;
+  }
+
+  private async sendPushToToken(t: any, title: string, body?: string, data?: any) {
+    const token = String(t.token || '');
+    const isExpo = t.provider === 'expo' || token.startsWith('ExponentPushToken[') || token.startsWith('ExpoPushToken[');
+    if (isExpo) return this.sendExpoPush(token, title, body, data);
+    if (t.provider === 'fcm') return this.sendFcmPush(token, title, body, data);
+    if (t.provider === 'webpush') return this.sendWebPush(token, title, body, data);
+    this.logger.debug(`Push skipped: unknown provider ${t.provider}`);
+    return false;
+  }
+
+  private async sendExpoPush(token: string, title: string, body?: string, data?: any) {
+    const res = await fetch('https://exp.host/--/api/v2/push/send', {
+      method: 'POST',
+      headers: { 'Accept': 'application/json', 'Accept-Encoding': 'gzip, deflate', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ to: token, sound: 'default', title, body: body || '', data: data || {} }),
+    });
+    if (!res.ok) { this.logger.warn(`Expo push responded ${res.status}`); return false; }
+    const json: any = await res.json().catch(() => null);
+    if (json?.data?.status === 'error') { this.logger.warn(`Expo push error: ${json.data.message || json.data.details?.error}`); return false; }
+    return true;
+  }
+
+  private async sendFcmPush(_token: string, _title: string, _body?: string, _data?: any) {
+    // Config-dependent: requires FCM service account credentials (FCM_PROJECT_ID, FCM_CLIENT_EMAIL, FCM_PRIVATE_KEY or FCM_SERVICE_ACCOUNT_JSON).
+    const projectId = this.config.get<string>('FCM_PROJECT_ID');
+    if (!projectId) { this.logger.debug('FCM push skipped: FCM_PROJECT_ID not configured'); return false; }
+    this.logger.warn('FCM push provider is configured partially; full FCM HTTP v1 delivery requires service-account OAuth implementation and credentials.');
+    return false;
+  }
+
+  private async sendWebPush(_token: string, _title: string, _body?: string, _data?: any) {
+    // Config-dependent: requires VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT and web-push library integration.
+    const vapid = this.config.get<string>('VAPID_PUBLIC_KEY');
+    if (!vapid) { this.logger.debug('WebPush skipped: VAPID_PUBLIC_KEY not configured'); return false; }
+    this.logger.warn('WebPush provider is configured partially; full WebPush delivery requires web-push integration and credentials.');
     return false;
   }
 

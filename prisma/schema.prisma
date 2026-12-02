@@ -737,3 +737,21 @@ model NotificationPreference {
   @@index([user_id])
   @@map("notification_preferences")
 }
+
+model PushDeviceToken {
+  id           String   @id @default(uuid()) @db.Uuid
+  user_id      String   @db.Uuid
+  token        String
+  platform     String   /// ios | android | web
+  provider     String   @default("expo") /// expo | fcm | webpush
+  device_id    String?
+  enabled      Boolean  @default(true)
+  last_seen_at DateTime @default(now())
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+
+  @@unique([user_id, token])
+  @@index([user_id, enabled])
+  @@index([token])
+  @@map("push_device_tokens")
+}
