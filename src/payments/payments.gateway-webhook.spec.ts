@@ -57,8 +57,6 @@ describe('PaymentsService gateway webhook dedupe/idempotency', () => {
     expect(res).toEqual({ received: true });
     expect(prisma.webhookEventLog.update).toHaveBeenCalled();
   });
-});
-
 
   it('ignores webhook event with null status', async () => {
     const { svc, prisma, gateways } = build();
@@ -67,3 +65,12 @@ describe('PaymentsService gateway webhook dedupe/idempotency', () => {
     const res = await svc.handleGatewayWebhook('razorpay', Buffer.from('{}'), 'sig');
     expect(res).toEqual({ received: true });
   });
+
+  it('throws when payment not found for webhook event', async () => {
+    const { svc, prisma, gateways } = build();
+    gateways.webhook.mockReturnValue({ normalizeWebhook: jest.fn().mockResolvedValue({ eventId: 'evt_nf', event: 'payment.captured', status: 'paid', reference: 'missing_ref' }) });
+    prisma.webhookEventLog.create.mockResolvedValue({});
+    prisma.payment.findUnique.mockResolvedValue(null);
+    await expect(svc.handleGatewayWebhook('razorpay', Buffer.from('{}'), 'sig')).rejects.toThrow('Payment not found for webhook event');
+  });
+});
