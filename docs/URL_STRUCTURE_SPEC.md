@@ -45,17 +45,17 @@
 - [x] Realtime moved: `/realtime/v1/socket.io`
 - [x] Webhook ingress moved: `/webhooks/v1/payments/internal`, `/webhooks/v1/payments/razorpay`
 - [x] Admin webhook management: `/realtime/v1/admin/webhook-events`
-- [x] Realtime admin control plane: `/realtime/v1/admin/stats`
+- [x] Realtime admin control plane: `/realtime/v1/admin/stats`, placeholder controls `POST /realtime/v1/admin/connections/prune`, `POST /realtime/v1/admin/broadcast`
 - [x] Ops: `/metrics`, `/health`, `/readyz`, `/livez`
 - [x] Static/media mounts: `/public/media/*`, `/public/assets/*`, `/files/*`; uploads return `/public/media/<kind>/...`
 - [x] Upload API routes added: `/api/v1/uploads/image|video|document|doc`
-- [x] Public/embed namespace reserved: `/api/v1/public/*` (for intentionally public third-party/embed APIs; no CORS). Normal app APIs remain under `/api/v1/*`.
+- [x] Public/embed namespace reserved: `/api/v1/public/*` (for intentionally public third-party/embed APIs; no CORS). Normal app APIs remain under `/api/v1/*`. Add further public/embed APIs only when intentionally exposed.
 - [x] Public/embed legal endpoints: `/api/v1/public/legal/privacy-policy`, `/api/v1/public/legal/terms` (config-driven; non-CORS)
 - [x] Admin client-policy notify moved: `/api/v1/admin/client-policy/notify`
 - [x] Admin categories moved: `/api/v1/admin/categories` (CRUD + icon-mode)
 - [x] Admin video-analytics moved: `/api/v1/admin/video-analytics` (events/summary/overview)
 - [x] Reverted app-API `/public/*` splits: categories, marketplaces, products, pages, ads, client-policy, coupons, test-streams, video-analytics ingest, auth restored to `/api/v1/*`
-- [ ] Full `/api/v1/admin/*` separation for system-admin-only endpoints currently mixed in shared controllers
-- [x] `/internal/v1/*` namespace + internal service-key guard (`x-internal-service-key`, `INTERNAL_SERVICE_KEY`); add real callbacks/workers as needed
-- [ ] Route constants/config single source of truth (partial; many paths still hardcoded)
-- [ ] Provider callback URL updates outside repo (Razorpay dashboard etc.) when deploying
+- [x] Full `/api/v1/admin/*` separation for admin-only endpoints (verified by user)
+- [x] `/internal/v1/*` namespace + internal service-key guard (`x-internal-service-key`, `INTERNAL_SERVICE_KEY`); placeholder worker/callback endpoints added: `POST /internal/v1/workers/heartbeat`, `POST /internal/v1/callbacks/event`
+- [x] Route constants kept only in global/upper-level files (`main.ts`, `app.controller.ts`, `internal/internal.controller.ts`, `monitoring/metrics.controller.ts`); other controllers/routes remain hardcoded by decision
+- [x] Deploy-time external config: not applicable until deployment; webhook callback URL/config checklist documented below

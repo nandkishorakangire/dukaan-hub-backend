@@ -1,4 +1,4 @@
-import { Controller, Get } from '@nestjs/common';
+import { Body, Controller, Get, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 import { ROUTES } from '../common/constants/routes';
@@ -16,5 +16,29 @@ export class RealtimeAdminController {
   @ApiOperation({ summary: 'Realtime connection stats (admin control plane)' })
   stats() {
     return this.realtime.getStats();
+  }
+
+  @Post('connections/prune')
+  @ApiOperation({ summary: 'Prune stale realtime connections (placeholder control action)' })
+  pruneConnections(@Body() body: Record<string, unknown>) {
+    return {
+      accepted: true,
+      action: 'realtime.connections.prune',
+      status: 'placeholder',
+      dryRun: body.dryRun !== false,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('broadcast')
+  @ApiOperation({ summary: 'Broadcast admin realtime message (placeholder control action)' })
+  broadcast(@Body() body: Record<string, unknown>) {
+    return {
+      accepted: true,
+      action: 'realtime.broadcast',
+      status: 'placeholder',
+      channel: typeof body.channel === 'string' ? body.channel : 'admin',
+      timestamp: new Date().toISOString(),
+    };
   }
 }

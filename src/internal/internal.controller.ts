@@ -1,4 +1,4 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
 import { ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ROUTES } from '../common/constants/routes';
 import { Public } from '../common/decorators/public.decorator';
@@ -17,6 +17,28 @@ export class InternalController {
       status: 'ok',
       scope: 'internal',
       timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('workers/heartbeat')
+  @ApiOperation({ summary: 'Worker heartbeat callback (placeholder for future worker orchestration)' })
+  workerHeartbeat(@Body() body: Record<string, unknown>) {
+    return {
+      accepted: true,
+      type: 'worker.heartbeat',
+      receivedAt: new Date().toISOString(),
+      workerId: typeof body.workerId === 'string' ? body.workerId : null,
+    };
+  }
+
+  @Post('callbacks/event')
+  @ApiOperation({ summary: 'Generic internal event callback (placeholder for future service-to-service integrations)' })
+  internalCallback(@Body() body: Record<string, unknown>) {
+    return {
+      accepted: true,
+      type: 'internal.callback',
+      receivedAt: new Date().toISOString(),
+      event: typeof body.event === 'string' ? body.event : null,
     };
   }
 }
