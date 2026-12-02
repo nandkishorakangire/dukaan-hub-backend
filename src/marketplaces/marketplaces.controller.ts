@@ -133,7 +133,8 @@ export class AdminMarketplacesController {
 
   @Get()
   @ApiOperation({ summary: 'List all marketplaces (admin)' })
-  list(
+  async list(
+    @CurrentUser() user: AuthenticatedUser,
     @Query('page') page = '1',
     @Query('limit') limit = '20',
     @Query('search') search?: string,
@@ -141,13 +142,15 @@ export class AdminMarketplacesController {
     @Query('featured') featured?: string,
   ) {
     const parseBool = (v?: string) => (v === 'true' ? true : v === 'false' ? false : undefined);
-    return this.marketplaces.adminList({
+    const result = await this.marketplaces.adminList({
       page: Math.max(1, Number(page) || 1),
       limit: Math.min(100, Math.max(1, Number(limit) || 20)),
       search,
       published: parseBool(published),
       featured: parseBool(featured),
     });
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'marketplace.admin_read', entityType: 'marketplace', details: { page, limit, search, published, featured } as any }).catch(() => undefined);
+    return result;
   }
 
   @Patch(':id')

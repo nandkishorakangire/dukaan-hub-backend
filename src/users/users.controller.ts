@@ -64,8 +64,10 @@ export class AdminEmailChangeController {
 
   @Get()
   @ApiOperation({ summary: 'List email change requests awaiting or after review' })
-  list(@Query() query: ListEmailChangesQueryDto) {
-    return this.users.listEmailChanges(query.status);
+  async list(@CurrentUser() actor: AuthenticatedUser, @Query() query: ListEmailChangesQueryDto) {
+    const result = await this.users.listEmailChanges(query.status);
+    await this.audit.log({ actorId: actor.id, actorName: actor.name, actorType: actor.role, source: 'api', action: 'email_change.read', entityType: 'email_change_request', details: { status: query.status } as any }).catch(() => undefined);
+    return result;
   }
 
   @Post(':id/approve')
@@ -75,7 +77,7 @@ export class AdminEmailChangeController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     const result = await this.users.reviewEmailChange(id, admin.id, true);
-    await this.audit.log({ actorId: admin.id, actorName: admin.name, action: 'email_change.approve', entityType: 'email_change_request', entityId: id });
+    await this.audit.log({ actorId: admin.id, actorName: admin.name, actorType: admin.role, source: 'api', action: 'email_change.approve', entityType: 'email_change_request', entityId: id });
     return result;
   }
 
@@ -83,7 +85,7 @@ export class AdminEmailChangeController {
   @ApiOperation({ summary: 'Reject an email change request' })
   async reject(@CurrentUser() admin: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
     const result = await this.users.reviewEmailChange(id, admin.id, false);
-    await this.audit.log({ actorId: admin.id, actorName: admin.name, action: 'email_change.reject', entityType: 'email_change_request', entityId: id });
+    await this.audit.log({ actorId: admin.id, actorName: admin.name, actorType: admin.role, source: 'api', action: 'email_change.reject', entityType: 'email_change_request', entityId: id });
     return result;
   }
 }
@@ -118,7 +120,7 @@ export class AdminUsersController {
   @ApiOperation({ summary: 'Update user roles/profile (admin)' })
   async update(@CurrentUser() actor: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: AdminUpdateUserDto) {
     const result = await this.users.adminUpdate(id, dto);
-    await this.audit.log({ actorId: actor.id, actorName: actor.name, action: 'user.update', entityType: 'user', entityId: id, details: dto as any });
+    await this.audit.log({ actorId: actor.id, actorName: actor.name, actorType: actor.role, source: 'api', action: 'user.update', entityType: 'user', entityId: id, details: dto as any });
     return result;
   }
 }

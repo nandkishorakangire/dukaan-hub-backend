@@ -34,7 +34,7 @@ export class SettingsController {
   @ApiOperation({ summary: 'Update admin-managed app settings' })
   async update(@CurrentUser() user: AuthenticatedUser, @Body() body: UpdateSettingsDto) {
     const result = await this.settings.update(body as Record<string, string>);
-    await this.audit.log({ actorId: user.id, actorName: user.name, action: 'settings.update', entityType: 'settings', details: body as any });
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'settings.update', entityType: 'settings', details: body as any });
     return result;
   }
 }
