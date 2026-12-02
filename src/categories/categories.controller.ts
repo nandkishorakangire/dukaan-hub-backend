@@ -73,6 +73,7 @@ export class AdminCategoriesController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'category.icon_mode.update',
       entityType: 'category',
       details: { mode: dto.mode },
@@ -87,6 +88,7 @@ export class AdminCategoriesController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'category.create',
       entityType: 'category',
       entityId: (result as any).id,
@@ -106,6 +108,7 @@ export class AdminCategoriesController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'category.update',
       entityType: 'category',
       entityId: id,
@@ -121,6 +124,7 @@ export class AdminCategoriesController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'category.delete',
       entityType: 'category',
       entityId: id,

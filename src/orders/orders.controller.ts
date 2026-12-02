@@ -82,6 +82,7 @@ export class OrdersController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'order.status.update',
       entityType: 'order',
       entityId: id,
@@ -102,6 +103,7 @@ export class OrdersController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'order.cancel',
       entityType: 'order',
       entityId: id,

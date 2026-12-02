@@ -72,6 +72,7 @@ export class AdminClientPolicyController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'client_policy.notify',
       entityType: 'client_policy',
       details: dto as any,

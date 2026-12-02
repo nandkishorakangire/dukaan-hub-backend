@@ -74,6 +74,7 @@ export class MarketplacesController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'marketplace.create',
       entityType: 'marketplace',
       entityId: (result as any).id,
@@ -94,6 +95,7 @@ export class MarketplacesController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'marketplace.update',
       entityType: 'marketplace',
       entityId: id,
@@ -110,6 +112,7 @@ export class MarketplacesController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'marketplace.delete',
       entityType: 'marketplace',
       entityId: id,
@@ -158,6 +161,7 @@ export class AdminMarketplacesController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'marketplace.update',
       entityType: 'marketplace',
       entityId: id,

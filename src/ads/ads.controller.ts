@@ -77,6 +77,7 @@ export class AdsController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'ad.create',
       entityType: 'ad',
       entityId: (result as any).id,
@@ -97,6 +98,7 @@ export class AdsController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'ad.update',
       entityType: 'ad',
       entityId: id,
@@ -113,6 +115,7 @@ export class AdsController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'ad.delete',
       entityType: 'ad',
       entityId: id,

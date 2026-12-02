@@ -65,6 +65,7 @@ export class ProductsController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'product.create',
       entityType: 'product',
       entityId: (result as any).id,
@@ -112,6 +113,7 @@ export class ProductsController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'product.update',
       entityType: 'product',
       entityId: id,
@@ -132,6 +134,7 @@ export class ProductsController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'product.stock.update',
       entityType: 'product',
       entityId: id,
@@ -148,6 +151,7 @@ export class ProductsController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'product.delete',
       entityType: 'product',
       entityId: id,

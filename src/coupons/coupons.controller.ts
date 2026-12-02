@@ -65,6 +65,7 @@ export class AdminCouponsController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'coupon.create',
       entityType: 'coupon',
       entityId: (result as any).id,
@@ -84,6 +85,7 @@ export class AdminCouponsController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'coupon.update',
       entityType: 'coupon',
       entityId: id,
@@ -99,6 +101,7 @@ export class AdminCouponsController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
+      actorType: (user as any).role, source: 'api',
       action: 'coupon.delete',
       entityType: 'coupon',
       entityId: id,
