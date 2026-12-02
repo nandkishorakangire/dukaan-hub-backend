@@ -13,13 +13,14 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Public } from '../common/decorators/public.decorator';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
+import { AuditService } from '../audit/audit.service';
 import { CreatePageDto, ListPagesQueryDto, UpdatePageDto } from './dto/page.dto';
 import { PagesService } from './pages.service';
 
 @ApiTags('pages')
 @Controller()
 export class PagesController {
-  constructor(private readonly pages: PagesService) {}
+  constructor(private readonly pages: PagesService, private readonly audit: AuditService) {}
 
   @Public()
   @Get('marketplaces/:marketplace_id/pages')
@@ -34,12 +35,14 @@ export class PagesController {
   @Get('marketplaces/:marketplace_id/pages/manage')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'List all pages, including drafts (owner/admin)' })
-  manage(
+  async manage(
     @Param('marketplace_id', ParseUUIDPipe) marketplaceId: string,
     @CurrentUser() user: AuthenticatedUser,
     @Query() query: ListPagesQueryDto,
   ) {
-    return this.pages.listForOwner(marketplaceId, user, query);
+    const result = await this.pages.listForOwner(marketplaceId, user, query);
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'page.read_manage', entityType: 'marketplace', entityId: marketplaceId } as any);
+    return result;
   }
 
   @Public()
@@ -66,8 +69,10 @@ export class PagesController {
   @Get('pages/:id')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get a page by id, including drafts (owner/admin)' })
-  byId(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser) {
-    return this.pages.getForOwner(id, user);
+  async byId(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser) {
+    const result = await this.pages.getForOwner(id, user);
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'page.read_detail', entityType: 'page', entityId: id } as any);
+    return result;
   }
 
   @Patch('pages/:id')
