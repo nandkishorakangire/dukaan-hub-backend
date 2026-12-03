@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
 import * as http2 from 'http2';
-import webpush from 'web-push';
+type WebPushModule = typeof import('web-push');
 import type { VerificationPurpose } from '../auth/verification-token';
 import { EmailSenderProviderService } from '../auth/providers/email-sender.provider';
 import type { PhoneOtpDelivery } from '../auth/providers/phone-otp.provider';
@@ -16,6 +16,17 @@ export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
   private fcmAccessToken: { token: string; exp: number } | null = null;
   private apnsJwt: { token: string; exp: number } | null = null;
+  private webpushMod: WebPushModule | null = null;
+
+  private async getWebPush(): Promise<WebPushModule> {
+    if (!this.webpushMod) {
+      // web-push v4 is ESM-only; keep runtime dynamic import while TS compiles to CJS.
+      const dynamicImport = new Function('specifier', 'return import(specifier)') as (specifier: string) => Promise<any>;
+      const mod = await dynamicImport('web-push');
+      this.webpushMod = ((mod as any).default ?? mod) as WebPushModule;
+    }
+    return this.webpushMod;
+  }
   constructor(
     private readonly emailSender: EmailSenderProviderService,
     private readonly phoneOtp: PhoneOtpProviderService,
@@ -315,6 +326,7 @@ export class NotificationsService {
     }
     if (!publicKey || !privateKey) { this.logger.debug('WebPush skipped: VAPID keys not configured'); return { ok: false }; }
     try {
+      const webpush = await this.getWebPush();
       webpush.setVapidDetails(subject, publicKey, privateKey);
       await webpush.sendNotification(subscription, JSON.stringify({ title, body: body || '', data: data || {} }));
       return { ok: true };
