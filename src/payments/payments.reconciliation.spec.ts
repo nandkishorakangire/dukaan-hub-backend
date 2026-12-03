@@ -67,4 +67,12 @@ describe('PaymentsService reconciliation suggest/auto-fix', () => {
     expect(prisma.reconciliationMismatch.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'm9' } }));
     expect(res.status).toBe(ReconciliationMismatchStatus.resolved);
   });
+
+  it('suggests safe auto-fix with recommended actions for refunded_without_refund_record', async () => {
+    const { svc, prisma } = build();
+    prisma.reconciliationMismatch.findUnique.mockResolvedValue({ id: 'm10', type: 'refunded_without_refund_record', status: ReconciliationMismatchStatus.open });
+    const res = await svc.adminSuggestMismatchFix('m10');
+    expect(res.safe_auto_fix).toBe(true);
+    expect(res.recommended_actions).toEqual(expect.arrayContaining(['create_recorded_refund']));
+  });
 });
