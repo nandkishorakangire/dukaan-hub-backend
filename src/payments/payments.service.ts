@@ -493,6 +493,10 @@ export class PaymentsService {
         const succeeded = await this.prisma.refund.count({ where: { payment_id: p.id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } } });
         if (succeeded === 0) issues.push({ type: 'refunded_without_refund_record', severity: 'high', details: { payment_id: p.id } });
       }
+      if (p.status === PaymentStatus.paid) {
+        const succeeded = await this.prisma.refund.count({ where: { payment_id: p.id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } } });
+        if (succeeded > 0) issues.push({ type: 'payment_paid_but_has_succeeded_refunds', severity: 'medium', details: { payment_id: p.id, succeeded_refunds: succeeded } });
+      }
       for (const issue of issues) {
         const existing = await this.prisma.reconciliationMismatch.findFirst({ where: { payment_id: p.id, type: issue.type, status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.manual_review, ReconciliationMismatchStatus.suggested] } } });
         if (!existing) {
@@ -544,6 +548,9 @@ export class PaymentsService {
     if (m.type === 'refunded_without_refund_record') {
       return { mismatch_id: id, suggestion: 'create_recorded_refund', safe_auto_fix: true, recommended_actions: ['create_recorded_refund', 'sync_payment_status'], note: 'Payment marked refunded but no succeeded/recorded refund record exists. Safe to create a recorded refund record and sync status.' };
     }
+    if (m.type === 'payment_paid_but_has_succeeded_refunds') {
+      return { mismatch_id: id, suggestion: 'sync_payment_status', safe_auto_fix: true, recommended_actions: ['sync_payment_status'], note: 'Payment is marked paid but succeeded/recorded refunds exist. Safe to sync payment status from refund records.' };
+    }
     return { mismatch_id: id, suggestion: 'manual_review', safe_auto_fix: false, note: 'No safe automatic fix available. Review details and resolve manually.' };
   }
 
@@ -578,6 +585,14 @@ export class PaymentsService {
       }
       await this.prisma.reconciliationMismatch.update({ where: { id }, data: { status: ReconciliationMismatchStatus.auto_fixed, resolved_by_id: actorId, resolved_at: new Date(), resolution_note: 'Auto-fixed: created recorded refund record and synced payment status.' } });
       return { ok: true, action: 'create_recorded_refund' };
+    }
+
+    if (suggestion.suggestion === 'sync_payment_status' && m.payment_id) {
+      const payment = await this.prisma.payment.findUnique({ where: { id: m.payment_id } });
+      if (!payment) throw new NotFoundException('Payment not found');
+      await this.syncRefundPaymentStatus(payment.id);
+      await this.prisma.reconciliationMismatch.update({ where: { id }, data: { status: ReconciliationMismatchStatus.auto_fixed, resolved_by_id: actorId, resolved_at: new Date(), resolution_note: 'Auto-fixed: synced payment status from succeeded refund records.' } });
+      return { ok: true, action: 'sync_payment_status' };
     }
 
     throw new BadRequestException('No auto-fix handler for this mismatch');

@@ -75,4 +75,14 @@ describe('PaymentsService reconciliation suggest/auto-fix', () => {
     expect(res.safe_auto_fix).toBe(true);
     expect(res.recommended_actions).toEqual(expect.arrayContaining(['create_recorded_refund']));
   });
+
+  it('auto-fixes payment_paid_but_has_succeeded_refunds by syncing payment status', async () => {
+    const { svc, prisma } = build();
+    prisma.reconciliationMismatch.findUnique.mockResolvedValue({ id: 'm11', type: 'payment_paid_but_has_succeeded_refunds', status: ReconciliationMismatchStatus.open, payment_id: 'p11' });
+    prisma.payment.findUnique.mockResolvedValue({ id: 'p11' });
+    prisma.reconciliationMismatch.update.mockResolvedValue({ id: 'm11', status: ReconciliationMismatchStatus.auto_fixed });
+    const res = await svc.adminAutoFixMismatch('m11', 'admin1');
+    expect(res).toEqual({ ok: true, action: 'sync_payment_status' });
+    expect((svc as any).syncRefundPaymentStatus).toHaveBeenCalledWith('p11');
+  });
 });
