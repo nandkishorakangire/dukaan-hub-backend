@@ -222,7 +222,7 @@ export class AdminPaymentsController {
   @ApiOperation({ summary: 'Resolve reconciliation mismatch (admin)' })
   async resolveMismatch(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: { status: ReconciliationMismatchStatus; resolution_note?: string }) {
     const result = await this.payments.adminResolveMismatch(id, user.id, body);
-    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'reconciliation.mismatch.resolve', entityType: 'reconciliation_mismatch', entityId: id, details: body as any });
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'reconciliation.mismatch.resolve', entityType: 'reconciliation_mismatch', entityId: id, details: { ...body, manual_override: true, override_action: 'resolve_mismatch' } as any });
     return result;
   }
 
