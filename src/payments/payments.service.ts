@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash } from 'node:crypto';
+import * as ExcelJS from 'exceljs';
 import {
   type Payment,
   PaymentProvider,
@@ -637,7 +638,7 @@ export class PaymentsService {
     return paginate(data, total, query.page, query.limit);
   }
 
-  async adminReconciliationExport(format: 'csv' | 'json' | 'ai' | 'excel' = 'csv') {
+  async adminReconciliationExport(format: 'csv' | 'json' | 'ai' | 'excel' | 'xlsx' = 'csv') {
     const rows = await this.prisma.payment.findMany({
       include: { order: { select: { id: true, order_number: true, payment_status: true, status: true } }, refunds: { select: { id: true, amount: true, status: true, mode: true } } },
       orderBy: { created_at: 'desc' },
@@ -654,11 +655,21 @@ export class PaymentsService {
       for (const r of mapped) lines.push('| ' + r.map((v) => String(v ?? '').replace(/\|/g, '\\|')).join(' | ') + ' |');
       return { format: 'ai', filename: `reconciliation-${new Date().toISOString().slice(0, 10)}.md`, content: lines.join('\n') };
     }
-    if (format === 'excel') {
-      const esc = (v: any) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-      const rowsHtml = mapped.map((r) => '<tr>' + r.map((v) => `<td>${esc(v)}</td>`).join('') + '</tr>').join('');
-      const html = `<html><head><meta charset="UTF-8"></head><body><table border="1"><thead><tr>${header.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rowsHtml}</tbody></table></body></html>`;
-      return { format: 'excel', filename: `reconciliation-${new Date().toISOString().slice(0, 10)}.xls`, content: html };
+    if (format === 'excel' || format === 'xlsx') {
+      const wb = new ExcelJS.Workbook();
+      wb.creator = 'DukaanHub';
+      wb.created = new Date();
+      const ws = wb.addWorksheet('Reconciliation');
+      ws.columns = header.map((h) => ({ header: h, key: h, width: Math.max(14, h.length + 2) }));
+      ws.getRow(1).font = { bold: true };
+      ws.views = [{ state: 'frozen', ySplit: 1 }];
+      for (const r of mapped) {
+        const row: any = {};
+        header.forEach((h, i) => { row[h] = r[i]; });
+        ws.addRow(row);
+      }
+      const buf = Buffer.from(await wb.xlsx.writeBuffer());
+      return { format: 'xlsx', filename: `reconciliation-${new Date().toISOString().slice(0, 10)}.xlsx`, contentBase64: buf.toString('base64'), contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
     }
     const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lines = [header.join(','), ...mapped.map((r) => r.map(esc).join(','))];

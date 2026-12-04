@@ -185,8 +185,8 @@ export class AdminPaymentsController {
 
   @Get('reconciliation/export')
   @ApiOperation({ summary: 'Export reconciliation data (admin)' })
-  async reconciliationExport(@CurrentUser() user: AuthenticatedUser, @Query('format') format: 'csv' | 'json' | 'ai' | 'excel' = 'csv') {
-    const fmt = format === 'json' ? 'json' : format === 'ai' ? 'ai' : format === 'excel' ? 'excel' : 'csv';
+  async reconciliationExport(@CurrentUser() user: AuthenticatedUser, @Query('format') format: 'csv' | 'json' | 'ai' | 'excel' | 'xlsx' = 'csv') {
+    const fmt = format === 'json' ? 'json' : format === 'ai' ? 'ai' : format === 'excel' || format === 'xlsx' ? 'xlsx' : 'csv';
     const result = await this.payments.adminReconciliationExport(fmt);
     await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'reconciliation.export', entityType: 'reconciliation', details: { format: fmt } as any });
     return result;
