@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { IS_PUBLIC_KEY } from '../common/decorators/public.decorator';
 import { PrismaService } from '../prisma/prisma.service';
+import { StorageService } from '../storage/storage.service';
 
 export interface HealthCheck {
   name: string;
@@ -34,6 +35,7 @@ export interface UtilityHealthResponse {
     memory: NodeJS.MemoryUsage;
   };
   dependencies: Record<string, string>;
+  storage: any;
 }
 
 export interface ApiRoute {
@@ -76,6 +78,7 @@ export class ServerUtilitiesService {
     private readonly prisma: PrismaService,
     private readonly discovery: DiscoveryService,
     private readonly reflector: Reflector,
+    private readonly storage: StorageService,
   ) {}
 
   async getHealth(): Promise<UtilityHealthResponse> {
@@ -121,6 +124,16 @@ export class ServerUtilitiesService {
           },
     );
 
+    const storage = this.storage.getStatusReport();
+    const failedProviders = storage.providers.filter((p: any) => p.configured && p.failures > 0 && !p.available);
+    const fullLike = storage.recentFailures.filter((f: any) => /full|quota|insufficient|ENOSPC/i.test(f.message || ''));
+    checks.push({
+      name: 'Storage providers',
+      state: failedProviders.length > 0 ? 'degraded' : 'ok',
+      detail: `${storage.configuredProviders.join(', ')} configured; preferred=${storage.preferredDriver}` +
+        (fullLike.length ? `; storage-full/quota errors: ${fullLike.length}` : ''),
+    });
+
     return {
       generatedAt: new Date().toISOString(),
       checks,
@@ -134,6 +147,7 @@ export class ServerUtilitiesService {
         memory: process.memoryUsage(),
       },
       dependencies: this.dependencyVersions(),
+      storage,
     };
   }
 

@@ -128,9 +128,10 @@ model User {
   /** Primary role kept for legacy checks; `roles` is the additive source of truth. */
   role           Role     @default(buyer)
   roles          Role[]   @default([buyer])
-  avatar_url     String?
-  oauth_provider String?
-  oauth_subject  String?
+  avatar_url      String?
+  avatar_asset_id  String?  @db.Uuid
+  oauth_provider   String?
+  oauth_subject    String?
   is_disabled    Boolean  @default(false)
   disabled_at    DateTime?
   created_at     DateTime @default(now())
@@ -145,6 +146,7 @@ model User {
   saved_payment_methods  SavedPaymentMethod[]
   email_change_requests  EmailChangeRequest[] @relation("EmailChangeOwner")
   reviewed_email_changes EmailChangeRequest[] @relation("EmailChangeReviewer")
+  avatar_asset             MediaAsset?          @relation("UserAvatarAsset", fields: [avatar_asset_id], references: [id], onDelete: SetNull)
 
   @@unique([oauth_provider, oauth_subject])
   @@map("users")
@@ -240,7 +242,9 @@ model Marketplace {
   slug                      String   @unique
   description               String?
   logo_url                  String?
+  logo_asset_id             String?  @db.Uuid
   banner_url                String?
+  banner_asset_id           String?  @db.Uuid
   images                    String[] @default([])
   videos                    String[] @default([])
   /// Orientation per video URL ('landscape' | 'portrait'); empty entries auto-detect.
@@ -259,11 +263,15 @@ model Marketplace {
   accepts_cod               Boolean  @default(true)
   upi_id                    String?
   payment_qr_url            String?
+  payment_qr_asset_id       String?  @db.Uuid
   accepts_internal_payments Boolean  @default(true)
   created_at                DateTime @default(now())
   updated_at                DateTime @updatedAt
 
   owner    User           @relation(fields: [owner_id], references: [id], onDelete: Cascade)
+  logo_asset      MediaAsset? @relation("MarketplaceLogoAsset", fields: [logo_asset_id], references: [id], onDelete: SetNull)
+  banner_asset    MediaAsset? @relation("MarketplaceBannerAsset", fields: [banner_asset_id], references: [id], onDelete: SetNull)
+  payment_qr_asset MediaAsset? @relation("MarketplacePaymentQrAsset", fields: [payment_qr_asset_id], references: [id], onDelete: SetNull)
   products Product[]
   pages    MarketplacePage[]
   ads      Ad[]
@@ -277,21 +285,23 @@ model Marketplace {
 }
 
 model Category {
-  id           String   @id @default(uuid()) @db.Uuid
-  name         String
-  slug         String   @unique
-  icon         String?
-  emoji        String?
-  image        String?
-  image_width  Int?
-  image_height Int?
-  parent_id    String?  @db.Uuid
-  sort_order   Int      @default(0)
-  created_at   DateTime @default(now())
+  id             String   @id @default(uuid()) @db.Uuid
+  name           String
+  slug           String   @unique
+  icon           String?
+  emoji          String?
+  image          String?
+  image_asset_id String?  @db.Uuid
+  image_width    Int?
+  image_height   Int?
+  parent_id      String?  @db.Uuid
+  sort_order     Int      @default(0)
+  created_at     DateTime @default(now())
 
-  parent   Category?  @relation("CategoryTree", fields: [parent_id], references: [id], onDelete: SetNull)
-  children Category[] @relation("CategoryTree")
-  products Product[]
+  parent      Category?   @relation("CategoryTree", fields: [parent_id], references: [id], onDelete: SetNull)
+  children    Category[]  @relation("CategoryTree")
+  products    Product[]
+  image_asset MediaAsset? @relation("CategoryImageAsset", fields: [image_asset_id], references: [id], onDelete: SetNull)
 
   @@index([parent_id])
   @@map("categories")
@@ -319,6 +329,7 @@ model Product {
   currency         String   @default("INR")
   stock_quantity   Int      @default(0)
   image_url        String?
+  image_asset_id   String?  @db.Uuid
   image_width      Int?
   image_height     Int?
   image_bg_color   String?
@@ -329,6 +340,7 @@ model Product {
 
   marketplace    Marketplace    @relation(fields: [marketplace_id], references: [id], onDelete: Cascade)
   category    Category?   @relation(fields: [category_id], references: [id], onDelete: SetNull)
+  image_asset MediaAsset? @relation("ProductImageAsset", fields: [image_asset_id], references: [id], onDelete: SetNull)
   order_items OrderItem[]
 
   @@index([marketplace_id])
@@ -640,6 +652,7 @@ model Ad {
   /// Single front-facing carousel image. Shown until a status tile is played,
   /// then restored after its media finishes.
   poster_url         String?
+  poster_asset_id    String?     @db.Uuid
   /// Thumbnails for media_urls items, in the same order. Used by the video
   /// player on first load and after playback.
   thumbnail_urls     String[]    @default([])
@@ -667,6 +680,7 @@ model Ad {
   updated_at         DateTime    @updatedAt
 
   marketplace Marketplace? @relation(fields: [marketplace_id], references: [id], onDelete: Cascade)
+  poster_asset MediaAsset? @relation("AdPosterAsset", fields: [poster_asset_id], references: [id], onDelete: SetNull)
 
   @@index([is_active, sort_order])
   @@index([marketplace_id])
@@ -799,7 +813,7 @@ enum MediaKind {
 
 model MediaAsset {
   id             String          @id @default(uuid()) @db.Uuid
-  owner_id       String          @db.Uuid
+  owner_id       String?         @db.Uuid
   filename       String
   original_name  String
   mime_type      String
@@ -814,6 +828,14 @@ model MediaAsset {
   metadata       Json?
   created_at     DateTime        @default(now())
   updated_at     DateTime        @updatedAt
+
+  avatar_users      User[]        @relation("UserAvatarAsset")
+  logo_marketplaces Marketplace[] @relation("MarketplaceLogoAsset")
+  banner_marketplaces Marketplace[] @relation("MarketplaceBannerAsset")
+  payment_qr_marketplaces Marketplace[] @relation("MarketplacePaymentQrAsset")
+  product_images    Product[]     @relation("ProductImageAsset")
+  category_images   Category[]    @relation("CategoryImageAsset")
+  ad_posters        Ad[]          @relation("AdPosterAsset")
 
   @@index([owner_id, created_at])
   @@index([path])

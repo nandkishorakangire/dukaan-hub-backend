@@ -6,6 +6,7 @@ import {
   IsIn,
   IsOptional,
   IsString,
+  IsUUID,
   IsUrl,
   Length,
   Matches,
@@ -58,20 +59,40 @@ export class CreateMarketplaceDto {
   logo_url?: string;
 
   @IsOptional()
+  @IsUUID()
+  logo_asset_id?: string;
+
+  @IsOptional()
   @IsUrl({ require_tld: false })
   @MaxLength(2048)
   banner_url?: string;
+
+  @IsOptional()
+  @IsUUID()
+  banner_asset_id?: string;
 
   @IsOptional()
   @IsArray()
   @IsUrl({ require_tld: false }, { each: true })
   images?: string[];
 
+  /** Preferred: upload via /uploads, then pass MediaAsset ids here. */
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  image_asset_ids?: string[];
+
   /** Optional carousel videos (remote URLs). */
   @IsOptional()
   @IsArray()
   @IsUrl({ require_tld: false }, { each: true })
   videos?: string[];
+
+  /** Preferred: upload via /uploads, then pass MediaAsset ids here. */
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  video_asset_ids?: string[];
 
   /** Orientation per video URL; empty entries are probed from the video. */
   @IsOptional()
@@ -119,6 +140,10 @@ export class CreateMarketplaceDto {
   @IsUrl({ require_tld: false })
   @MaxLength(2048)
   payment_qr_url?: string;
+
+  @IsOptional()
+  @IsUUID()
+  payment_qr_asset_id?: string;
 
   @IsOptional()
   @IsBoolean()

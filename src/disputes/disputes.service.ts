@@ -4,11 +4,16 @@ import { paginate } from '../common/dto/pagination.dto';
 import { AuthenticatedUser, isAdmin } from '../common/types/authenticated-user';
 import { PrismaService } from '../prisma/prisma.service';
 import { SettingsService } from '../settings/settings.service';
+import { UploadsService } from '../uploads/uploads.service';
 import { AddDisputeEvidenceDto, CreateDisputeDto, UpdateDisputeDto } from './dto/dispute.dto';
 
 @Injectable()
 export class DisputesService {
-  constructor(private readonly prisma: PrismaService, private readonly settings: SettingsService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly settings: SettingsService,
+    private readonly uploads: UploadsService,
+  ) {}
 
   async adminList(query: { page: number; limit: number; status?: DisputeStatus }, actor?: AuthenticatedUser) {
     const where: Prisma.DisputeWhereInput = { ...(query.status ? { status: query.status } : {}) };
@@ -128,7 +133,14 @@ export class DisputesService {
     if (!typeEnabled(dto.type)) throw new BadRequestException(`Evidence type ${dto.type} is disabled by policy`);
     const metadata = (dispute.metadata as any) || {};
     const evidence = Array.isArray(metadata.evidence) ? metadata.evidence : [];
-    evidence.push({ ...dto, added_by: actor.id, added_by_role: isAdmin(actor) ? 'admin' : 'seller', added_at: new Date().toISOString() });
+    let evidenceUrl = dto.url;
+    if (dto.asset_id) {
+      const asset = await this.uploads.getAssetForUser(dto.asset_id, actor.id, actor.role);
+      evidenceUrl = asset.visibility === 'public'
+        ? (asset.access_url || asset.url || `/api/v1/uploads/assets/${asset.id}/content`)
+        : `/api/v1/uploads/assets/${asset.id}/content`;
+    }
+    evidence.push({ ...dto, url: evidenceUrl, added_by: actor.id, added_by_role: isAdmin(actor) ? 'admin' : 'seller', added_at: new Date().toISOString() });
     return this.prisma.dispute.update({ where: { id }, data: { metadata: { ...metadata, evidence } as any } });
   }
 }

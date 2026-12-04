@@ -67,6 +67,11 @@ export class CreateProductDto {
   @MaxLength(2048)
   image_url?: string;
 
+  /** Preferred: upload via /uploads, then pass the MediaAsset id here. */
+  @IsOptional()
+  @IsUUID()
+  image_asset_id?: string;
+
   @IsOptional()
   @Type(() => Number)
   @IsInt()

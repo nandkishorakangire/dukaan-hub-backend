@@ -42,8 +42,9 @@ describe('AdsService', () => {
       issue: jest.fn().mockReturnValue('tracking-token'),
     } as unknown as AdTrackingService;
     const marketplaces = {} as MarketplacesService;
+    const uploads = { resolvePublicAssetUrl: jest.fn() } as any;
     return {
-      service: new AdsService(prisma, marketplaces, tracking),
+      service: new AdsService(prisma, marketplaces, tracking, uploads),
       findMany: ad.findMany,
       findUnique: ad.findUnique,
       tracking,

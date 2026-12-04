@@ -5,6 +5,7 @@ import {
   IsBoolean,
   IsOptional,
   IsString,
+  IsUUID,
   IsUrl,
   Matches,
   MaxLength,
@@ -31,6 +32,12 @@ export class CreatePageDto {
   @IsArray()
   @IsUrl({ require_tld: false }, { each: true })
   images?: string[];
+
+  /** Preferred: upload via /uploads, then pass MediaAsset ids here. */
+  @IsOptional()
+  @IsArray()
+  @IsUUID('4', { each: true })
+  image_asset_ids?: string[];
 
   @IsOptional()
   @IsBoolean()

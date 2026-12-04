@@ -2,13 +2,17 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { Prisma } from '@prisma/client';
 import { uniqueSlug } from '../common/utils/slug';
 import { PrismaService } from '../prisma/prisma.service';
+import { UploadsService } from '../uploads/uploads.service';
 import { CategoryIconMode, CreateCategoryDto } from './dto/category.dto';
 
 const CATEGORY_ICON_MODE_KEY = 'category_icon_mode';
 
 @Injectable()
 export class CategoriesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly uploads: UploadsService,
+  ) {}
 
   /** Public: the admin-controlled icon mode used by all clients. */
   async getCategoryIconMode(): Promise<{ mode: CategoryIconMode }> {
@@ -78,15 +82,21 @@ export class CategoriesService {
       return Boolean(existing);
     });
 
+    const image = dto.image_asset_id ? await this.uploads.resolvePublicAssetUrl(dto.image_asset_id) : dto.image;
+
     return this.prisma.category.create({
       data: {
         name: dto.name.trim(),
         slug,
         icon: dto.icon,
         emoji: dto.emoji,
+        image,
+        image_asset_id: dto.image_asset_id,
+        image_width: dto.image_width,
+        image_height: dto.image_height,
         parent_id: dto.parent_id,
         sort_order: dto.sort_order ?? 0,
-      },
+      } as any,
     });
   }
 
@@ -103,15 +113,21 @@ export class CategoriesService {
       if (!parent) throw new BadRequestException('Parent category not found');
     }
 
+    const image = dto.image_asset_id !== undefined ? await this.uploads.resolvePublicAssetUrl(dto.image_asset_id) : dto.image;
+
     const data: Prisma.CategoryUpdateInput = {
       ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
       ...(dto.icon !== undefined ? { icon: dto.icon } : {}),
       ...(dto.emoji !== undefined ? { emoji: dto.emoji } : {}),
+      ...(image !== undefined ? { image } : {}),
+      ...(dto.image_asset_id !== undefined ? { image_asset_id: dto.image_asset_id } : {}),
+      ...(dto.image_width !== undefined ? { image_width: dto.image_width } : {}),
+      ...(dto.image_height !== undefined ? { image_height: dto.image_height } : {}),
       ...(dto.sort_order !== undefined ? { sort_order: dto.sort_order } : {}),
       ...(dto.parent_id !== undefined
         ? { parent: dto.parent_id ? { connect: { id: dto.parent_id } } : { disconnect: true } }
         : {}),
-    };
+    } as any;
 
     if (dto.slug !== undefined) {
       data.slug = await uniqueSlug(dto.slug, async (candidate) => {

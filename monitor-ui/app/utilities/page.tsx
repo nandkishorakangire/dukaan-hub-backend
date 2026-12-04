@@ -20,6 +20,18 @@ interface DiskInfo {
   usedPercent: number;
 }
 
+interface StorageProviderStatus {
+  driver: string;
+  configured: boolean;
+  available: boolean;
+  lastSuccessAt?: string;
+  lastFailureAt?: string;
+  lastError?: string;
+  failures: number;
+  successes: number;
+  limits?: { rps: number; concurrency: number; maxRetries: number; baseBackoffMs: number };
+}
+
 interface UtilityHealthResponse {
   generatedAt: string;
   checks: HealthCheck[];
@@ -39,6 +51,13 @@ interface UtilityHealthResponse {
     };
   };
   dependencies: Record<string, string>;
+  storage?: {
+    preferredDriver: string;
+    localRoot: string;
+    configuredProviders: string[];
+    providers: StorageProviderStatus[];
+    recentFailures: Array<{ at: string; driver: string; operation: string; message: string; code?: string }>;
+  };
 }
 
 function formatUptime(seconds: number): string {
@@ -281,6 +300,55 @@ export default function ServerUtilitiesPage() {
           </div>
         </Panel>
       </div>
+
+      <Panel
+        title="Storage providers"
+        subtitle="Configured upload storage, fallback behavior, failures and quota/full errors"
+        action={<span className="chip"><Icon name="server" size={14} /> {data?.storage?.configuredProviders?.length ?? 0} configured</span>}
+      >
+        <div className="panel-body">
+          {data?.storage ? (
+            <>
+              <div className="kv-list" style={{ marginBottom: 12 }}>
+                <div className="kv"><span>Preferred driver</span><strong>{data.storage.preferredDriver}</strong></div>
+                <div className="kv"><span>Configured providers</span><strong>{data.storage.configuredProviders.join(', ') || 'none'}</strong></div>
+                <div className="kv"><span>Local root</span><strong title={data.storage.localRoot}>{data.storage.localRoot}</strong></div>
+              </div>
+              <div className="check-list">
+                {data.storage.providers.map((p) => {
+                  const hasQuota = (data.storage?.recentFailures || []).some((f) => f.driver === p.driver && /full|quota|insufficient|ENOSPC/i.test(f.message || ''));
+                  const state = !p.configured ? 'unavailable' : p.failures > 0 && !p.available ? 'degraded' : 'ok';
+                  return (
+                    <div className="check-row" key={p.driver}>
+                      <span className={`status-badge ${state === 'ok' ? 'passed' : 'failed'}`}>{state}</span>
+                      <strong>{p.driver}{hasQuota ? ' (quota/full)' : ''}</strong>
+                      <span className="check-detail" title={p.lastError || ''}>
+                        configured={String(p.configured)} available={String(p.available)} successes={p.successes} failures={p.failures}
+                        {p.limits ? ` | rps=${p.limits.rps} conc=${p.limits.concurrency} retries=${p.limits.maxRetries}` : ''}
+                        {p.lastError ? ` | last error: ${p.lastError}` : ''}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              {data.storage.recentFailures?.length ? (
+                <div style={{ marginTop: 12 }}>
+                  <div className="stat-label" style={{ marginBottom: 8 }}>Recent storage failures</div>
+                  <div className="check-list">
+                    {data.storage.recentFailures.slice().reverse().slice(0, 10).map((f, i) => (
+                      <div className="check-row" key={`${f.at}-${f.driver}-${i}`}>
+                        <span className="status-badge failed">{f.driver}</span>
+                        <strong>{f.operation}</strong>
+                        <span className="check-detail" title={f.message}>{new Date(f.at).toLocaleString()} — {f.message}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : <p className="empty" style={{ marginTop: 12 }}>No recent storage failures.</p>}
+            </>
+          ) : <div className="skeleton" />}
+        </div>
+      </Panel>
 
       <Panel title="Key dependencies" subtitle="Versions installed on the server">
         <div className="panel-body">

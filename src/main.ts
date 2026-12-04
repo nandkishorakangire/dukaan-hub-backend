@@ -5,8 +5,9 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
-import { existsSync, mkdirSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, mkdirSync, writeFileSync, unlinkSync } from 'node:fs';
+import { resolve, join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { AppModule } from './app.module';
 import { ROUTES } from './common/constants/routes';
 
@@ -17,16 +18,43 @@ async function bootstrap(): Promise<void> {
 
   const config = app.get(ConfigService);
   const port = config.get<number>('port') ?? 4000;
-  const uploadDir = resolve(process.cwd(), config.get<string>('uploadDir') ?? 'uploads');
-  const publicMediaDir = resolve(process.cwd(), 'public', 'media');
-  const publicAssetsDir = resolve(process.cwd(), 'public', 'assets');
-  const filesDir = resolve(process.cwd(), 'files');
+  const configuredLocalRoot = (config.get<string>('storage.localRoot') ?? '').trim();
+  const resolveWritableRoot = (preferred: string): string => {
+    const candidates = [preferred, resolve(tmpdir(), 'dukaanhub-storage')];
+    for (const candidate of candidates) {
+      try {
+        mkdirSync(candidate, { recursive: true });
+        const probe = join(candidate, `.write-probe-${process.pid}-${Date.now()}`);
+        writeFileSync(probe, 'ok');
+        unlinkSync(probe);
+        if (candidate !== preferred) {
+          console.warn(`[bootstrap] Storage root "${preferred}" is not writable; falling back to "${candidate}"`);
+        }
+        return candidate;
+      } catch {
+        // try next
+      }
+    }
+    console.warn(`[bootstrap] No writable storage root found; using "${preferred}"`);
+    return preferred;
+  };
+
+  const storageRoot = resolveWritableRoot(resolve(configuredLocalRoot || process.cwd()));
+  const uploadDir = resolve(storageRoot, config.get<string>('uploadDir') ?? 'uploads');
+  const publicMediaDir = resolve(storageRoot, 'public', 'media');
+  const publicAssetsDir = resolve(storageRoot, 'public', 'assets');
+  const filesDir = resolve(storageRoot, 'files');
   const corsOrigins = config.get<string[]>('corsOrigins') ?? ['*'];
 
-  mkdirSync(uploadDir, { recursive: true });
-  mkdirSync(publicMediaDir, { recursive: true });
-  mkdirSync(publicAssetsDir, { recursive: true });
-  mkdirSync(filesDir, { recursive: true });
+  for (const dir of [uploadDir, publicMediaDir, publicAssetsDir, filesDir]) {
+    try {
+      mkdirSync(dir, { recursive: true });
+    } catch (err: any) {
+      if (err?.code !== 'EEXIST') {
+        console.warn(`[bootstrap] Could not create directory "${dir}": ${err?.message || err}`);
+      }
+    }
+  }
 
   app.setGlobalPrefix(ROUTES.apiBase.replace(/^\//, ''), {
     exclude: [

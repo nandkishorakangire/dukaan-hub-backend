@@ -82,7 +82,7 @@ export class DisputesController {
     if (!file) throw new BadRequestException('file is required');
     const uploaded = await this.uploads.save(file);
     const type = uploaded.mime_type.startsWith('image/') ? 'image' : uploaded.mime_type === 'application/pdf' ? 'pdf' : 'link';
-    const result = await this.disputes.addEvidence(id, { type: type as any, title: body?.title || uploaded.original_name, content: body?.description, url: uploaded.url }, user);
+    const result = await this.disputes.addEvidence(id, { type: type as any, title: body?.title || uploaded.original_name, content: body?.description, url: uploaded.url ?? undefined }, user);
     await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'dispute.evidence.upload', entityType: 'dispute', entityId: id, details: { filename: uploaded.filename, mime_type: uploaded.mime_type, size: uploaded.size } as any });
     return result;
   }

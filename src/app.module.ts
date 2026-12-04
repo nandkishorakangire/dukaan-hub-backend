@@ -44,6 +44,7 @@ import { PaymentsModule } from './payments/payments.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { ProductsModule } from './products/products.module';
 import { RealtimeModule } from './realtime/realtime.module';
+import { StorageModule } from './storage/storage.module';
 import { UploadsModule } from './uploads/uploads.module';
 import { TestStreamsModule } from './test-streams/test-streams.module';
 import { UsersModule } from './users/users.module';
@@ -97,6 +98,7 @@ import { VideoAnalyticsModule } from './video-analytics/video-analytics.module';
     VideoAnalyticsModule,
     AnalyticsModule,
     TestStreamsModule,
+    StorageModule,
     UploadsModule,
     CouponsModule,
     SettingsModule,

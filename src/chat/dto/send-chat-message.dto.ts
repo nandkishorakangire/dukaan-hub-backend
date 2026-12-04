@@ -19,6 +19,11 @@ export class SendChatMessageDto {
   @MaxLength(2048)
   image?: string;
 
+  /** Preferred: upload via /uploads, then pass the MediaAsset id here. */
+  @IsOptional()
+  @IsUUID()
+  image_asset_id?: string;
+
   @IsOptional()
   @Type(() => Number)
   @IsInt()

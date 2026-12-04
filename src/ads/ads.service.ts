@@ -150,6 +150,7 @@ export class AdsService {
         media_urls: urls,
         media_type: mediaType,
         poster_url: posterUrl ?? null,
+        poster_asset_id: dto.poster_asset_id ?? null,
         thumbnail_urls: thumbnailUrls,
         video_orientation: video
           ? (dto.video_orientation ?? (await probeVideoOrientation(primary)))
@@ -224,6 +225,7 @@ export class AdsService {
         media_urls: urls,
         ...(dto.media_type !== undefined ? { media_type: dto.media_type } : {}),
         ...(posterUrl !== undefined ? { poster_url: posterUrl } : {}),
+        ...(dto.poster_asset_id !== undefined ? { poster_asset_id: dto.poster_asset_id } : {}),
         ...(thumbnailUrls !== undefined ? { thumbnail_urls: thumbnailUrls } : {}),
         ...(nextOrientation !== undefined ? { video_orientation: nextOrientation } : {}),
         ...(dto.link_url !== undefined ? { link_url: dto.link_url } : {}),

@@ -68,6 +68,36 @@ export interface AppConfig {
   publicBaseUrl: string;
   uploadDir: string;
   maxUploadMb: number;
+  storage: {
+    driver: 'local' | 's3' | 'r2' | 'b2' | 'supabase' | 'gcs' | 'uploadthing';
+    localRoot: string;
+    privateAccessTtlSeconds: number;
+    cleanupIntervalMinutes: number;
+    s3: {
+      bucket: string;
+      region: string;
+      endpoint: string;
+      accessKeyId: string;
+      secretAccessKey: string;
+      forcePathStyle: boolean;
+      publicBaseUrl: string;
+      prefix: string;
+      setObjectAcl: boolean;
+    };
+    gcs: {
+      bucket: string;
+      projectId: string;
+      clientEmail: string;
+      privateKey: string;
+      publicBaseUrl: string;
+      prefix: string;
+    };
+    uploadthing: {
+      token: string;
+      appId: string;
+      publicBaseUrl: string;
+    };
+  };
   payments: {
     webhookSecret: string;
     autoConfirm: boolean;
@@ -203,6 +233,38 @@ export default (): AppConfig => ({
   publicBaseUrl: (process.env.PUBLIC_BASE_URL ?? 'http://localhost:4000').replace(/\/$/, ''),
   uploadDir: process.env.UPLOAD_DIR ?? 'uploads',
   maxUploadMb: Number(process.env.MAX_UPLOAD_MB ?? 5),
+  storage: {
+    driver: (['local', 's3', 'r2', 'b2', 'supabase', 'gcs', 'uploadthing'] as const).includes(process.env.STORAGE_DRIVER as any)
+      ? (process.env.STORAGE_DRIVER as 'local' | 's3' | 'r2' | 'b2' | 'supabase' | 'gcs' | 'uploadthing')
+      : 'local',
+    localRoot: process.env.STORAGE_LOCAL_ROOT ?? '',
+    privateAccessTtlSeconds: Number(process.env.STORAGE_PRIVATE_ACCESS_TTL_SECONDS ?? 300),
+    cleanupIntervalMinutes: Number(process.env.STORAGE_CLEANUP_INTERVAL_MINUTES ?? 0),
+    s3: {
+      bucket: process.env.STORAGE_S3_BUCKET ?? '',
+      region: process.env.STORAGE_S3_REGION ?? '',
+      endpoint: process.env.STORAGE_S3_ENDPOINT ?? '',
+      accessKeyId: process.env.STORAGE_S3_ACCESS_KEY_ID ?? '',
+      secretAccessKey: process.env.STORAGE_S3_SECRET_ACCESS_KEY ?? '',
+      forcePathStyle: bool(process.env.STORAGE_S3_FORCE_PATH_STYLE),
+      publicBaseUrl: (process.env.STORAGE_S3_PUBLIC_BASE_URL ?? '').replace(/\/$/, ''),
+      prefix: (process.env.STORAGE_S3_PREFIX ?? '').replace(/^\/+|\/+$/g, ''),
+      setObjectAcl: bool(process.env.STORAGE_S3_SET_OBJECT_ACL),
+    },
+    gcs: {
+      bucket: process.env.STORAGE_GCS_BUCKET ?? '',
+      projectId: process.env.STORAGE_GCS_PROJECT_ID ?? '',
+      clientEmail: process.env.STORAGE_GCS_CLIENT_EMAIL ?? '',
+      privateKey: (process.env.STORAGE_GCS_PRIVATE_KEY ?? '').replace(/\\n/g, '\n'),
+      publicBaseUrl: (process.env.STORAGE_GCS_PUBLIC_BASE_URL ?? '').replace(/\/$/, ''),
+      prefix: (process.env.STORAGE_GCS_PREFIX ?? '').replace(/^\/+|\/+$/g, ''),
+    },
+    uploadthing: {
+      token: process.env.STORAGE_UPLOADTHING_TOKEN ?? '',
+      appId: process.env.STORAGE_UPLOADTHING_APP_ID ?? '',
+      publicBaseUrl: (process.env.STORAGE_UPLOADTHING_PUBLIC_BASE_URL ?? '').replace(/\/$/, ''),
+    },
+  },
   payments: {
     webhookSecret: process.env.PAYMENT_WEBHOOK_SECRET ?? '',
     autoConfirm: bool(process.env.PAYMENTS_AUTO_CONFIRM),

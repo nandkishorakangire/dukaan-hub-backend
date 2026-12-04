@@ -1,4 +1,4 @@
-import { IsOptional, IsString, IsUrl, Length, MaxLength } from 'class-validator';
+import { IsOptional, IsString, IsUUID, IsUrl, Length, MaxLength } from 'class-validator';
 
 export class UpdateUserDto {
   /** Legacy single-field name. New clients send the split fields below. */
@@ -29,4 +29,9 @@ export class UpdateUserDto {
   @IsUrl({ require_tld: false })
   @MaxLength(2048)
   avatar_url?: string;
+
+  /** Preferred: upload via /uploads, then pass the MediaAsset id here. */
+  @IsOptional()
+  @IsUUID()
+  avatar_asset_id?: string;
 }

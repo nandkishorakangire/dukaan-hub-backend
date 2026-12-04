@@ -9,6 +9,7 @@ import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { MarketplacesService } from '../marketplaces/marketplaces.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
+import { UploadsService } from '../uploads/uploads.service';
 import {
   CreateProductDto,
   ListProductsQueryDto,
@@ -25,6 +26,7 @@ export class ProductsService {
     private readonly prisma: PrismaService,
     private readonly marketplaces: MarketplacesService,
     private readonly realtime: RealtimeService,
+    private readonly uploads: UploadsService,
   ) {}
 
   async listForMarketplace(marketplaceId: string, query: ListProductsQueryDto) {
@@ -151,6 +153,8 @@ export class ProductsService {
     await this.marketplaces.assertOwned(marketplaceId, user);
     if (dto.category_id) await this.ensureCategoryExists(dto.category_id);
 
+    const imageUrl = dto.image_asset_id ? await this.uploads.resolvePublicAssetUrl(dto.image_asset_id, user.id, user.role) : dto.image_url;
+
     const product = await this.prisma.product.create({
       data: {
         marketplace_id: marketplaceId,
@@ -162,13 +166,14 @@ export class ProductsService {
         discount_percent: dto.discount_percent ?? this.deriveDiscount(dto.price, dto.mrp),
         currency: dto.currency ?? 'INR',
         stock_quantity: dto.stock_quantity ?? 0,
-        image_url: dto.image_url,
+        image_url: imageUrl,
+        image_asset_id: dto.image_asset_id,
         image_width: dto.image_width,
         image_height: dto.image_height,
         image_bg_color: dto.image_bg_color,
         category_id: dto.category_id,
         is_active: dto.is_active ?? true,
-      },
+      } as any,
       include: productInclude,
     });
 
@@ -188,6 +193,8 @@ export class ProductsService {
     const price = dto.price ?? Number(product.price);
     const mrp = dto.mrp === undefined ? (product.mrp ? Number(product.mrp) : undefined) : dto.mrp;
 
+    const imageUrl = dto.image_asset_id !== undefined ? await this.uploads.resolvePublicAssetUrl(dto.image_asset_id, user.id, user.role) : dto.image_url;
+
     const updated = await this.prisma.product.update({
       where: { id },
       data: {
@@ -203,7 +210,8 @@ export class ProductsService {
             : {}),
         ...(dto.currency !== undefined ? { currency: dto.currency } : {}),
         ...(dto.stock_quantity !== undefined ? { stock_quantity: dto.stock_quantity } : {}),
-        ...(dto.image_url !== undefined ? { image_url: dto.image_url } : {}),
+        ...(imageUrl !== undefined ? { image_url: imageUrl } : {}),
+        ...(dto.image_asset_id !== undefined ? { image_asset_id: dto.image_asset_id } : {}),
         ...(dto.image_width !== undefined ? { image_width: dto.image_width } : {}),
         ...(dto.image_height !== undefined ? { image_height: dto.image_height } : {}),
         ...(dto.image_bg_color !== undefined ? { image_bg_color: dto.image_bg_color } : {}),
@@ -213,7 +221,7 @@ export class ProductsService {
             : { category: { disconnect: true } }
           : {}),
         ...(dto.is_active !== undefined ? { is_active: dto.is_active } : {}),
-      },
+      } as any,
       include: productInclude,
     });
 

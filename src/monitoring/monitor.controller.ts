@@ -1,5 +1,6 @@
 import { Controller, Get } from '@nestjs/common';
 import { Public } from '../common/decorators/public.decorator';
+import { StorageService } from '../storage/storage.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestStatsService } from './request-stats.service';
 
@@ -8,6 +9,7 @@ export class MonitorController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly stats: RequestStatsService,
+    private readonly storage: StorageService,
   ) {}
 
   @Public()
@@ -49,5 +51,27 @@ export class MonitorController {
     } catch {
       return { status: 'degraded', database: 'down' };
     }
+  }
+
+  @Public()
+  @Get('storage')
+  async storageStatus() {
+    const storage = this.storage.getStatusReport();
+    let mediaAssets: any = { status: 'unknown' };
+    try {
+      const [total, active, deleted, quarantined, missingUrl, byVisibility, byKind] = await Promise.all([
+        this.prisma.mediaAsset.count(),
+        this.prisma.mediaAsset.count({ where: { status: 'active' } }),
+        this.prisma.mediaAsset.count({ where: { status: 'deleted' } }),
+        this.prisma.mediaAsset.count({ where: { status: 'quarantined' } }),
+        this.prisma.mediaAsset.count({ where: { status: 'active', url: null } }),
+        this.prisma.mediaAsset.groupBy({ by: ['visibility'], _count: { _all: true } }).catch(() => []),
+        this.prisma.mediaAsset.groupBy({ by: ['kind'], _count: { _all: true } }).catch(() => []),
+      ]);
+      mediaAssets = { status: 'ok', total, active, deleted, quarantined, activeMissingUrl: missingUrl, byVisibility, byKind };
+    } catch (err: any) {
+      mediaAssets = { status: 'error', message: err?.message || String(err) };
+    }
+    return { ...storage, mediaAssets };
   }
 }

@@ -30,12 +30,19 @@ export class CreateAdDto {
   title: string;
 
   /** Ordered media items for the ad; the first item is the primary media. */
+  @IsOptional()
   @IsArray()
-  @ArrayMinSize(1)
   @ArrayMaxSize(50)
   @IsUrl({ require_tld: false }, { each: true })
   @MaxLength(2048, { each: true })
-  media_urls: string[];
+  media_urls?: string[];
+
+  /** Preferred: upload via /uploads, then pass MediaAsset ids here. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsUUID('4', { each: true })
+  media_asset_ids?: string[];
 
   /** Media kind. Status ads wait for play and run their list inside one tile. */
   @IsOptional()
@@ -48,6 +55,10 @@ export class CreateAdDto {
   @MaxLength(2048)
   poster_url?: string;
 
+  @IsOptional()
+  @IsUUID()
+  poster_asset_id?: string;
+
   /** Thumbnails for media_urls items, in the same order; used by the player. */
   @IsOptional()
   @IsArray()
@@ -55,6 +66,12 @@ export class CreateAdDto {
   @IsUrl({ require_tld: false }, { each: true })
   @MaxLength(2048, { each: true })
   thumbnail_urls?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsUUID('4', { each: true })
+  thumbnail_asset_ids?: string[];
 
   /** Landscape/portrait hint for fullscreen. Probed from the video when omitted. */
   @IsOptional()

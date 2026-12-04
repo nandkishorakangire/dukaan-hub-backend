@@ -13,6 +13,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { PaginationQueryDto, paginate, PaginatedResult } from '../common/dto/pagination.dto';
 import { AdminListUsersQueryDto, AdminUpdateUserDto } from './dto/admin-user.dto';
 import { normalizePhone } from '../common/utils/phone';
+import { UploadsService } from '../uploads/uploads.service';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { PublicUser, publicUserSelect } from './user.select';
 
@@ -37,6 +38,7 @@ export class UsersService {
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
+    private readonly uploads: UploadsService,
   ) {}
 
   findByEmail(email: string) {
@@ -140,6 +142,12 @@ export class UsersService {
       nameTouched = true;
     }
 
+    let avatarUrl = dto.avatar_url;
+    const avatarAssetId = dto.avatar_asset_id;
+    if (avatarAssetId !== undefined) {
+      avatarUrl = await this.uploads.resolvePublicAssetUrl(avatarAssetId, id);
+    }
+
     return this.prisma.user.update({
       where: { id },
       data: {
@@ -151,7 +159,8 @@ export class UsersService {
               last_name: parts.last_name || null,
             }
           : {}),
-        ...(dto.avatar_url !== undefined ? { avatar_url: dto.avatar_url } : {}),
+        ...(avatarUrl !== undefined ? { avatar_url: avatarUrl } : {}),
+        ...(avatarAssetId !== undefined ? { avatar_asset_id: avatarAssetId } : {}),
       },
       select: publicUserSelect,
     });

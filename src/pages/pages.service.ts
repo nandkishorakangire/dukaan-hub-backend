@@ -5,6 +5,7 @@ import { paginate, PaginatedResult } from '../common/dto/pagination.dto';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { uniqueSlug } from '../common/utils/slug';
 import { PrismaService } from '../prisma/prisma.service';
+import { UploadsService } from '../uploads/uploads.service';
 import { CreatePageDto, ListPagesQueryDto, UpdatePageDto } from './dto/page.dto';
 
 @Injectable()
@@ -12,6 +13,7 @@ export class PagesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly marketplaces: MarketplacesService,
+    private readonly uploads: UploadsService,
   ) {}
 
   async listForMarketplace(
@@ -82,13 +84,17 @@ export class PagesService {
       this.slugExists(marketplaceId, candidate),
     );
 
+    const images = dto.image_asset_ids
+      ? await Promise.all(dto.image_asset_ids.map((assetId) => this.uploads.resolvePublicAssetUrl(assetId, user.id, user.role)))
+      : (dto.images ?? []);
+
     return this.prisma.marketplacePage.create({
       data: {
         marketplace_id: marketplaceId,
         title: dto.title.trim(),
         slug,
         content: dto.content,
-        images: dto.images ?? [],
+        images,
         is_published: dto.is_published ?? false,
       },
     });
@@ -109,13 +115,17 @@ export class PagesService {
       );
     }
 
+    const images = dto.image_asset_ids !== undefined
+      ? await Promise.all(dto.image_asset_ids.map((assetId) => this.uploads.resolvePublicAssetUrl(assetId, user.id, user.role)))
+      : dto.images;
+
     return this.prisma.marketplacePage.update({
       where: { id },
       data: {
         ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
         ...(dto.slug !== undefined ? { slug } : {}),
         ...(dto.content !== undefined ? { content: dto.content } : {}),
-        ...(dto.images !== undefined ? { images: dto.images } : {}),
+        ...(images !== undefined ? { images } : {}),
         ...(dto.is_published !== undefined ? { is_published: dto.is_published } : {}),
       },
     });

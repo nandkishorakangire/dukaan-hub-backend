@@ -19,7 +19,7 @@ function buildService() {
     $transaction: jest.fn(async (ops: any[]) => Promise.all(ops.map((op) => op))),
   } as any;
 
-  const service = new UsersService(prisma as PrismaService, {} as JwtService, {} as ConfigService);
+  const service = new UsersService(prisma as PrismaService, {} as JwtService, {} as ConfigService, { resolvePublicAssetUrl: jest.fn() } as any);
   return { service, prisma, tx };
 }
 

@@ -93,4 +93,9 @@ export class AddDisputeEvidenceDto {
   @IsOptional()
   @IsString()
   url?: string;
+
+  /** Preferred: upload via /uploads, then pass the MediaAsset id here. */
+  @IsOptional()
+  @IsUUID()
+  asset_id?: string;
 }

@@ -117,7 +117,9 @@ export class MarketplacesService {
         slug,
         description: dto.description,
         logo_url: logoUrl,
+        logo_asset_id: dto.logo_asset_id,
         banner_url: bannerUrl,
+        banner_asset_id: dto.banner_asset_id,
         images,
         videos,
         video_orientations: orientations.map((orientation) => orientation ?? ''),
@@ -129,10 +131,11 @@ export class MarketplacesService {
         timings: (dto.timings ?? undefined) as Prisma.InputJsonValue | undefined,
         upi_id: dto.upi_id,
         payment_qr_url: paymentQrUrl,
+        payment_qr_asset_id: dto.payment_qr_asset_id,
         accepts_internal_payments: dto.accepts_internal_payments ?? true,
         is_published: dto.is_published ?? true,
         accepts_cod: dto.accepts_cod ?? true,
-      },
+      } as any,
     });
 
     // Creating a storefront adds the seller role alongside the buyer role.
@@ -191,7 +194,9 @@ export class MarketplacesService {
         ...(dto.slug !== undefined ? { slug } : {}),
         ...(dto.description !== undefined ? { description: dto.description } : {}),
         ...(logoUrl !== undefined ? { logo_url: logoUrl } : {}),
+        ...(dto.logo_asset_id !== undefined ? { logo_asset_id: dto.logo_asset_id } : {}),
         ...(bannerUrl !== undefined ? { banner_url: bannerUrl } : {}),
+        ...(dto.banner_asset_id !== undefined ? { banner_asset_id: dto.banner_asset_id } : {}),
         ...(images !== undefined ? { images } : {}),
         ...(videos !== undefined ? { videos } : {}),
         ...(videoOrientations !== undefined ? { video_orientations: videoOrientations } : {}),
@@ -205,13 +210,14 @@ export class MarketplacesService {
           : {}),
         ...(dto.upi_id !== undefined ? { upi_id: dto.upi_id } : {}),
         ...(paymentQrUrl !== undefined ? { payment_qr_url: paymentQrUrl } : {}),
+        ...(dto.payment_qr_asset_id !== undefined ? { payment_qr_asset_id: dto.payment_qr_asset_id } : {}),
         ...(dto.accepts_internal_payments !== undefined
           ? { accepts_internal_payments: dto.accepts_internal_payments }
           : {}),
         ...(dto.is_published !== undefined ? { is_published: dto.is_published } : {}),
         ...(dto.accepts_cod !== undefined ? { accepts_cod: dto.accepts_cod } : {}),
         ...(dto.is_featured !== undefined && isFullAdmin(user) ? { is_featured: dto.is_featured } : {}),
-      },
+      } as any,
     });
   }
 

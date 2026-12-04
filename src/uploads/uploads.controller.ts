@@ -1,13 +1,22 @@
 import {
   BadRequestException,
+  Body,
   Controller,
+  Delete,
+  ForbiddenException,
+  Get,
+  Param,
   Post,
+  Query,
+  Res,
   UploadedFile,
   UploadedFiles,
   UseInterceptors,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { UploadsService } from './uploads.service';
 
 const HARD_LIMIT_BYTES = 50 * 1024 * 1024;
@@ -29,9 +38,13 @@ export class UploadsController {
     },
   })
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: HARD_LIMIT_BYTES } }))
-  upload(@UploadedFile() file: Express.Multer.File) {
+  upload(
+    @UploadedFile() file: Express.Multer.File,
+    @CurrentUser('id') userId?: string,
+    @Body('visibility') visibility?: 'public' | 'private',
+  ) {
     if (!file) throw new BadRequestException('file is required');
-    return this.uploads.save(file);
+    return this.uploads.save(file, { creatorId: userId, visibility });
   }
 
   @Post('multiple')
@@ -49,8 +62,12 @@ export class UploadsController {
   @UseInterceptors(
     FilesInterceptor('files', 10, { limits: { fileSize: HARD_LIMIT_BYTES } }),
   )
-  uploadMany(@UploadedFiles() files: Express.Multer.File[]) {
-    return this.uploads.saveMany(files);
+  uploadMany(
+    @UploadedFiles() files: Express.Multer.File[],
+    @CurrentUser('id') userId?: string,
+    @Body('visibility') visibility?: 'public' | 'private',
+  ) {
+    return this.uploads.saveMany(files, { creatorId: userId, visibility });
   }
 
   @Post('image')
@@ -58,9 +75,13 @@ export class UploadsController {
   @ApiConsumes('multipart/form-data')
   @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } }, required: ['file'] } })
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: HARD_LIMIT_BYTES } }))
-  uploadImage(@UploadedFile() file: Express.Multer.File) {
+  uploadImage(
+    @UploadedFile() file: Express.Multer.File,
+    @CurrentUser('id') userId?: string,
+    @Body('visibility') visibility?: 'public' | 'private',
+  ) {
     if (!file) throw new BadRequestException('file is required');
-    return this.uploads.save(file);
+    return this.uploads.save(file, { creatorId: userId, visibility });
   }
 
   @Post('video')
@@ -68,9 +89,13 @@ export class UploadsController {
   @ApiConsumes('multipart/form-data')
   @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } }, required: ['file'] } })
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: HARD_LIMIT_BYTES } }))
-  uploadVideo(@UploadedFile() file: Express.Multer.File) {
+  uploadVideo(
+    @UploadedFile() file: Express.Multer.File,
+    @CurrentUser('id') userId?: string,
+    @Body('visibility') visibility?: 'public' | 'private',
+  ) {
     if (!file) throw new BadRequestException('file is required');
-    return this.uploads.save(file);
+    return this.uploads.save(file, { creatorId: userId, visibility });
   }
 
   @Post('document')
@@ -78,9 +103,13 @@ export class UploadsController {
   @ApiConsumes('multipart/form-data')
   @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } }, required: ['file'] } })
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: HARD_LIMIT_BYTES } }))
-  uploadDocument(@UploadedFile() file: Express.Multer.File) {
+  uploadDocument(
+    @UploadedFile() file: Express.Multer.File,
+    @CurrentUser('id') userId?: string,
+    @Body('visibility') visibility?: 'public' | 'private',
+  ) {
     if (!file) throw new BadRequestException('file is required');
-    return this.uploads.save(file);
+    return this.uploads.save(file, { creatorId: userId, visibility });
   }
 
   @Post('doc')
@@ -88,8 +117,92 @@ export class UploadsController {
   @ApiConsumes('multipart/form-data')
   @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } }, required: ['file'] } })
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: HARD_LIMIT_BYTES } }))
-  uploadDoc(@UploadedFile() file: Express.Multer.File) {
+  uploadDoc(
+    @UploadedFile() file: Express.Multer.File,
+    @CurrentUser('id') userId?: string,
+    @Body('visibility') visibility?: 'public' | 'private',
+  ) {
     if (!file) throw new BadRequestException('file is required');
-    return this.uploads.save(file);
+    return this.uploads.save(file, { creatorId: userId, visibility });
+  }
+
+  @Get('assets')
+  @ApiOperation({ summary: 'List my media assets' })
+  listAssets(
+    @CurrentUser('id') userId?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('kind') kind?: string,
+    @Query('visibility') visibility?: string,
+  ) {
+    return this.uploads.listAssetsForUser(userId as string, {
+      page: page ? Number(page) : undefined,
+      pageSize: pageSize ? Number(pageSize) : undefined,
+      kind,
+      visibility,
+    });
+  }
+
+  @Get('assets/resolve')
+  @ApiOperation({ summary: 'Resolve media asset IDs to metadata/URLs (authorized)' })
+  resolveAssets(
+    @Query('ids') ids?: string,
+    @CurrentUser('id') userId?: string,
+    @CurrentUser('role') role?: string,
+  ) {
+    const list = String(ids || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return this.uploads.resolveAssetsForUser(list, userId, role);
+  }
+
+  @Post('assets/backfill')
+  @ApiOperation({ summary: 'Backfill managed media URLs into media_assets (admin)' })
+  backfillAssets(
+    @CurrentUser('role') role?: string,
+    @Body() body?: { dryRun?: boolean; limit?: number },
+  ) {
+    if (role !== 'admin') throw new ForbiddenException('Admin access required');
+    return this.uploads.backfillManagedMediaAssets({ dryRun: body?.dryRun, limit: body?.limit });
+  }
+
+  @Post('assets/cleanup-orphans')
+  @ApiOperation({ summary: 'Cleanup deleted/orphaned media asset objects (admin)' })
+  cleanupOrphans(
+    @CurrentUser('role') role?: string,
+    @Body() body?: { dryRun?: boolean; limit?: number; quarantineMissing?: boolean },
+  ) {
+    if (role !== 'admin') throw new ForbiddenException('Admin access required');
+    return this.uploads.cleanupOrphanedMediaAssets({ dryRun: body?.dryRun, limit: body?.limit, quarantineMissing: body?.quarantineMissing });
+  }
+
+  @Get('assets/:id')
+  @ApiOperation({ summary: 'Get media asset metadata (owner/admin)' })
+  getAsset(@Param('id') id: string, @CurrentUser('id') userId?: string, @CurrentUser('role') role?: string) {
+    return this.uploads.getAssetForUser(id, userId, role);
+  }
+
+  @Delete('assets/:id')
+  @ApiOperation({ summary: 'Soft-delete a media asset (owner/admin)' })
+  deleteAsset(@Param('id') id: string, @CurrentUser('id') userId?: string, @CurrentUser('role') role?: string) {
+    return this.uploads.deleteAssetForUser(id, userId, role);
+  }
+
+  @Get('assets/:id/content')
+  @ApiOperation({ summary: 'Get authorized access to a media asset' })
+  async getAssetContent(
+    @Param('id') id: string,
+    @CurrentUser('id') userId?: string,
+    @CurrentUser('role') role?: string,
+    @Res() res?: Response,
+  ) {
+    const result = await this.uploads.getAssetContentForUser(id, userId, role);
+    if (result.type === 'redirect') {
+      return res!.redirect(result.url);
+    }
+    res!.setHeader('Content-Type', result.mimeType);
+    res!.setHeader('Cache-Control', result.visibility === 'private' ? 'private, no-store' : 'public, max-age=31536000, immutable');
+    return res!.send(result.buffer);
   }
 }

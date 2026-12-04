@@ -12,6 +12,7 @@ import { OrdersService } from '../orders/orders.service';
 import { OrderWithRelations } from '../orders/order.include';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
+import { UploadsService } from '../uploads/uploads.service';
 import { SendChatMessageDto } from './dto/send-chat-message.dto';
 
 const messageInclude = {
@@ -24,6 +25,7 @@ export class ChatService {
     private readonly prisma: PrismaService,
     private readonly orders: OrdersService,
     private readonly realtime: RealtimeService,
+    private readonly uploads: UploadsService,
   ) {}
 
   async list(orderId: string, user: AuthenticatedUser, query: PaginationQueryDto) {
@@ -50,7 +52,10 @@ export class ChatService {
     if (!sender) throw new ForbiddenException('You do not have access to this chat');
 
     const text = dto.text?.trim() ?? '';
-    if (!text && !dto.image) {
+    const image = dto.image_asset_id
+      ? await this.uploads.resolvePublicAssetUrl(dto.image_asset_id, user.id, user.role)
+      : dto.image;
+    if (!text && !image) {
       throw new BadRequestException('A message needs text or an image');
     }
 
@@ -77,7 +82,7 @@ export class ChatService {
         sender_id: user.id,
         sender,
         text,
-        image: dto.image,
+        image,
         image_width: dto.image_width,
         image_height: dto.image_height,
         reply_to: replyTo,
