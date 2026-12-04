@@ -531,12 +531,24 @@ export class PaymentsService {
     return paginate(data, total, query.page, query.limit);
   }
 
-  async adminResolveMismatch(id: string, actorId: string, body: { status: ReconciliationMismatchStatus; resolution_note?: string }) {
+  async adminResolveMismatch(id: string, actorId: string, body: { status: ReconciliationMismatchStatus; resolution_note?: string; notes?: string; action_note?: string; assigned_to_id?: string; flag?: string; is_hold?: boolean }) {
     const existing = await this.prisma.reconciliationMismatch.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Mismatch not found');
+    const terminal = ['resolved', 'auto_fixed', 'ignored', 'rejected'].includes(body.status as any);
+    const isHold = body.status === ('hold' as any) ? true : body.is_hold ?? (existing as any).is_hold ?? false;
     return this.prisma.reconciliationMismatch.update({
       where: { id },
-      data: { status: body.status, resolution_note: body.resolution_note, resolved_by_id: actorId, resolved_at: ['resolved', 'auto_fixed', 'ignored'].includes(body.status) ? new Date() : null },
+      data: {
+        status: body.status,
+        resolution_note: body.resolution_note,
+        notes: body.notes !== undefined ? body.notes : (existing as any).notes,
+        action_note: body.action_note !== undefined ? body.action_note : (existing as any).action_note,
+        assigned_to_id: body.assigned_to_id !== undefined ? body.assigned_to_id : (existing as any).assigned_to_id,
+        flag: body.flag !== undefined ? body.flag : (existing as any).flag,
+        is_hold: isHold,
+        resolved_by_id: actorId,
+        resolved_at: terminal ? new Date() : null,
+      } as any,
     });
   }
 

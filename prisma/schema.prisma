@@ -81,6 +81,9 @@ enum DisputeStatus {
   under_review
   won
   lost
+  recovery_pending
+  recovery_in_progress
+  recovered
   closed
 }
 
@@ -454,6 +457,12 @@ model Dispute {
   currency            String        @default("INR")
   evidence_due_at     DateTime?
   resolution_note     String?
+  penalty_amount      Decimal?      @db.Decimal(12, 2)
+  recovery_amount     Decimal?      @db.Decimal(12, 2)
+  recovery_status     String?
+  manual_refund_link  String?
+  assigned_to_id      String?       @db.Uuid
+  notes               String?
   metadata            Json?
   opened_by_id        String?       @db.Uuid
   resolved_by_id      String?       @db.Uuid
@@ -467,16 +476,20 @@ model Dispute {
   @@index([order_id])
   @@index([payment_id])
   @@index([status])
+  @@index([assigned_to_id])
   @@index([created_at])
   @@map("disputes")
 }
 
 enum ReconciliationMismatchStatus {
   open
+  investigating
+  hold
   auto_fixed
   suggested
   manual_review
   resolved
+  rejected
   ignored
 }
 
@@ -489,6 +502,11 @@ model ReconciliationMismatch {
   status           ReconciliationMismatchStatus @default(open)
   source_of_truth  String?                      @default("db")
   details          Json?
+  notes            String?
+  action_note      String?
+  assigned_to_id   String?                      @db.Uuid
+  is_hold          Boolean                      @default(false)
+  flag             String?
   resolution_note  String?
   resolved_by_id   String?                      @db.Uuid
   created_at       DateTime                     @default(now())
@@ -498,6 +516,7 @@ model ReconciliationMismatch {
   @@index([status])
   @@index([order_id])
   @@index([payment_id])
+  @@index([assigned_to_id])
   @@index([created_at])
   @@map("reconciliation_mismatches")
 }
@@ -754,4 +773,46 @@ model PushDeviceToken {
   @@index([user_id, enabled])
   @@index([token])
   @@map("push_device_tokens")
+}
+
+enum MediaVisibility {
+  public
+  private
+}
+
+enum MediaStatus {
+  active
+  deleted
+  quarantined
+}
+
+enum MediaKind {
+  image
+  video
+  document
+}
+
+model MediaAsset {
+  id             String          @id @default(uuid()) @db.Uuid
+  owner_id       String          @db.Uuid
+  filename       String
+  original_name  String
+  mime_type      String
+  size           Int
+  kind           MediaKind
+  visibility     MediaVisibility @default(public)
+  status         MediaStatus     @default(active)
+  storage_driver String
+  storage_key    String
+  path           String
+  url            String?
+  metadata       Json?
+  created_at     DateTime        @default(now())
+  updated_at     DateTime        @updatedAt
+
+  @@index([owner_id, created_at])
+  @@index([path])
+  @@index([visibility, status])
+  @@unique([storage_driver, storage_key])
+  @@map("media_assets")
 }

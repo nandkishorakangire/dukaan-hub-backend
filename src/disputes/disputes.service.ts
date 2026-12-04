@@ -62,7 +62,13 @@ export class DisputesService {
     if (dto.reason !== undefined) data.reason = dto.reason;
     if (dto.resolution_note !== undefined) data.resolution_note = dto.resolution_note;
     if (dto.evidence_due_at !== undefined) data.evidence_due_at = new Date(dto.evidence_due_at);
-    if (dto.status && ['won', 'lost', 'closed'].includes(dto.status)) {
+    if (dto.penalty_amount !== undefined) (data as any).penalty_amount = dto.penalty_amount;
+    if (dto.recovery_amount !== undefined) (data as any).recovery_amount = dto.recovery_amount;
+    if (dto.recovery_status !== undefined) (data as any).recovery_status = dto.recovery_status;
+    if (dto.manual_refund_link !== undefined) (data as any).manual_refund_link = dto.manual_refund_link;
+    if (dto.assigned_to_id !== undefined) (data as any).assigned_to_id = dto.assigned_to_id;
+    if (dto.notes !== undefined) (data as any).notes = dto.notes;
+    if (dto.status && ['won', 'lost', 'closed', 'recovered'].includes(dto.status)) {
       data.resolved_at = new Date();
       data.resolved_by_id = actorId;
     }

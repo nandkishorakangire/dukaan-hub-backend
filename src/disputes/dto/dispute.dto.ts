@@ -50,6 +50,32 @@ export class UpdateDisputeDto {
   @IsOptional()
   @IsDateString()
   evidence_due_at?: string;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  penalty_amount?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  recovery_amount?: number;
+
+  @IsOptional()
+  @IsString()
+  recovery_status?: string;
+
+  @IsOptional()
+  @IsString()
+  manual_refund_link?: string;
+
+  @IsOptional()
+  @IsUUID()
+  assigned_to_id?: string;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
 }
 
 export class AddDisputeEvidenceDto {
