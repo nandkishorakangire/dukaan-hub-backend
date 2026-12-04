@@ -100,7 +100,7 @@ export class RefundsController {
   @ApiOperation({ summary: 'Update refund status/record (admin)' })
   async update(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateRefundDto) {
     const result = await this.refunds.update(id, dto, user);
-    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'refund.update', entityType: 'refund', entityId: id, details: dto as any });
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'refund.update', entityType: 'refund', entityId: id, details: { ...dto, manual_override: dto.status !== undefined, override_action: dto.status !== undefined ? 'status_update' : 'record_update' } as any });
     return result;
   }
 }
