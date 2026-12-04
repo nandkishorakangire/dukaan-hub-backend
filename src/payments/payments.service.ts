@@ -546,6 +546,10 @@ export class PaymentsService {
       return { mismatch_id: id, suggestion: 'manual_review', safe_auto_fix: false, severity: 'critical', recommended_actions: ['verify_provider_status', 'hold_fulfillment', 'manual_reconcile_with_approval_log'], note: 'Critical: DB/order indicates paid while gateway/order indicates failed. Do not auto-fix. Verify provider status, hold fulfillment-sensitive actions, then reconcile/refund/cancel with approval log.' };
     }
     if (m.type === 'refunded_without_refund_record') {
+      if (m.payment_id) {
+        const existingRecorded = await this.prisma.refund.count({ where: { payment_id: m.payment_id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } } });
+        if (existingRecorded > 0) return { mismatch_id: id, suggestion: 'resolve_stale', safe_auto_fix: true, recommended_actions: ['resolve_stale'], note: 'Refund record now exists; mismatch is stale and can be resolved safely.' };
+      }
       return { mismatch_id: id, suggestion: 'create_recorded_refund', safe_auto_fix: true, recommended_actions: ['create_recorded_refund', 'sync_payment_status'], note: 'Payment marked refunded but no succeeded/recorded refund record exists. Safe to create a recorded refund record and sync status.' };
     }
     if (m.type === 'payment_paid_but_has_succeeded_refunds') {
@@ -593,6 +597,11 @@ export class PaymentsService {
       await this.syncRefundPaymentStatus(payment.id);
       await this.prisma.reconciliationMismatch.update({ where: { id }, data: { status: ReconciliationMismatchStatus.auto_fixed, resolved_by_id: actorId, resolved_at: new Date(), resolution_note: 'Auto-fixed: synced payment status from succeeded refund records.' } });
       return { ok: true, action: 'sync_payment_status' };
+    }
+
+    if (suggestion.suggestion === 'resolve_stale') {
+      await this.prisma.reconciliationMismatch.update({ where: { id }, data: { status: ReconciliationMismatchStatus.auto_fixed, resolved_by_id: actorId, resolved_at: new Date(), resolution_note: 'Auto-fixed: mismatch condition no longer present (stale).' } });
+      return { ok: true, action: 'resolve_stale' };
     }
 
     throw new BadRequestException('No auto-fix handler for this mismatch');
