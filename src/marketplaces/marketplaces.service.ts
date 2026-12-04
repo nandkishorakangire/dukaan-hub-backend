@@ -7,8 +7,9 @@ import { Prisma, Role } from '@prisma/client';
 import { paginate, PaginatedResult } from '../common/dto/pagination.dto';
 import { uniqueSlug } from '../common/utils/slug';
 import { resolveVideoOrientations } from '../common/utils/video-orientation';
-import { AuthenticatedUser, isAdmin } from '../common/types/authenticated-user';
+import { AuthenticatedUser, isAdmin, isFullAdmin } from '../common/types/authenticated-user';
 import { PrismaService } from '../prisma/prisma.service';
+import { UploadsService } from '../uploads/uploads.service';
 import {
   CreateMarketplaceDto,
   ListMarketplacesQueryDto,
@@ -17,7 +18,10 @@ import {
 
 @Injectable()
 export class MarketplacesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly uploads: UploadsService,
+  ) {}
 
   async list(
     query: ListMarketplacesQueryDto,
@@ -99,7 +103,11 @@ export class MarketplacesService {
       return Boolean(existing);
     });
 
-    const videos = dto.videos ?? [];
+    const logoUrl = dto.logo_asset_id ? await this.uploads.resolvePublicAssetUrl(dto.logo_asset_id, ownerId) : dto.logo_url;
+    const bannerUrl = dto.banner_asset_id ? await this.uploads.resolvePublicAssetUrl(dto.banner_asset_id, ownerId) : dto.banner_url;
+    const paymentQrUrl = dto.payment_qr_asset_id ? await this.uploads.resolvePublicAssetUrl(dto.payment_qr_asset_id, ownerId) : dto.payment_qr_url;
+    const images = dto.image_asset_ids ? await Promise.all(dto.image_asset_ids.map((assetId) => this.uploads.resolvePublicAssetUrl(assetId, ownerId))) : (dto.images ?? []);
+    const videos = dto.video_asset_ids ? await Promise.all(dto.video_asset_ids.map((assetId) => this.uploads.resolvePublicAssetUrl(assetId, ownerId))) : (dto.videos ?? []);
     const orientations = await resolveVideoOrientations(videos, dto.video_orientations);
 
     const marketplace = await this.prisma.marketplace.create({
@@ -108,9 +116,9 @@ export class MarketplacesService {
         name: dto.name.trim(),
         slug,
         description: dto.description,
-        logo_url: dto.logo_url,
-        banner_url: dto.banner_url,
-        images: dto.images ?? [],
+        logo_url: logoUrl,
+        banner_url: bannerUrl,
+        images,
         videos,
         video_orientations: orientations.map((orientation) => orientation ?? ''),
         amenities: dto.amenities ?? [],
@@ -120,7 +128,7 @@ export class MarketplacesService {
         email: dto.email?.toLowerCase(),
         timings: (dto.timings ?? undefined) as Prisma.InputJsonValue | undefined,
         upi_id: dto.upi_id,
-        payment_qr_url: dto.payment_qr_url,
+        payment_qr_url: paymentQrUrl,
         accepts_internal_payments: dto.accepts_internal_payments ?? true,
         is_published: dto.is_published ?? true,
         accepts_cod: dto.accepts_cod ?? true,
@@ -159,9 +167,19 @@ export class MarketplacesService {
       });
     }
 
+    const logoUrl = dto.logo_asset_id !== undefined ? await this.uploads.resolvePublicAssetUrl(dto.logo_asset_id, user.id, user.role) : dto.logo_url;
+    const bannerUrl = dto.banner_asset_id !== undefined ? await this.uploads.resolvePublicAssetUrl(dto.banner_asset_id, user.id, user.role) : dto.banner_url;
+    const paymentQrUrl = dto.payment_qr_asset_id !== undefined ? await this.uploads.resolvePublicAssetUrl(dto.payment_qr_asset_id, user.id, user.role) : dto.payment_qr_url;
+    const images = dto.image_asset_ids !== undefined
+      ? await Promise.all(dto.image_asset_ids.map((assetId) => this.uploads.resolvePublicAssetUrl(assetId, user.id, user.role)))
+      : dto.images;
+    const videos = dto.video_asset_ids !== undefined
+      ? await Promise.all(dto.video_asset_ids.map((assetId) => this.uploads.resolvePublicAssetUrl(assetId, user.id, user.role)))
+      : dto.videos;
+
     let videoOrientations: string[] | undefined;
-    if (dto.videos !== undefined || dto.video_orientations !== undefined) {
-      const urls = dto.videos ?? marketplace.videos;
+    if (videos !== undefined || dto.video_orientations !== undefined) {
+      const urls = videos ?? marketplace.videos;
       const resolved = await resolveVideoOrientations(urls, dto.video_orientations);
       videoOrientations = resolved.map((orientation) => orientation ?? '');
     }
@@ -172,10 +190,10 @@ export class MarketplacesService {
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
         ...(dto.slug !== undefined ? { slug } : {}),
         ...(dto.description !== undefined ? { description: dto.description } : {}),
-        ...(dto.logo_url !== undefined ? { logo_url: dto.logo_url } : {}),
-        ...(dto.banner_url !== undefined ? { banner_url: dto.banner_url } : {}),
-        ...(dto.images !== undefined ? { images: dto.images } : {}),
-        ...(dto.videos !== undefined ? { videos: dto.videos } : {}),
+        ...(logoUrl !== undefined ? { logo_url: logoUrl } : {}),
+        ...(bannerUrl !== undefined ? { banner_url: bannerUrl } : {}),
+        ...(images !== undefined ? { images } : {}),
+        ...(videos !== undefined ? { videos } : {}),
         ...(videoOrientations !== undefined ? { video_orientations: videoOrientations } : {}),
         ...(dto.amenities !== undefined ? { amenities: dto.amenities } : {}),
         ...(dto.category !== undefined ? { category: dto.category } : {}),
@@ -186,13 +204,13 @@ export class MarketplacesService {
           ? { timings: dto.timings as unknown as Prisma.InputJsonValue }
           : {}),
         ...(dto.upi_id !== undefined ? { upi_id: dto.upi_id } : {}),
-        ...(dto.payment_qr_url !== undefined ? { payment_qr_url: dto.payment_qr_url } : {}),
+        ...(paymentQrUrl !== undefined ? { payment_qr_url: paymentQrUrl } : {}),
         ...(dto.accepts_internal_payments !== undefined
           ? { accepts_internal_payments: dto.accepts_internal_payments }
           : {}),
         ...(dto.is_published !== undefined ? { is_published: dto.is_published } : {}),
         ...(dto.accepts_cod !== undefined ? { accepts_cod: dto.accepts_cod } : {}),
-        ...(dto.is_featured !== undefined && isAdmin(user) ? { is_featured: dto.is_featured } : {}),
+        ...(dto.is_featured !== undefined && isFullAdmin(user) ? { is_featured: dto.is_featured } : {}),
       },
     });
   }

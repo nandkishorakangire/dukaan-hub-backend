@@ -9,7 +9,8 @@ function build() {
     $transaction: jest.fn(async (ops: any[]) => Promise.all(ops)),
   } as any;
   const settings = { list: jest.fn().mockResolvedValue({}) } as any;
-  return { service: new DisputesService(prisma as PrismaService, settings), prisma, settings };
+  const uploads = { save: jest.fn() } as any;
+  return { service: new DisputesService(prisma as PrismaService, settings, uploads), prisma, settings, uploads };
 }
 
 describe('DisputesService', () => {

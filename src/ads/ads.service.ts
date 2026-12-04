@@ -7,9 +7,10 @@ import {
 import { AdMediaType, Prisma } from '@prisma/client';
 import { MarketplacesService } from '../marketplaces/marketplaces.service';
 import { paginate, PaginatedResult } from '../common/dto/pagination.dto';
-import { AuthenticatedUser, isAdmin } from '../common/types/authenticated-user';
+import { AuthenticatedUser, isAdmin, isFullAdmin } from '../common/types/authenticated-user';
 import { probeVideoOrientation } from '../common/utils/video-orientation';
 import { PrismaService } from '../prisma/prisma.service';
+import { UploadsService } from '../uploads/uploads.service';
 import { AdTrackingService } from '../video-analytics/ad-tracking.service';
 import { CreateAdDto, ListAdsQueryDto, ListStoryAdsQueryDto, UpdateAdDto } from './dto/ad.dto';
 
@@ -39,6 +40,7 @@ export class AdsService {
     private readonly prisma: PrismaService,
     private readonly marketplaces: MarketplacesService,
     private readonly tracking: AdTrackingService,
+    private readonly uploads: UploadsService,
   ) {}
 
   /** Ads that are currently live. */
@@ -130,7 +132,14 @@ export class AdsService {
 
     const mediaType = dto.media_type ?? 'image';
     const video = isVideoMedia(mediaType);
-    const { urls, primary } = resolveMediaList(dto.media_urls);
+    const mediaUrls = dto.media_asset_ids
+      ? await Promise.all(dto.media_asset_ids.map((assetId) => this.uploads.resolvePublicAssetUrl(assetId, user.id, user.role)))
+      : dto.media_urls;
+    const { urls, primary } = resolveMediaList(mediaUrls);
+    const posterUrl = dto.poster_asset_id ? await this.uploads.resolvePublicAssetUrl(dto.poster_asset_id, user.id, user.role) : dto.poster_url;
+    const thumbnailUrls = dto.thumbnail_asset_ids
+      ? await Promise.all(dto.thumbnail_asset_ids.map((assetId) => this.uploads.resolvePublicAssetUrl(assetId, user.id, user.role)))
+      : (dto.thumbnail_urls ?? []);
     // Both status types wait for one play click, then run their list in order.
     const autoPlay = isStatusMedia(mediaType) ? false : (dto.auto_play ?? true);
 
@@ -140,8 +149,8 @@ export class AdsService {
         title: dto.title.trim(),
         media_urls: urls,
         media_type: mediaType,
-        poster_url: dto.poster_url ?? null,
-        thumbnail_urls: dto.thumbnail_urls ?? [],
+        poster_url: posterUrl ?? null,
+        thumbnail_urls: thumbnailUrls,
         video_orientation: video
           ? (dto.video_orientation ?? (await probeVideoOrientation(primary)))
           : null,
@@ -155,11 +164,11 @@ export class AdsService {
         starts_at: dto.starts_at ? new Date(dto.starts_at) : null,
         ends_at: dto.ends_at ? new Date(dto.ends_at) : null,
         is_active: dto.is_active ?? true,
-        is_sponsored: isAdmin(user) ? (dto.is_sponsored ?? false) : false,
-        payment_status: isAdmin(user)
+        is_sponsored: isFullAdmin(user) ? (dto.is_sponsored ?? false) : false,
+        payment_status: isFullAdmin(user)
           ? (dto.payment_status ?? (dto.is_sponsored ? 'pending' : 'not_required'))
           : 'not_required',
-        budget_cents: isAdmin(user) ? (dto.budget_cents ?? null) : null,
+        budget_cents: isFullAdmin(user) ? (dto.budget_cents ?? null) : null,
         spent_cents: 0,
       },
       include: adInclude,
@@ -180,7 +189,14 @@ export class AdsService {
     const mediaType = dto.media_type ?? ad.media_type;
     const video = isVideoMedia(mediaType);
     const currentUrls = ad.media_urls?.length ? ad.media_urls : [];
-    const { urls, primary } = resolveMediaList(dto.media_urls, currentUrls);
+    const mediaUrls = dto.media_asset_ids !== undefined
+      ? await Promise.all(dto.media_asset_ids.map((assetId) => this.uploads.resolvePublicAssetUrl(assetId, user.id, user.role)))
+      : dto.media_urls;
+    const { urls, primary } = resolveMediaList(mediaUrls, currentUrls);
+    const posterUrl = dto.poster_asset_id !== undefined ? await this.uploads.resolvePublicAssetUrl(dto.poster_asset_id, user.id, user.role) : dto.poster_url;
+    const thumbnailUrls = dto.thumbnail_asset_ids !== undefined
+      ? await Promise.all(dto.thumbnail_asset_ids.map((assetId) => this.uploads.resolvePublicAssetUrl(assetId, user.id, user.role)))
+      : dto.thumbnail_urls;
     const mediaChanged =
       primary !== (currentUrls[0] ?? '') ||
       JSON.stringify(urls) !== JSON.stringify(currentUrls) ||
@@ -207,8 +223,8 @@ export class AdsService {
         ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
         media_urls: urls,
         ...(dto.media_type !== undefined ? { media_type: dto.media_type } : {}),
-        ...(dto.poster_url !== undefined ? { poster_url: dto.poster_url } : {}),
-        ...(dto.thumbnail_urls !== undefined ? { thumbnail_urls: dto.thumbnail_urls } : {}),
+        ...(posterUrl !== undefined ? { poster_url: posterUrl } : {}),
+        ...(thumbnailUrls !== undefined ? { thumbnail_urls: thumbnailUrls } : {}),
         ...(nextOrientation !== undefined ? { video_orientation: nextOrientation } : {}),
         ...(dto.link_url !== undefined ? { link_url: dto.link_url } : {}),
         ...(dto.sort_order !== undefined ? { sort_order: dto.sort_order } : {}),
@@ -226,16 +242,16 @@ export class AdsService {
           ? { ends_at: dto.ends_at ? new Date(dto.ends_at) : null }
           : {}),
         ...(dto.is_active !== undefined ? { is_active: dto.is_active } : {}),
-        ...(isAdmin(user) && dto.is_sponsored !== undefined
+        ...(isFullAdmin(user) && dto.is_sponsored !== undefined
           ? { is_sponsored: dto.is_sponsored }
           : {}),
-        ...(isAdmin(user) && dto.payment_status !== undefined
+        ...(isFullAdmin(user) && dto.payment_status !== undefined
           ? { payment_status: dto.payment_status }
           : {}),
-        ...(isAdmin(user) && dto.budget_cents !== undefined
+        ...(isFullAdmin(user) && dto.budget_cents !== undefined
           ? { budget_cents: dto.budget_cents }
           : {}),
-        ...(isAdmin(user) && dto.spent_cents !== undefined ? { spent_cents: dto.spent_cents } : {}),
+        ...(isFullAdmin(user) && dto.spent_cents !== undefined ? { spent_cents: dto.spent_cents } : {}),
       },
       include: adInclude,
     });
