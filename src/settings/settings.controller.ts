@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 import { Public } from '../common/decorators/public.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
+import { AdminScopes } from '../common/decorators/admin-scope.decorator';
 import { AuditService } from '../audit/audit.service';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
@@ -15,6 +16,7 @@ class UpdateSettingsDto {
 @ApiTags('settings')
 @ApiBearerAuth()
 @Roles(Role.admin)
+@AdminScopes('all')
 @Controller('admin/settings')
 export class SettingsController {
   constructor(

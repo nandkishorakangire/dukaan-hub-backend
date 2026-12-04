@@ -11,6 +11,8 @@ enum Role {
   buyer
   seller
   admin
+  finance
+  support
 }
 
 enum SavedPaymentMethodKind {
@@ -275,14 +277,17 @@ model Marketplace {
 }
 
 model Category {
-  id         String   @id @default(uuid()) @db.Uuid
-  name       String
-  slug       String   @unique
-  icon       String?
-  emoji      String?
-  parent_id  String?  @db.Uuid
-  sort_order Int      @default(0)
-  created_at DateTime @default(now())
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String
+  slug         String   @unique
+  icon         String?
+  emoji        String?
+  image        String?
+  image_width  Int?
+  image_height Int?
+  parent_id    String?  @db.Uuid
+  sort_order   Int      @default(0)
+  created_at   DateTime @default(now())
 
   parent   Category?  @relation("CategoryTree", fields: [parent_id], references: [id], onDelete: SetNull)
   children Category[] @relation("CategoryTree")

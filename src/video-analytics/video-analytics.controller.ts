@@ -4,6 +4,7 @@ import { Role } from '@prisma/client';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Public } from '../common/decorators/public.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
+import { AdminScopes } from '../common/decorators/admin-scope.decorator';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { AuditService } from '../audit/audit.service';
 import {
@@ -38,6 +39,7 @@ export class VideoAnalyticsController {
 @ApiTags('video-analytics')
 @ApiBearerAuth()
 @Roles(Role.admin)
+@AdminScopes('all')
 @Controller('admin/video-analytics')
 export class AdminVideoAnalyticsController {
   constructor(private readonly analytics: VideoAnalyticsService, private readonly audit: AuditService) {}

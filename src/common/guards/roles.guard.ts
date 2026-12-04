@@ -2,7 +2,7 @@ import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Role } from '@prisma/client';
 import { ROLES_KEY } from '../decorators/roles.decorator';
-import { AuthenticatedUser, hasRole } from '../types/authenticated-user';
+import { AuthenticatedUser, hasRole, isAdmin } from '../types/authenticated-user';
 
 @Injectable()
 export class RolesGuard implements CanActivate {
@@ -21,6 +21,8 @@ export class RolesGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<{ user?: AuthenticatedUser }>();
     const user = request.user;
     if (!user) return false;
-    return hasRole(user, Role.admin) || required.some((role) => hasRole(user, role));
+    const adminGroup = isAdmin(user);
+    if (adminGroup && required.some((r) => r === Role.admin || r === ('finance' as Role) || r === ('support' as Role))) return true;
+    return adminGroup || required.some((role) => hasRole(user, role));
   }
 }

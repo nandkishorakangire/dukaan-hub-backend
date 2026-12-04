@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 import { ROUTES } from '../common/constants/routes';
 import { Roles } from '../common/decorators/roles.decorator';
+import { AdminScopes } from '../common/decorators/admin-scope.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { AuditService } from '../audit/audit.service';
@@ -11,6 +12,7 @@ import { RealtimeService } from './realtime.service';
 @ApiTags('admin-realtime')
 @ApiBearerAuth()
 @Roles(Role.admin)
+@AdminScopes('all')
 @Controller(ROUTES.realtimeAdminBase.replace(/^\//, ''))
 export class RealtimeAdminController {
   constructor(private readonly realtime: RealtimeService, private readonly audit: AuditService) {}

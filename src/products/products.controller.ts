@@ -14,6 +14,7 @@ import { Role } from '@prisma/client';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Public } from '../common/decorators/public.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
+import { AdminScopes } from '../common/decorators/admin-scope.decorator';
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import {
@@ -84,6 +85,7 @@ export class ProductsController {
   @Get('admin/products')
   @ApiBearerAuth()
   @Roles(Role.admin)
+  @AdminScopes('all')
   @ApiOperation({ summary: 'List all products across marketplaces (admin)' })
   async adminList(
     @CurrentUser() user: AuthenticatedUser,

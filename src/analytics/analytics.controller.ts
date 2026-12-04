@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 
 import { Roles } from '../common/decorators/roles.decorator';
+import { AdminScopes } from '../common/decorators/admin-scope.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { AuditService } from '../audit/audit.service';
@@ -16,6 +17,7 @@ export class AnalyticsController {
 
   @Get('overview')
   @Roles(Role.admin)
+  @AdminScopes('all')
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Admin: deterministic sample analytics overview' })
   async overview(@CurrentUser() user: AuthenticatedUser, @Query() query: AnalyticsOverviewQueryDto) {

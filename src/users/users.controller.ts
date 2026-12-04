@@ -12,6 +12,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
+import { AdminScopes } from '../common/decorators/admin-scope.decorator';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { AdminListUsersQueryDto, AdminUpdateUserDto } from './dto/admin-user.dto';
 import { ListEmailChangesQueryDto, RequestEmailChangeDto } from './dto/email-change.dto';
@@ -55,6 +56,7 @@ export class UsersController {
 @ApiTags('users')
 @ApiBearerAuth()
 @Roles(Role.admin)
+@AdminScopes('all')
 @Controller('admin/email-change-requests')
 export class AdminEmailChangeController {
   constructor(
@@ -93,6 +95,7 @@ export class AdminEmailChangeController {
 @ApiTags('users')
 @ApiBearerAuth()
 @Roles(Role.admin)
+@AdminScopes('all')
 @Controller('admin/users')
 export class AdminUsersController {
   constructor(

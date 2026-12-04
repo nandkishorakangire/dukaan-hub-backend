@@ -4,6 +4,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { Public } from '../common/decorators/public.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
+import { AdminScopes } from '../common/decorators/admin-scope.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { AuditService } from '../audit/audit.service';
@@ -58,6 +59,7 @@ export class ClientPolicyController {
 @ApiTags('admin-client-policy')
 @ApiBearerAuth()
 @Roles(Role.admin)
+@AdminScopes('all')
 @Controller('admin/client-policy')
 export class AdminClientPolicyController {
   constructor(

@@ -25,5 +25,9 @@ export function hasRole(user: AuthenticatedUser, role: Role): boolean {
 }
 
 export function isAdmin(user: AuthenticatedUser): boolean {
+  return hasRole(user, Role.admin) || hasRole(user, ('finance' as Role)) || hasRole(user, ('support' as Role));
+}
+
+export function isFullAdmin(user: AuthenticatedUser): boolean {
   return hasRole(user, Role.admin);
 }
