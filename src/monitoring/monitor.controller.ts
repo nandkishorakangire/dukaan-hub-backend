@@ -68,7 +68,11 @@ export class MonitorController {
         this.prisma.mediaAsset.groupBy({ by: ['visibility'], _count: { _all: true } }).catch(() => []),
         this.prisma.mediaAsset.groupBy({ by: ['kind'], _count: { _all: true } }).catch(() => []),
       ]);
-      mediaAssets = { status: 'ok', total, active, deleted, quarantined, activeMissingUrl: missingUrl, byVisibility, byKind };
+      const alerts: string[] = [];
+      if (quarantined > 0) alerts.push(`quarantined_assets:${quarantined}`);
+      if (missingUrl > 0) alerts.push(`active_assets_missing_url:${missingUrl}`);
+      if (deleted > 100) alerts.push(`deleted_assets_pending_cleanup:${deleted}`);
+      mediaAssets = { status: alerts.length ? 'warning' : 'ok', total, active, deleted, quarantined, activeMissingUrl: missingUrl, byVisibility, byKind, alerts };
     } catch (err: any) {
       mediaAssets = { status: 'error', message: err?.message || String(err) };
     }

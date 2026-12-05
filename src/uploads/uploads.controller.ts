@@ -170,11 +170,35 @@ export class UploadsController {
   @Post('assets/cleanup-orphans')
   @ApiOperation({ summary: 'Cleanup deleted/orphaned media asset objects (admin)' })
   cleanupOrphans(
+    @CurrentUser('id') userId?: string,
     @CurrentUser('role') role?: string,
     @Body() body?: { dryRun?: boolean; limit?: number; quarantineMissing?: boolean },
   ) {
     if (role !== 'admin') throw new ForbiddenException('Admin access required');
-    return this.uploads.cleanupOrphanedMediaAssets({ dryRun: body?.dryRun, limit: body?.limit, quarantineMissing: body?.quarantineMissing });
+    return this.uploads.cleanupOrphanedMediaAssets({ dryRun: body?.dryRun, limit: body?.limit, quarantineMissing: body?.quarantineMissing, actorId: userId, actorRole: role });
+  }
+
+  @Post('assets/:id/quarantine')
+  @ApiOperation({ summary: 'Quarantine a media asset (admin)' })
+  quarantineAsset(
+    @Param('id') id: string,
+    @CurrentUser('id') userId?: string,
+    @CurrentUser('role') role?: string,
+    @Body() body?: { reason?: string },
+  ) {
+    if (role !== 'admin' || !userId) throw new ForbiddenException('Admin access required');
+    return this.uploads.quarantineAssetForAdmin(id, userId, role, body?.reason);
+  }
+
+  @Post('assets/:id/restore')
+  @ApiOperation({ summary: 'Restore a quarantined/deleted media asset record (admin)' })
+  restoreAsset(
+    @Param('id') id: string,
+    @CurrentUser('id') userId?: string,
+    @CurrentUser('role') role?: string,
+  ) {
+    if (role !== 'admin' || !userId) throw new ForbiddenException('Admin access required');
+    return this.uploads.restoreAssetForAdmin(id, userId, role);
   }
 
   @Get('assets/:id')

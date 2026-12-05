@@ -78,7 +78,12 @@ export class MarketplacesService {
       include: { owner: { select: { id: true, name: true, avatar_url: true } } },
     });
     if (!marketplace) throw new NotFoundException('Marketplace not found');
-    return marketplace;
+    return {
+      ...marketplace,
+      logo_url: await this.uploads.resolvePreferredPublicUrl((marketplace as any).logo_asset_id, marketplace.logo_url),
+      banner_url: await this.uploads.resolvePreferredPublicUrl((marketplace as any).banner_asset_id, marketplace.banner_url),
+      payment_qr_url: await this.uploads.resolvePreferredPublicUrl((marketplace as any).payment_qr_asset_id, marketplace.payment_qr_url),
+    } as any;
   }
 
   async getBySlug(slug: string) {

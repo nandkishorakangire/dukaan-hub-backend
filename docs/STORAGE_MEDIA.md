@@ -22,6 +22,8 @@ Supported drivers: `local`, `s3`, `r2`, `b2`, `supabase`, `gcs`, `uploadthing`.
 - `GET /api/v1/uploads/assets/:id` - get metadata (owner/admin)
 - `GET /api/v1/uploads/assets/:id/content` - authorized content; redirects to short-lived signed URL for private remote objects when available, otherwise proxies bytes with `Cache-Control: private, no-store`
 - `DELETE /api/v1/uploads/assets/:id` - soft-delete (owner/admin), best-effort storage deletion
+- `POST /api/v1/uploads/assets/:id/quarantine` - admin quarantine (audited)
+- `POST /api/v1/uploads/assets/:id/restore` - admin restore (audited)
 
 ## MediaAsset model
 

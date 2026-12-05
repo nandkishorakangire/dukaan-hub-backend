@@ -32,11 +32,12 @@ export class CategoriesService {
     return { mode };
   }
 
-  list() {
-    return this.prisma.category.findMany({
+  async list() {
+    const categories = await this.prisma.category.findMany({
       orderBy: [{ sort_order: 'asc' }, { name: 'asc' }],
       include: { _count: { select: { products: true, children: true } } },
     });
+    return Promise.all(categories.map(async (c: any) => ({ ...c, image: await this.uploads.resolvePreferredPublicUrl(c.image_asset_id, c.image) })));
   }
 
   async tree() {
@@ -44,17 +45,18 @@ export class CategoriesService {
       orderBy: [{ sort_order: 'asc' }, { name: 'asc' }],
       include: { _count: { select: { products: true } } },
     });
-    const byParent = new Map<string | null, typeof categories>();
-    for (const category of categories) {
-      const key = category.parent_id ?? null;
+    const resolved = await Promise.all(categories.map(async (c: any) => ({ ...c, image: await this.uploads.resolvePreferredPublicUrl(c.image_asset_id, c.image) })));
+    const byParent = new Map<string | null, typeof resolved>();
+    for (const category of resolved) {
+      const key = (category as any).parent_id ?? null;
       const bucket = byParent.get(key) ?? [];
-      bucket.push(category);
+      bucket.push(category as any);
       byParent.set(key, bucket);
     }
     const build = (parentId: string | null): unknown[] =>
       (byParent.get(parentId) ?? []).map((category) => ({
         ...category,
-        children: build(category.id),
+        children: build((category as any).id),
       }));
     return build(null);
   }
@@ -62,7 +64,7 @@ export class CategoriesService {
   async getById(id: string) {
     const category = await this.prisma.category.findUnique({ where: { id } });
     if (!category) throw new NotFoundException('Category not found');
-    return category;
+    return { ...category, image: await this.uploads.resolvePreferredPublicUrl((category as any).image_asset_id, (category as any).image) } as any;
   }
 
   async create(dto: CreateCategoryDto) {

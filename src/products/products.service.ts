@@ -146,7 +146,7 @@ export class ProductsService {
     });
     if (!product) throw new NotFoundException('Product not found');
     if (!product.is_active && !user) throw new NotFoundException('Product not found');
-    return product;
+    return { ...product, image_url: await this.uploads.resolvePreferredPublicUrl((product as any).image_asset_id, product.image_url) } as any;
   }
 
   async create(marketplaceId: string, user: AuthenticatedUser, dto: CreateProductDto) {

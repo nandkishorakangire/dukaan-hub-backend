@@ -285,6 +285,17 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     return asset.url || (await this.storage.getAccessUrl(asset.storage_driver as any, asset.storage_key, 'public')) || asset.path;
   }
 
+  async resolvePreferredPublicUrl(assetId?: string | null, fallbackUrl?: string | null): Promise<string | null | undefined> {
+    if (!assetId) return fallbackUrl;
+    try {
+      const asset = await this.prisma.mediaAsset.findUnique({ where: { id: assetId } });
+      if (!asset || asset.status !== 'active' || asset.visibility !== 'public') return fallbackUrl;
+      return asset.url || (await this.storage.getAccessUrl(asset.storage_driver as any, asset.storage_key, 'public')) || fallbackUrl || asset.path;
+    } catch {
+      return fallbackUrl;
+    }
+  }
+
   async deleteAssetForUser(id: string, userId?: string, role?: string) {
     const asset = await this.prisma.mediaAsset.findUnique({ where: { id } });
     if (!asset || asset.status !== 'active') throw new NotFoundException('Media asset not found');
@@ -472,7 +483,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     return stats;
   }
 
-  async cleanupOrphanedMediaAssets(options?: { dryRun?: boolean; limit?: number; quarantineMissing?: boolean }) {
+  async cleanupOrphanedMediaAssets(options?: { dryRun?: boolean; limit?: number; quarantineMissing?: boolean; actorId?: string; actorRole?: string }) {
     const dryRun = options?.dryRun === true;
     const quarantineMissing = options?.quarantineMissing === true;
     const limit = Math.min(Math.max(options?.limit ?? 200, 1), 2000);
@@ -534,6 +545,43 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
+    if (!dryRun && (result.removedObjects > 0 || result.quarantined > 0 || result.errors > 0)) {
+      await this.audit.log({
+        actorId: options?.actorId ?? null,
+        actorType: options?.actorRole ?? 'system',
+        source: options?.actorId ? 'api' : 'system',
+        action: 'media.assets.cleanup',
+        entityType: 'media_asset',
+        entityId: null,
+        details: result as any,
+      }).catch(() => undefined);
+    }
+
     return result;
+  }
+
+  async quarantineAssetForAdmin(id: string, actorId: string, actorRole: string, reason?: string) {
+    if (actorRole !== 'admin') throw new ForbiddenException('Admin access required');
+    const asset = await this.prisma.mediaAsset.findUnique({ where: { id } });
+    if (!asset) throw new NotFoundException('Media asset not found');
+    const updated = await this.prisma.mediaAsset.update({
+      where: { id },
+      data: { status: 'quarantined', metadata: { ...(asset.metadata as any || {}), quarantine_reason: reason ?? null, quarantined_at: new Date().toISOString(), quarantined_by: actorId } as any },
+    });
+    await this.audit.log({ actorId, actorType: actorRole, source: 'api', action: 'media.asset.quarantine', entityType: 'media_asset', entityId: id, details: { reason: reason ?? null } as any }).catch(() => undefined);
+    return { id: updated.id, status: updated.status };
+  }
+
+  async restoreAssetForAdmin(id: string, actorId: string, actorRole: string) {
+    if (actorRole !== 'admin') throw new ForbiddenException('Admin access required');
+    const asset = await this.prisma.mediaAsset.findUnique({ where: { id } });
+    if (!asset) throw new NotFoundException('Media asset not found');
+    const exists = await this.storage.objectExists(asset.storage_driver as any, asset.storage_key).catch(() => false);
+    const updated = await this.prisma.mediaAsset.update({
+      where: { id },
+      data: { status: 'active', metadata: { ...(asset.metadata as any || {}), restored_at: new Date().toISOString(), restored_by: actorId, restored_object_exists: exists } as any },
+    });
+    await this.audit.log({ actorId, actorType: actorRole, source: 'api', action: 'media.asset.restore', entityType: 'media_asset', entityId: id, details: { objectExists: exists } as any }).catch(() => undefined);
+    return { id: updated.id, status: updated.status, objectExists: exists };
   }
 }
