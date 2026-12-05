@@ -1,5 +1,7 @@
 import { MiddlewareConsumer, Module, NestModule, ValidationPipe } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import * as dotenv from 'dotenv';
+import * as fs from 'fs';
 import {
   APP_FILTER,
   APP_GUARD,
@@ -50,13 +52,47 @@ import { TestStreamsModule } from './test-streams/test-streams.module';
 import { UsersModule } from './users/users.module';
 import { VideoAnalyticsModule } from './video-analytics/video-analytics.module';
 
+function detectNodeEnvFromCommand(): string | undefined {
+  const event = process.env.npm_lifecycle_event;
+  if (event === 'start:prod' || event === 'build' || event === 'build:api') return 'production';
+  if (event === 'start:dev' || event === 'start:debug' || event === 'start' || event === 'test') {
+    return event === 'test' ? 'test' : 'development';
+  }
+
+  const argv = process.argv.join(' ');
+  if (argv.includes('dist/main')) return 'production';
+  if (argv.includes('--watch') || argv.includes('start:dev')) return 'development';
+  return undefined;
+}
+
+function resolveNodeEnv(): string | undefined {
+  if (process.env.NODE_ENV) return process.env.NODE_ENV;
+
+  for (const file of ['.env.local', '.env']) {
+    if (!fs.existsSync(file)) continue;
+    const parsed = dotenv.parse(fs.readFileSync(file));
+    if (parsed.NODE_ENV) {
+      process.env.NODE_ENV = parsed.NODE_ENV;
+      return parsed.NODE_ENV;
+    }
+  }
+
+  const detected = detectNodeEnvFromCommand();
+  if (detected) {
+    process.env.NODE_ENV = detected;
+    return detected;
+  }
+
+  return undefined;
+}
+
 @Module({
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
       cache: true,
       envFilePath: (() => {
-        const nodeEnv = process.env.NODE_ENV;
+        const nodeEnv = resolveNodeEnv();
         if (nodeEnv === 'production') {
           return ['.env.production.local', '.env.production', '.env.local', '.env'];
         }
