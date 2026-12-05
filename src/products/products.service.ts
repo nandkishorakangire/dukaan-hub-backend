@@ -136,10 +136,11 @@ export class ProductsService {
       this.prisma.product.count({ where }),
     ]);
 
-    const resolved = await Promise.all(data.map(async (p: any) => ({
+    const assetMap = await this.uploads.resolvePreferredPublicUrlMap(data.map((p: any) => p.image_asset_id));
+    const resolved = data.map((p: any) => ({
       ...p,
-      image_url: await this.uploads.resolvePreferredPublicUrl(p.image_asset_id, p.image_url),
-    })));
+      image_url: (p.image_asset_id && assetMap.get(p.image_asset_id)) || p.image_url,
+    }));
     return paginate(resolved as any, total, query.page, query.limit);
   }
 

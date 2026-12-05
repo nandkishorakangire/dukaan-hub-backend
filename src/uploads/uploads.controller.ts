@@ -167,6 +167,17 @@ export class UploadsController {
     return this.uploads.backfillManagedMediaAssets({ dryRun: body?.dryRun, limit: body?.limit });
   }
 
+  @Get('assets/quarantined')
+  @ApiOperation({ summary: 'List quarantined media assets (admin)' })
+  listQuarantined(
+    @CurrentUser('role') role?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    if (role !== 'admin') throw new ForbiddenException('Admin access required');
+    return this.uploads.listQuarantinedAssetsForAdmin(role, { page: page ? Number(page) : undefined, pageSize: pageSize ? Number(pageSize) : undefined });
+  }
+
   @Post('assets/cleanup-orphans')
   @ApiOperation({ summary: 'Cleanup deleted/orphaned media asset objects (admin)' })
   cleanupOrphans(

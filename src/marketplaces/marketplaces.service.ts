@@ -61,12 +61,13 @@ export class MarketplacesService {
       this.prisma.marketplace.count({ where }),
     ]);
 
-    const resolved = await Promise.all(data.map(async (m: any) => ({
+    const assetMap = await this.uploads.resolvePreferredPublicUrlMap(data.flatMap((m: any) => [m.logo_asset_id, m.banner_asset_id, m.payment_qr_asset_id]));
+    const resolved = data.map((m: any) => ({
       ...m,
-      logo_url: await this.uploads.resolvePreferredPublicUrl(m.logo_asset_id, m.logo_url),
-      banner_url: await this.uploads.resolvePreferredPublicUrl(m.banner_asset_id, m.banner_url),
-      payment_qr_url: await this.uploads.resolvePreferredPublicUrl(m.payment_qr_asset_id, m.payment_qr_url),
-    })));
+      logo_url: (m.logo_asset_id && assetMap.get(m.logo_asset_id)) || m.logo_url,
+      banner_url: (m.banner_asset_id && assetMap.get(m.banner_asset_id)) || m.banner_url,
+      payment_qr_url: (m.payment_qr_asset_id && assetMap.get(m.payment_qr_asset_id)) || m.payment_qr_url,
+    }));
 
     return paginate(resolved as any, total, query.page, query.limit);
   }
@@ -104,12 +105,13 @@ export class MarketplacesService {
       where: { owner_id: ownerId },
       orderBy: { created_at: 'desc' },
     });
-    return Promise.all(data.map(async (m: any) => ({
+    const assetMap = await this.uploads.resolvePreferredPublicUrlMap(data.flatMap((m: any) => [m.logo_asset_id, m.banner_asset_id, m.payment_qr_asset_id]));
+    return data.map((m: any) => ({
       ...m,
-      logo_url: await this.uploads.resolvePreferredPublicUrl(m.logo_asset_id, m.logo_url),
-      banner_url: await this.uploads.resolvePreferredPublicUrl(m.banner_asset_id, m.banner_url),
-      payment_qr_url: await this.uploads.resolvePreferredPublicUrl(m.payment_qr_asset_id, m.payment_qr_url),
-    })));
+      logo_url: (m.logo_asset_id && assetMap.get(m.logo_asset_id)) || m.logo_url,
+      banner_url: (m.banner_asset_id && assetMap.get(m.banner_asset_id)) || m.banner_url,
+      payment_qr_url: (m.payment_qr_asset_id && assetMap.get(m.payment_qr_asset_id)) || m.payment_qr_url,
+    }));
   }
 
   async create(ownerId: string, dto: CreateMarketplaceDto) {
@@ -271,12 +273,13 @@ export class MarketplacesService {
       }),
       this.prisma.marketplace.count({ where }),
     ]);
-    const resolved = await Promise.all(data.map(async (m: any) => ({
+    const assetMap = await this.uploads.resolvePreferredPublicUrlMap(data.flatMap((m: any) => [m.logo_asset_id, m.banner_asset_id, m.payment_qr_asset_id]));
+    const resolved = data.map((m: any) => ({
       ...m,
-      logo_url: await this.uploads.resolvePreferredPublicUrl(m.logo_asset_id, m.logo_url),
-      banner_url: await this.uploads.resolvePreferredPublicUrl(m.banner_asset_id, m.banner_url),
-      payment_qr_url: await this.uploads.resolvePreferredPublicUrl(m.payment_qr_asset_id, m.payment_qr_url),
-    })));
+      logo_url: (m.logo_asset_id && assetMap.get(m.logo_asset_id)) || m.logo_url,
+      banner_url: (m.banner_asset_id && assetMap.get(m.banner_asset_id)) || m.banner_url,
+      payment_qr_url: (m.payment_qr_asset_id && assetMap.get(m.payment_qr_asset_id)) || m.payment_qr_url,
+    }));
     return paginate(resolved as any, total, query.page, query.limit);
   }
 

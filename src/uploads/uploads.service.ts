@@ -296,6 +296,18 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async resolvePreferredPublicUrlMap(assetIds: Array<string | null | undefined>): Promise<Map<string, string>> {
+    const ids = Array.from(new Set(assetIds.filter((v): v is string => typeof v === 'string' && !!v)));
+    const out = new Map<string, string>();
+    if (ids.length === 0) return out;
+    const assets = await this.prisma.mediaAsset.findMany({ where: { id: { in: ids }, status: 'active', visibility: 'public' } });
+    for (const asset of assets) {
+      const url = asset.url || (await this.storage.getAccessUrl(asset.storage_driver as any, asset.storage_key, 'public')) || asset.path;
+      if (url) out.set(asset.id, url);
+    }
+    return out;
+  }
+
   async deleteAssetForUser(id: string, userId?: string, role?: string) {
     const asset = await this.prisma.mediaAsset.findUnique({ where: { id } });
     if (!asset || asset.status !== 'active') throw new NotFoundException('Media asset not found');
@@ -570,6 +582,17 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     });
     await this.audit.log({ actorId, actorType: actorRole, source: 'api', action: 'media.asset.quarantine', entityType: 'media_asset', entityId: id, details: { reason: reason ?? null } as any }).catch(() => undefined);
     return { id: updated.id, status: updated.status };
+  }
+
+  async listQuarantinedAssetsForAdmin(actorRole: string, query?: { page?: number; pageSize?: number }) {
+    if (actorRole !== 'admin') throw new ForbiddenException('Admin access required');
+    const page = Math.max(1, Number(query?.page) || 1);
+    const pageSize = Math.min(100, Math.max(1, Number(query?.pageSize) || 20));
+    const [items, total] = await this.prisma.$transaction([
+      this.prisma.mediaAsset.findMany({ where: { status: 'quarantined' }, orderBy: { updated_at: 'desc' }, skip: (page - 1) * pageSize, take: pageSize }),
+      this.prisma.mediaAsset.count({ where: { status: 'quarantined' } }),
+    ]);
+    return { items, page, pageSize, total };
   }
 
   async restoreAssetForAdmin(id: string, actorId: string, actorRole: string) {
