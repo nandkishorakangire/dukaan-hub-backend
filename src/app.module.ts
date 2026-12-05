@@ -55,6 +55,19 @@ import { VideoAnalyticsModule } from './video-analytics/video-analytics.module';
     ConfigModule.forRoot({
       isGlobal: true,
       cache: true,
+      envFilePath: (() => {
+        const nodeEnv = process.env.NODE_ENV;
+        if (nodeEnv === 'production') {
+          return ['.env.production.local', '.env.production', '.env.local', '.env'];
+        }
+        if (nodeEnv === 'development') {
+          return ['.env.development.local', '.env.development', '.env.local', '.env'];
+        }
+        if (nodeEnv) {
+          return [`.env.${nodeEnv}.local`, `.env.${nodeEnv}`, '.env.local', '.env'];
+        }
+        return ['.env.local', '.env'];
+      })(),
       load: [configuration],
       validate: (config: Record<string, unknown>) => {
         const { error, value } = envValidationSchema.validate(config, {

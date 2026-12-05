@@ -3,7 +3,11 @@ dist/
 coverage/
 .env
 .env.*.local
+.env.development
+.env.production
+.env.test
 !.env.example
+!.env.*.example
 # Runtime uploads at the repo root only (not the src/uploads NestJS module)
 /uploads/
 /public/media/
