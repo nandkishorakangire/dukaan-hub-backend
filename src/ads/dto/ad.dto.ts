@@ -174,3 +174,75 @@ export class ListStoryAdsQueryDto extends PaginationQueryDto {
   @IsUUID()
   marketplace_id?: string;
 }
+
+export class CreatePreAppAdDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(140)
+  title?: string;
+
+  @IsString()
+  @MaxLength(2048)
+  media_url!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  media_type?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  sponsor_name?: string;
+
+  @IsOptional()
+  @IsUrl({ require_tld: false })
+  @MaxLength(2048)
+  link_url?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  skip_after_ms?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  frequency?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  is_system?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  is_active?: boolean;
+
+  @IsOptional()
+  @IsDateString()
+  starts_at?: string;
+
+  @IsOptional()
+  @IsDateString()
+  ends_at?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  sort_order?: number;
+}
+
+export class UpdatePreAppAdDto extends PartialType(CreatePreAppAdDto) {}
+
+export class ListPreAppAdsQueryDto extends PaginationQueryDto {
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === true || value === 'true' || value === '1') return true;
+    if (value === false || value === 'false' || value === '0') return false;
+    return value;
+  })
+  @IsBoolean()
+  active?: boolean;
+}

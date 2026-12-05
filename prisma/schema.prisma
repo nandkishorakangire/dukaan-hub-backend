@@ -687,6 +687,32 @@ model Ad {
   @@map("ads")
 }
 
+/// Pre-app full-screen gate ad (sponsor/placement or system intro/announcement).
+model PreAppAd {
+  id              String   @id @default(uuid()) @db.Uuid
+  title           String?
+  media_url       String
+  /// image | gif | video
+  media_type      String   @default("image")
+  sponsor_name    String?
+  link_url        String?
+  /// Video skip delay in ms. 0 = immediately skippable; null = not skippable.
+  skip_after_ms   Int?
+  /// every-cold-start | on-resume | once-per-session | once-per-install | once-per-day
+  frequency       String   @default("every-cold-start")
+  is_system       Boolean  @default(false)
+  is_active       Boolean  @default(true)
+  starts_at       DateTime?
+  ends_at         DateTime?
+  sort_order      Int      @default(0)
+  created_at      DateTime @default(now())
+  updated_at      DateTime @updatedAt
+
+  @@index([is_active, sort_order])
+  @@index([starts_at, ends_at])
+  @@map("pre_app_ads")
+}
+
 /// Generic player/ad events emitted through createPlayerEventBus() on clients.
 model VideoAnalyticsEvent {
   id          String   @id @default(uuid()) @db.Uuid

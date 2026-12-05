@@ -12,7 +12,15 @@ import { probeVideoOrientation } from '../common/utils/video-orientation';
 import { PrismaService } from '../prisma/prisma.service';
 import { UploadsService } from '../uploads/uploads.service';
 import { AdTrackingService } from '../video-analytics/ad-tracking.service';
-import { CreateAdDto, ListAdsQueryDto, ListStoryAdsQueryDto, UpdateAdDto } from './dto/ad.dto';
+import {
+  CreateAdDto,
+  CreatePreAppAdDto,
+  ListAdsQueryDto,
+  ListPreAppAdsQueryDto,
+  ListStoryAdsQueryDto,
+  UpdateAdDto,
+  UpdatePreAppAdDto,
+} from './dto/ad.dto';
 
 const adInclude = {
   marketplace: { select: { id: true, name: true, slug: true, logo_url: true } },
@@ -333,6 +341,98 @@ export class AdsService {
       throw new ForbiddenException('You do not have access to this ad');
     }
     await this.marketplaces.assertOwned(ad.marketplace_id, user);
+  }
+
+  async listPreAppAdsPublic(query: ListPreAppAdsQueryDto): Promise<PaginatedResult<any>> {
+    const now = new Date();
+    const where: any = {
+      is_active: true,
+      ...(query.active !== undefined ? { is_active: query.active } : {}),
+      AND: [
+        { OR: [{ starts_at: null }, { starts_at: { lte: now } }] },
+        { OR: [{ ends_at: null }, { ends_at: { gte: now } }] },
+      ],
+    };
+
+    const [data, total] = await (this.prisma as any).$transaction([
+      (this.prisma as any).preAppAd.findMany({
+        where,
+        orderBy: [{ sort_order: 'asc' }, { created_at: 'desc' }],
+        skip: (query.page - 1) * query.limit,
+        take: query.limit,
+      }),
+      (this.prisma as any).preAppAd.count({ where }),
+    ]);
+    return paginate(data, total, query.page, query.limit);
+  }
+
+  async listPreAppAdsMine(_user: AuthenticatedUser, query: ListPreAppAdsQueryDto): Promise<PaginatedResult<any>> {
+    const where: any = {
+      ...(query.active !== undefined ? { is_active: query.active } : {}),
+    };
+    const [data, total] = await (this.prisma as any).$transaction([
+      (this.prisma as any).preAppAd.findMany({
+        where,
+        orderBy: [{ sort_order: 'asc' }, { created_at: 'desc' }],
+        skip: (query.page - 1) * query.limit,
+        take: query.limit,
+      }),
+      (this.prisma as any).preAppAd.count({ where }),
+    ]);
+    return paginate(data, total, query.page, query.limit);
+  }
+
+  async createPreAppAd(user: AuthenticatedUser, dto: CreatePreAppAdDto): Promise<any> {
+    if (!isAdmin(user)) throw new ForbiddenException('Only admins can create pre-app ads');
+    this.assertDateRange(dto.starts_at, dto.ends_at);
+    return (this.prisma as any).preAppAd.create({
+      data: {
+        title: dto.title?.trim() || null,
+        media_url: dto.media_url,
+        media_type: dto.media_type ?? 'image',
+        sponsor_name: dto.sponsor_name?.trim() || null,
+        link_url: dto.link_url ?? null,
+        skip_after_ms: dto.skip_after_ms ?? null,
+        frequency: dto.frequency ?? 'every-cold-start',
+        is_system: dto.is_system ?? false,
+        is_active: dto.is_active ?? true,
+        starts_at: dto.starts_at ? new Date(dto.starts_at) : null,
+        ends_at: dto.ends_at ? new Date(dto.ends_at) : null,
+        sort_order: dto.sort_order ?? 0,
+      },
+    });
+  }
+
+  async updatePreAppAd(id: string, user: AuthenticatedUser, dto: UpdatePreAppAdDto): Promise<any> {
+    if (!isAdmin(user)) throw new ForbiddenException('Only admins can update pre-app ads');
+    const existing = await (this.prisma as any).preAppAd.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Pre-app ad not found');
+    this.assertDateRange(dto.starts_at ?? existing.starts_at?.toISOString(), dto.ends_at ?? existing.ends_at?.toISOString());
+    return (this.prisma as any).preAppAd.update({
+      where: { id },
+      data: {
+        ...(dto.title !== undefined ? { title: dto.title?.trim() || null } : {}),
+        ...(dto.media_url !== undefined ? { media_url: dto.media_url } : {}),
+        ...(dto.media_type !== undefined ? { media_type: dto.media_type } : {}),
+        ...(dto.sponsor_name !== undefined ? { sponsor_name: dto.sponsor_name?.trim() || null } : {}),
+        ...(dto.link_url !== undefined ? { link_url: dto.link_url } : {}),
+        ...(dto.skip_after_ms !== undefined ? { skip_after_ms: dto.skip_after_ms } : {}),
+        ...(dto.frequency !== undefined ? { frequency: dto.frequency } : {}),
+        ...(dto.is_system !== undefined ? { is_system: dto.is_system } : {}),
+        ...(dto.is_active !== undefined ? { is_active: dto.is_active } : {}),
+        ...(dto.starts_at !== undefined ? { starts_at: dto.starts_at ? new Date(dto.starts_at) : null } : {}),
+        ...(dto.ends_at !== undefined ? { ends_at: dto.ends_at ? new Date(dto.ends_at) : null } : {}),
+        ...(dto.sort_order !== undefined ? { sort_order: dto.sort_order } : {}),
+      },
+    });
+  }
+
+  async removePreAppAd(id: string, user: AuthenticatedUser): Promise<{ success: true }> {
+    if (!isAdmin(user)) throw new ForbiddenException('Only admins can delete pre-app ads');
+    const existing = await (this.prisma as any).preAppAd.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Pre-app ad not found');
+    await (this.prisma as any).preAppAd.delete({ where: { id } });
+    return { success: true };
   }
 
   private assertDateRange(startsAt?: string | null, endsAt?: string | null): void {

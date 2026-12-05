@@ -17,9 +17,12 @@ import { AuditService } from '../audit/audit.service';
 import { AdsService } from './ads.service';
 import {
   CreateAdDto,
+  CreatePreAppAdDto,
   ListAdsQueryDto,
+  ListPreAppAdsQueryDto,
   ListStoryAdsQueryDto,
   UpdateAdDto,
+  UpdatePreAppAdDto,
 } from './dto/ad.dto';
 
 @ApiTags('ads')
@@ -60,6 +63,45 @@ export class AdsController {
   @ApiOperation({ summary: 'Startup status stories (1-5 live status ads)' })
   stories(@Query() query: ListStoryAdsQueryDto) {
     return this.ads.listStories(query);
+  }
+
+  @Public()
+  @Get('pre-app')
+  @ApiOperation({ summary: 'List live pre-app full-screen gate ads' })
+  listPreApp(@Query() query: ListPreAppAdsQueryDto) {
+    return this.ads.listPreAppAdsPublic(query);
+  }
+
+  @Get('pre-app/mine')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'List pre-app ads for admin management' })
+  minePreApp(@CurrentUser() user: AuthenticatedUser, @Query() query: ListPreAppAdsQueryDto) {
+    return this.ads.listPreAppAdsMine(user, query);
+  }
+
+  @Post('pre-app')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Create a pre-app full-screen gate ad (admin)' })
+  createPreApp(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreatePreAppAdDto) {
+    return this.ads.createPreAppAd(user, dto);
+  }
+
+  @Patch('pre-app/:id')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Update a pre-app full-screen gate ad (admin)' })
+  updatePreApp(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: UpdatePreAppAdDto,
+  ) {
+    return this.ads.updatePreAppAd(id, user, dto);
+  }
+
+  @Delete('pre-app/:id')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Delete a pre-app full-screen gate ad (admin)' })
+  removePreApp(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.ads.removePreAppAd(id, user);
   }
 
   @Public()
