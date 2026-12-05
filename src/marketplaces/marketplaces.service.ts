@@ -61,7 +61,14 @@ export class MarketplacesService {
       this.prisma.marketplace.count({ where }),
     ]);
 
-    return paginate(data, total, query.page, query.limit);
+    const resolved = await Promise.all(data.map(async (m: any) => ({
+      ...m,
+      logo_url: await this.uploads.resolvePreferredPublicUrl(m.logo_asset_id, m.logo_url),
+      banner_url: await this.uploads.resolvePreferredPublicUrl(m.banner_asset_id, m.banner_url),
+      payment_qr_url: await this.uploads.resolvePreferredPublicUrl(m.payment_qr_asset_id, m.payment_qr_url),
+    })));
+
+    return paginate(resolved as any, total, query.page, query.limit);
   }
 
   async trending(limit = 10) {
@@ -93,10 +100,16 @@ export class MarketplacesService {
   }
 
   async mine(ownerId: string) {
-    return this.prisma.marketplace.findMany({
+    const data = await this.prisma.marketplace.findMany({
       where: { owner_id: ownerId },
       orderBy: { created_at: 'desc' },
     });
+    return Promise.all(data.map(async (m: any) => ({
+      ...m,
+      logo_url: await this.uploads.resolvePreferredPublicUrl(m.logo_asset_id, m.logo_url),
+      banner_url: await this.uploads.resolvePreferredPublicUrl(m.banner_asset_id, m.banner_url),
+      payment_qr_url: await this.uploads.resolvePreferredPublicUrl(m.payment_qr_asset_id, m.payment_qr_url),
+    })));
   }
 
   async create(ownerId: string, dto: CreateMarketplaceDto) {
@@ -258,7 +271,13 @@ export class MarketplacesService {
       }),
       this.prisma.marketplace.count({ where }),
     ]);
-    return paginate(data, total, query.page, query.limit);
+    const resolved = await Promise.all(data.map(async (m: any) => ({
+      ...m,
+      logo_url: await this.uploads.resolvePreferredPublicUrl(m.logo_asset_id, m.logo_url),
+      banner_url: await this.uploads.resolvePreferredPublicUrl(m.banner_asset_id, m.banner_url),
+      payment_qr_url: await this.uploads.resolvePreferredPublicUrl(m.payment_qr_asset_id, m.payment_qr_url),
+    })));
+    return paginate(resolved as any, total, query.page, query.limit);
   }
 
   /** Loads a marketplace and verifies that the caller owns it (admins bypass). */

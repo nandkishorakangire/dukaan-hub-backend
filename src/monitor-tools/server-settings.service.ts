@@ -1,5 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { AuditService } from '../audit/audit.service';
+import { SettingsService } from '../settings/settings.service';
 
 export interface SettingItem {
   key: string;
@@ -25,9 +27,17 @@ function secretState(value: unknown): string {
   return 'Configured';
 }
 
+const SECRET_KEY_RE = /(SECRET|TOKEN|PASSWORD|PRIVATE|DATABASE_URL|JWT|API_KEY|SERVICE_ACCOUNT|WEBHOOK_SECRET|RAZORPAY_KEY_SECRET|SMTP_PASS|FIREBASE|VAPID_PRIVATE)/i;
+const EDITABLE_PREFIXES = ['CLIENT_POLICY_', 'STORE_UPDATE_', 'FEATURE_', 'MAINTENANCE_', 'APP_'];
+const EDITABLE_KEYS = new Set([
+  'CLIENT_POLICY_FORCE_UPDATE','CLIENT_POLICY_MIN_APP_VERSION','CLIENT_POLICY_MIN_BUILD_VERSION','CLIENT_POLICY_MESSAGE','CLIENT_POLICY_WEB_FALLBACK_URL',
+  'STORE_UPDATE_LATEST_VERSION','STORE_UPDATE_ANDROID_URL','STORE_UPDATE_IOS_URL','STORE_UPDATE_WEB_URL','STORE_UPDATE_MESSAGE',
+  'MAINTENANCE_MODE','APP_ANNOUNCEMENT',
+]);
+
 @Injectable()
 export class ServerSettingsService {
-  constructor(private readonly config: ConfigService) {}
+  constructor(private readonly config: ConfigService, private readonly settings: SettingsService, private readonly audit: AuditService) {}
 
   getSettings(): SettingsResponse {
     const text = (key: string) => this.config.get<string>(key) ?? '';

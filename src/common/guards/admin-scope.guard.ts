@@ -43,7 +43,7 @@ export class AdminScopeGuard implements CanActivate {
     }
 
     if (scope === 'all') return true;
-    if (required.includes(scope) || required.includes('all')) return true;
+    if (required.includes(scope)) return true;
     throw new ForbiddenException('Admin scope does not permit this action');
   }
 }
