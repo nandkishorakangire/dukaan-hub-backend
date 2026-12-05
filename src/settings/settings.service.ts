@@ -53,6 +53,15 @@ export class SettingsService {
     return map;
   }
 
+  async set(key: string, value: string) {
+    await this.prisma.appSetting.upsert({
+      where: { key },
+      create: { key, value: String(value) },
+      update: { value: String(value) },
+    });
+    return { key, value: String(value) };
+  }
+
   async update(values: Record<string, string>) {
     const entries = Object.entries(values);
     for (const [key, value] of entries) {

@@ -178,4 +178,20 @@ export class AuditService {
     for (const r of rows) lines.push([r.id, r.created_at.toISOString(), r.actor_id, r.actor_name, r.actor_type, r.source, r.action, r.entity_type, r.entity_id, JSON.stringify(r.details ?? '')].map(esc).join(','));
     return { format: 'csv', filename: `audit-logs-${new Date().toISOString().slice(0, 10)}.csv`, content: lines.join('\n') };
   }
+
+  async archiveExport(user: AuthenticatedUser, format: 'csv' | 'json' = 'json') {
+    const cfg = await this.settings.list().catch(() => ({} as Record<string, string>));
+    const scope = resolveScope(user, cfg.admin_role_assignments);
+    if (scope === 'none' || scope === 'seller_own') throw new ForbiddenException('Audit access denied');
+    const cutoff = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+    const rows = await this.prisma.auditLog.findMany({ where: { created_at: { lt: cutoff } }, orderBy: { created_at: 'desc' }, take: 10000 });
+    if (format === 'json') {
+      return { format: 'json', filename: `audit-archive-${new Date().toISOString().slice(0, 10)}.json`, rows, meta: { count: rows.length, older_than_days: 90, append_only: true, note: 'Archive export only; no DB deletion performed.' } };
+    }
+    const header = ['id', 'created_at', 'actor_id', 'actor_name', 'actor_type', 'source', 'action', 'entity_type', 'entity_id', 'details'];
+    const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [header.join(',')];
+    for (const r of rows) lines.push([r.id, r.created_at.toISOString(), r.actor_id, r.actor_name, r.actor_type, r.source, r.action, r.entity_type, r.entity_id, JSON.stringify(r.details ?? '')].map(esc).join(','));
+    return { format: 'csv', filename: `audit-archive-${new Date().toISOString().slice(0, 10)}.csv`, content: lines.join('\n'), meta: { count: rows.length, older_than_days: 90, append_only: true, note: 'Archive export only; no DB deletion performed.' } };
+  }
 }

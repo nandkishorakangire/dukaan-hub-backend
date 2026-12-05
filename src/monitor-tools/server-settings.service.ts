@@ -191,4 +191,25 @@ export class ServerSettingsService {
       ],
     };
   }
+
+  async getEditableConfig() {
+    const rows = await this.settings.list();
+    const editable = Object.keys(rows)
+      .filter((k) => (EDITABLE_KEYS.has(k) || EDITABLE_PREFIXES.some((p) => k.startsWith(p))) && !SECRET_KEY_RE.test(k))
+      .sort()
+      .map((key) => ({ key, value: rows[key], editable: true }));
+    return { generatedAt: new Date().toISOString(), items: editable, allowlistPrefixes: EDITABLE_PREFIXES, allowlistKeys: Array.from(EDITABLE_KEYS) };
+  }
+
+  async updateEditableConfig(actor: { id: string; name?: string; role?: string }, key: string, value: string) {
+    if (!key || typeof key !== 'string') throw new BadRequestException('key is required');
+    if (SECRET_KEY_RE.test(key)) throw new BadRequestException('Secret keys cannot be edited via monitor');
+    const allowed = EDITABLE_KEYS.has(key) || EDITABLE_PREFIXES.some((p) => key.startsWith(p));
+    if (!allowed) throw new BadRequestException('Key is not allowlisted for monitor config editing');
+    if (typeof value !== 'string') throw new BadRequestException('value must be a string');
+    const next = value.trim();
+    await this.settings.set(key, next);
+    await this.audit.log({ actorId: actor.id, actorName: actor.name, actorType: actor.role as any, source: 'api', action: 'monitor.config.update', entityType: 'setting', entityId: key, details: { key, valueLength: next.length } as any });
+    return { ok: true, key, value: next };
+  }
 }

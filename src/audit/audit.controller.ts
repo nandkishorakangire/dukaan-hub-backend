@@ -1,4 +1,4 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -59,6 +59,22 @@ export class AuditController {
   ) {
     const result = await this.audit.export(user, { entityType, actorId, actorType, source, action, dateFrom, dateTo, format: format === 'json' ? 'json' : 'csv' });
     await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'audit.export', entityType: 'audit_log', details: { format, entityType, actorId, actorType } as any });
+    return result;
+  }
+
+  @Get('retention')
+  @ApiOperation({ summary: 'Audit retention/archival status (admin)' })
+  async retention(@CurrentUser() user: AuthenticatedUser) {
+    const result = await this.audit.retentionSummary(user);
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'audit.retention.read', entityType: 'audit_log' }).catch(() => undefined);
+    return result;
+  }
+
+  @Get('archive-export')
+  @ApiOperation({ summary: 'Export audit logs older than 90 days for archival (admin, append-only; no deletion)' })
+  async archiveExport(@CurrentUser() user: AuthenticatedUser, @Query('format') format: 'csv' | 'json' = 'json') {
+    const result = await this.audit.archiveExport(user, format === 'csv' ? 'csv' : 'json');
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'audit.archive_export', entityType: 'audit_log', details: { format } as any });
     return result;
   }
 }

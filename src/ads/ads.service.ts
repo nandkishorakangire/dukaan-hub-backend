@@ -96,7 +96,9 @@ export class AdsService {
   async getById(id: string): Promise<AdWithTracking> {
     // Deep links and detail views play ads directly, so they need the same
     // short-lived tracking token that the list endpoints already attach.
-    return this.withTrackingToken(await this.findAdOrThrow(id));
+    const ad: any = await this.findAdOrThrow(id);
+    ad.poster_url = await this.uploads.resolvePreferredPublicUrl(ad.poster_asset_id, ad.poster_url);
+    return this.withTrackingToken(ad);
   }
 
   /** Public detail must match the public list's live-only guarantee. */
@@ -283,8 +285,12 @@ export class AdsService {
       this.prisma.ad.count({ where }),
     ]);
 
+    const resolved = await Promise.all(data.map(async (ad: any) => this.withTrackingToken({
+      ...ad,
+      poster_url: await this.uploads.resolvePreferredPublicUrl(ad.poster_asset_id, ad.poster_url),
+    })));
     return paginate(
-      data.map((ad) => this.withTrackingToken(ad)),
+      resolved as any,
       total,
       query.page,
       query.limit,

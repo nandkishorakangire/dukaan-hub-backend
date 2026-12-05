@@ -18,7 +18,7 @@ describe('ServerSettingsService', () => {
     const original = process.env.DATABASE_URL;
     process.env.DATABASE_URL = 'postgresql://user:password@host/db';
 
-    const result = new ServerSettingsService(config).getSettings();
+    const result = new ServerSettingsService(config, {} as any, {} as any).getSettings();
 
     expect(result.groups.map((group) => group.title)).toContain('Integrations');
     const allValues = result.groups.flatMap((group) => group.items.map((item) => item.value));
