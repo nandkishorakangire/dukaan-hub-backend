@@ -13,7 +13,7 @@ const prisma = new PrismaClient();
 type Assignment = { user_id?: string; email?: string; scope?: string };
 
 async function main() {
-  const row = await prisma.setting.findUnique({ where: { key: 'admin_role_assignments' } });
+  const row = await prisma.appSetting.findUnique({ where: { key: 'admin_role_assignments' } });
   if (!row?.value) {
     console.log('No admin_role_assignments setting found. Nothing to migrate.');
     return;
