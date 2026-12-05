@@ -16,6 +16,7 @@ describe('AdsService', () => {
     media_type: AdMediaType.video,
     is_active: true,
     marketplace: null,
+    marketplace_id: 'mp-1' as string | null,
   };
 
   const admin = {
@@ -24,6 +25,14 @@ describe('AdsService', () => {
     name: 'Admin',
     role: Role.admin,
     roles: [Role.admin],
+  } as AuthenticatedUser;
+
+  const seller = {
+    id: 'seller-1',
+    email: 'seller@example.com',
+    name: 'Seller',
+    role: Role.seller,
+    roles: [Role.seller],
   } as AuthenticatedUser;
 
   const createService = (overrides: Partial<typeof record> = {}) => {
@@ -41,13 +50,19 @@ describe('AdsService', () => {
     const tracking = {
       issue: jest.fn().mockReturnValue('tracking-token'),
     } as unknown as AdTrackingService;
-    const marketplaces = {} as MarketplacesService;
-    const uploads = { resolvePublicAssetUrl: jest.fn() } as any;
+    const marketplaces = { assertOwned: jest.fn().mockResolvedValue(undefined) } as any;
+    const uploads = {
+      resolvePublicAssetUrl: jest.fn(),
+      resolvePreferredPublicUrl: jest.fn((_assetId: string | null, fallback: string | null) =>
+        Promise.resolve(fallback),
+      ),
+    } as any;
     return {
       service: new AdsService(prisma, marketplaces, tracking, uploads),
       findMany: ad.findMany,
       findUnique: ad.findUnique,
       tracking,
+      assertOwned: marketplaces.assertOwned,
     };
   };
 
@@ -76,6 +91,49 @@ describe('AdsService', () => {
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: expect.objectContaining({ is_active: false }) }),
     );
+  });
+
+  it('scopes seller lists to owned storefronts', async () => {
+    const { service, findMany } = createService();
+    await service.mine(seller, query());
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ marketplace: { owner_id: seller.id } }),
+      }),
+    );
+  });
+
+  it('does not scope admin lists to owned storefronts', async () => {
+    const { service, findMany } = createService();
+    await service.mine(admin, query());
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.not.objectContaining({ marketplace: expect.anything() }),
+      }),
+    );
+  });
+
+  it('checks storefront ownership for seller management detail', async () => {
+    const { service, assertOwned } = createService();
+    await service.mineById(seller, record.id);
+    expect(assertOwned).toHaveBeenCalledWith('mp-1', seller);
+  });
+
+  it('rejects seller management of a platform ad without a storefront', async () => {
+    const { service } = createService({ marketplace_id: null });
+    await expect(service.mineById(seller, record.id)).rejects.toThrow(
+      'You do not have access to this ad',
+    );
+  });
+
+  it('requires a storefront when a seller creates an ad', async () => {
+    const { service } = createService();
+    await expect(
+      service.create(seller, {
+        title: 'Sample',
+        media_urls: ['https://example.com/a.png'],
+      } as any),
+    ).rejects.toThrow('marketplace_id is required for storefront ads');
   });
 
   it('getById returns a tracking token for deep-linked playback', async () => {
