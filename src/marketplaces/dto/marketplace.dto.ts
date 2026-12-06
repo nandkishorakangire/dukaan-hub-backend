@@ -4,13 +4,16 @@ import {
   IsBoolean,
   IsEmail,
   IsIn,
+  IsNumber,
   IsOptional,
   IsString,
   IsUUID,
   IsUrl,
   Length,
   Matches,
+  Max,
   MaxLength,
+  Min,
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
@@ -116,6 +119,20 @@ export class CreateMarketplaceDto {
   address?: string;
 
   @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  latitude?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  longitude?: number;
+
+  @IsOptional()
   @IsString()
   @MaxLength(20)
   phone?: string;
@@ -187,6 +204,27 @@ export class ListMarketplacesQueryDto extends PaginationQueryDto {
   featured?: boolean;
 
   @IsOptional()
-  @IsIn(['trend', 'rating', 'newest', 'name'])
-  sort?: 'trend' | 'rating' | 'newest' | 'name';
+  @IsIn(['trend', 'rating', 'newest', 'name', 'distance'])
+  sort?: 'trend' | 'rating' | 'newest' | 'name' | 'distance';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  lat?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  lng?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0.1)
+  @Max(500)
+  radiusKm?: number;
 }

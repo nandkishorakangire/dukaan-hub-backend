@@ -126,6 +126,27 @@ export class ListProductsQueryDto extends PaginationQueryDto {
   include_inactive?: boolean;
 
   @IsOptional()
-  @IsIn(['newest', 'price_asc', 'price_desc', 'name'])
-  sort?: 'newest' | 'price_asc' | 'price_desc' | 'name';
+  @IsIn(['newest', 'price_asc', 'price_desc', 'name', 'distance'])
+  sort?: 'newest' | 'price_asc' | 'price_desc' | 'name' | 'distance';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  lat?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  lng?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0.1)
+  @Max(500)
+  radiusKm?: number;
 }

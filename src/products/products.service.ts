@@ -20,6 +20,17 @@ const productInclude = {
   category: { select: { id: true, name: true, slug: true, icon: true, emoji: true } },
 } satisfies Prisma.ProductInclude;
 
+function toRad(value: number) {
+  return (value * Math.PI) / 180;
+}
+function distanceKm(lat1: number, lng1: number, lat2: number, lng2: number) {
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
 @Injectable()
 export class ProductsService {
   constructor(
@@ -116,6 +127,41 @@ export class ProductsService {
         : {}),
     };
 
+    const hasCoords = query.lat !== undefined && query.lng !== undefined;
+    const distanceSort = query.sort === 'distance' && hasCoords;
+
+    if (distanceSort) {
+      const data = await this.prisma.product.findMany({
+        where,
+        include: {
+          ...productInclude,
+          marketplace: { select: { id: true, name: true, slug: true, latitude: true, longitude: true } as any },
+        },
+      } as any);
+      const rows = (data as any[])
+        .map((p) => {
+          const lat = p.marketplace?.latitude;
+          const lng = p.marketplace?.longitude;
+          const d = typeof lat === 'number' && typeof lng === 'number' ? Number(distanceKm(query.lat!, query.lng!, lat, lng).toFixed(2)) : null;
+          return { ...p, distance_km: d };
+        })
+        .filter((p) => (query.radiusKm ? p.distance_km !== null && p.distance_km <= query.radiusKm : true))
+        .sort((a, b) => {
+          if (a.distance_km === null && b.distance_km === null) return 0;
+          if (a.distance_km === null) return 1;
+          if (b.distance_km === null) return -1;
+          return a.distance_km - b.distance_km || +new Date(b.created_at) - +new Date(a.created_at);
+        });
+      const total = rows.length;
+      const paged = rows.slice((query.page - 1) * query.limit, (query.page - 1) * query.limit + query.limit);
+      const assetMap = await this.uploads.resolvePreferredPublicUrlMap(paged.map((p: any) => p.image_asset_id));
+      const resolved = paged.map((p: any) => ({
+        ...p,
+        image_url: (p.image_asset_id && assetMap.get(p.image_asset_id)) || p.image_url,
+      }));
+      return paginate(resolved as any, total, query.page, query.limit);
+    }
+
     const orderBy: Prisma.ProductOrderByWithRelationInput =
       query.sort === 'price_asc'
         ? { price: 'asc' }
@@ -128,19 +174,29 @@ export class ProductsService {
     const [data, total] = await this.prisma.$transaction([
       this.prisma.product.findMany({
         where,
-        include: productInclude,
+        include: hasCoords
+          ? ({ ...productInclude, marketplace: { select: { id: true, name: true, slug: true, latitude: true, longitude: true } as any } } as any)
+          : productInclude,
         orderBy,
         skip: (query.page - 1) * query.limit,
         take: query.limit,
-      }),
+      } as any),
       this.prisma.product.count({ where }),
     ]);
 
     const assetMap = await this.uploads.resolvePreferredPublicUrlMap(data.map((p: any) => p.image_asset_id));
-    const resolved = data.map((p: any) => ({
-      ...p,
-      image_url: (p.image_asset_id && assetMap.get(p.image_asset_id)) || p.image_url,
-    }));
+    const resolved = (data as any[]).map((p: any) => {
+      const lat = p.marketplace?.latitude;
+      const lng = p.marketplace?.longitude;
+      const distance_km = hasCoords && typeof lat === 'number' && typeof lng === 'number'
+        ? Number(distanceKm(query.lat!, query.lng!, lat, lng).toFixed(2))
+        : null;
+      return {
+        ...p,
+        distance_km: hasCoords ? distance_km : undefined,
+        image_url: (p.image_asset_id && assetMap.get(p.image_asset_id)) || p.image_url,
+      };
+    });
     return paginate(resolved as any, total, query.page, query.limit);
   }
 

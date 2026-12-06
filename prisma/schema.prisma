@@ -253,6 +253,8 @@ model Marketplace {
   amenities                 String[] @default([])
   category                  String?
   address                   String?
+  latitude                  Float?
+  longitude                 Float?
   phone                     String?
   email                     String?
   timings                   Json?

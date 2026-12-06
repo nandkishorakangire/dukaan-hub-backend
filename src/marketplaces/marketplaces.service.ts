@@ -16,6 +16,38 @@ import {
   UpdateMarketplaceDto,
 } from './dto/marketplace.dto';
 
+function toRad(value: number) {
+  return (value * Math.PI) / 180;
+}
+
+function distanceKm(lat1: number, lng1: number, lat2: number, lng2: number) {
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+type MarketplaceCoords = { lat?: number; lng?: number; radiusKm?: number };
+
+function withDistance<T extends { latitude?: number | null; longitude?: number | null }>(
+  rows: T[],
+  coords?: MarketplaceCoords,
+) {
+  if (coords?.lat === undefined || coords?.lng === undefined) return rows.map((row) => ({ ...row, distance_km: null as number | null }));
+  return rows.map((row) => {
+    const lat = row.latitude;
+    const lng = row.longitude;
+    const d =
+      typeof lat === 'number' && typeof lng === 'number'
+        ? Number(distanceKm(coords.lat!, coords.lng!, lat, lng).toFixed(2))
+        : null;
+    return { ...row, distance_km: d };
+  });
+}
+
 @Injectable()
 export class MarketplacesService {
   constructor(
@@ -42,6 +74,31 @@ export class MarketplacesService {
         : {}),
     };
 
+    const hasCoords = query.lat !== undefined && query.lng !== undefined;
+    const distanceSort = query.sort === 'distance' && hasCoords;
+
+    if (distanceSort) {
+      const data = await this.prisma.marketplace.findMany({ where });
+      const rows = withDistance(data as any[], { lat: query.lat, lng: query.lng, radiusKm: query.radiusKm })
+        .filter((m: any) => (query.radiusKm ? m.distance_km !== null && m.distance_km <= query.radiusKm : true))
+        .sort((a: any, b: any) => {
+          if (a.distance_km === null && b.distance_km === null) return 0;
+          if (a.distance_km === null) return 1;
+          if (b.distance_km === null) return -1;
+          return a.distance_km - b.distance_km || (b.trend_score ?? 0) - (a.trend_score ?? 0);
+        });
+      const total = rows.length;
+      const paged = rows.slice((query.page - 1) * query.limit, (query.page - 1) * query.limit + query.limit);
+      const assetMap = await this.uploads.resolvePreferredPublicUrlMap(paged.flatMap((m: any) => [m.logo_asset_id, m.banner_asset_id, m.payment_qr_asset_id]));
+      const resolved = paged.map((m: any) => ({
+        ...m,
+        logo_url: (m.logo_asset_id && assetMap.get(m.logo_asset_id)) || m.logo_url,
+        banner_url: (m.banner_asset_id && assetMap.get(m.banner_asset_id)) || m.banner_url,
+        payment_qr_url: (m.payment_qr_asset_id && assetMap.get(m.payment_qr_asset_id)) || m.payment_qr_url,
+      }));
+      return paginate(resolved as any, total, query.page, query.limit);
+    }
+
     const orderBy: Prisma.MarketplaceOrderByWithRelationInput =
       query.sort === 'rating'
         ? { rating: 'desc' }
@@ -62,7 +119,7 @@ export class MarketplacesService {
     ]);
 
     const assetMap = await this.uploads.resolvePreferredPublicUrlMap(data.flatMap((m: any) => [m.logo_asset_id, m.banner_asset_id, m.payment_qr_asset_id]));
-    const resolved = data.map((m: any) => ({
+    const resolved = withDistance(data as any[], { lat: query.lat, lng: query.lng }).map((m: any) => ({
       ...m,
       logo_url: (m.logo_asset_id && assetMap.get(m.logo_asset_id)) || m.logo_url,
       banner_url: (m.banner_asset_id && assetMap.get(m.banner_asset_id)) || m.banner_url,
@@ -72,12 +129,24 @@ export class MarketplacesService {
     return paginate(resolved as any, total, query.page, query.limit);
   }
 
-  async trending(limit = 10) {
-    return this.prisma.marketplace.findMany({
+  async trending(limit = 10, coords?: MarketplaceCoords) {
+    const take = Math.min(Math.max(limit, 1), 50);
+    const data = await this.prisma.marketplace.findMany({
       where: { is_published: true },
       orderBy: [{ trend_score: 'desc' }, { rating: 'desc' }],
-      take: Math.min(Math.max(limit, 1), 50),
+      take: coords?.lat !== undefined && coords?.lng !== undefined ? 200 : take,
     });
+    const withDistances = withDistance(data as any[], coords);
+    if (coords?.lat === undefined || coords?.lng === undefined) {
+      return withDistances.slice(0, take);
+    }
+    const radiusKm = coords.radiusKm ?? 10;
+    const nearby = withDistances
+      .filter((m: any) => m.distance_km !== null && m.distance_km <= radiusKm)
+      .sort((a: any, b: any) => (b.trend_score ?? 0) - (a.trend_score ?? 0) || (b.rating ?? 0) - (a.rating ?? 0) || (a.distance_km ?? 0) - (b.distance_km ?? 0));
+    // Fall back to global trending when nothing is nearby.
+    const rows = nearby.length ? nearby : withDistances;
+    return rows.slice(0, take);
   }
 
   async getById(id: string) {
@@ -146,6 +215,8 @@ export class MarketplacesService {
         amenities: dto.amenities ?? [],
         category: dto.category,
         address: dto.address,
+        latitude: dto.latitude,
+        longitude: dto.longitude,
         phone: dto.phone,
         email: dto.email?.toLowerCase(),
         timings: (dto.timings ?? undefined) as Prisma.InputJsonValue | undefined,
@@ -223,6 +294,8 @@ export class MarketplacesService {
         ...(dto.amenities !== undefined ? { amenities: dto.amenities } : {}),
         ...(dto.category !== undefined ? { category: dto.category } : {}),
         ...(dto.address !== undefined ? { address: dto.address } : {}),
+        ...(dto.latitude !== undefined ? { latitude: dto.latitude } : {}),
+        ...(dto.longitude !== undefined ? { longitude: dto.longitude } : {}),
         ...(dto.phone !== undefined ? { phone: dto.phone } : {}),
         ...(dto.email !== undefined ? { email: dto.email.toLowerCase() } : {}),
         ...(dto.timings !== undefined

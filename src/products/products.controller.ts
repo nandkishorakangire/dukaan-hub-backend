@@ -82,6 +82,13 @@ export class ProductsController {
     return this.products.listGlobal(query);
   }
 
+  @Public()
+  @Get('products/nearby')
+  @ApiOperation({ summary: 'Nearby products sorted by marketplace distance' })
+  nearby(@Query() query: ListProductsQueryDto) {
+    return this.products.listGlobal({ ...query, sort: 'distance' as any });
+  }
+
   @Get('admin/products')
   @ApiBearerAuth()
   @Roles(Role.admin)

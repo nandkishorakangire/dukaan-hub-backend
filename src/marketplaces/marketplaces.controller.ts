@@ -41,9 +41,27 @@ export class MarketplacesController {
 
   @Public()
   @Get('trending')
-  @ApiOperation({ summary: 'Trending storefronts' })
-  trending(@Query('limit') limit?: string) {
-    return this.marketplaces.trending(limit ? Number(limit) : 10);
+  @ApiOperation({ summary: 'Trending storefronts (optionally near a location)' })
+  trending(
+    @Query('limit') limit?: string,
+    @Query('lat') lat?: string,
+    @Query('lng') lng?: string,
+    @Query('radiusKm') radiusKm?: string,
+  ) {
+    return this.marketplaces.trending(limit ? Number(limit) : 10, {
+      lat: lat !== undefined ? Number(lat) : undefined,
+      lng: lng !== undefined ? Number(lng) : undefined,
+      radiusKm: radiusKm !== undefined ? Number(radiusKm) : undefined,
+    });
+  }
+
+  @Public()
+  @Get('nearby')
+  @ApiOperation({ summary: 'Nearby storefronts sorted by distance' })
+  nearby(
+    @Query() query: ListMarketplacesQueryDto,
+  ) {
+    return this.marketplaces.list({ ...query, sort: 'distance' as any });
   }
 
   @Get('mine')
