@@ -14,6 +14,11 @@ const RUNTIME_DATABASE_URL_ALIASES = [
   'POSTGRES_PRISMA_URL',
   'PRISMA_DATABASE_URL',
   'DATABASE_URL',
+  // Vercel integration-prefixed names (project/env prefix)
+  'DUKAANHUB_DATABASE_URL_POOLED',
+  'DUKAANHUB_PRISMA_DATABASE_URL',
+  'DUKAANHUB_POSTGRES_URL',
+  'DUKAANHUB_DATABASE_URL',
   // Supabase Postgres (standard Postgres connection string)
   'SUPABASE_DATABASE_URL',
   'SUPABASE_DB_URL',
@@ -29,6 +34,10 @@ const DIRECT_DATABASE_URL_ALIASES = [
   'DATABASE_URL_UNPOOLED',
   // Vercel/Prisma Postgres convention: DATABASE_URL is the direct connection.
   'DATABASE_URL',
+  'DUKAANHUB_DATABASE_URL',
+  'DUKAANHUB_POSTGRES_URL',
+  'DUKAANHUB_PRISMA_DATABASE_URL',
+  'DUKAANHUB_DATABASE_URL_POOLED',
   'SUPABASE_DATABASE_URL',
   'SUPABASE_DB_URL',
   'SUPABASE_POSTGRES_URL',
@@ -64,12 +73,18 @@ export function resolveDirectDatabaseUrl(): string {
 export function ensureDatabaseUrlEnv(): { databaseUrl: string; directDatabaseUrl: string } {
   const explicitDatabaseUrl = process.env.DATABASE_URL?.trim() || '';
   const pooled = process.env.DATABASE_URL_POOLED?.trim() || '';
+  // Vercel integration-prefixed pair (e.g. DUKAANHUB_DATABASE_URL / DUKAANHUB_DATABASE_URL_POOLED)
+  const prefixedDirect = process.env.DUKAANHUB_DATABASE_URL?.trim() || '';
+  const prefixedPooled = process.env.DUKAANHUB_DATABASE_URL_POOLED?.trim() || '';
 
   // Vercel Prisma Postgres convention: DATABASE_URL=direct, DATABASE_URL_POOLED=pooled.
   // Prefer the pooled URL for runtime when both are present.
   if (explicitDatabaseUrl && pooled && explicitDatabaseUrl !== pooled) {
     process.env.DIRECT_DATABASE_URL = process.env.DIRECT_DATABASE_URL?.trim() || explicitDatabaseUrl;
     process.env.DATABASE_URL = pooled;
+  } else if (prefixedDirect && prefixedPooled && prefixedDirect !== prefixedPooled) {
+    process.env.DIRECT_DATABASE_URL = process.env.DIRECT_DATABASE_URL?.trim() || prefixedDirect;
+    process.env.DATABASE_URL = process.env.DATABASE_URL?.trim() || prefixedPooled;
   } else {
     const databaseUrl = resolveDatabaseUrl();
     if (databaseUrl && !process.env.DATABASE_URL?.trim()) {
