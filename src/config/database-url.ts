@@ -47,22 +47,37 @@ const DIRECT_DATABASE_URL_ALIASES = [
   'DATABASE_URL_POOLED',
 ] as const;
 
-function firstNonEmpty(names: readonly string[]): string {
+function isLocalhostUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return ['localhost', '127.0.0.1', '::1', 'host.docker.internal'].includes(u.hostname);
+  } catch {
+    return /localhost|127\.0\.0\.1|::1|host\.docker\.internal/i.test(url);
+  }
+}
+
+function firstNonEmpty(names: readonly string[], options?: { preferNonLocalhost?: boolean }): string {
+  let localhostFallback = '';
   for (const name of names) {
     const value = process.env[name]?.trim();
-    if (value) return value;
+    if (!value) continue;
+    if (options?.preferNonLocalhost && isLocalhostUrl(value)) {
+      if (!localhostFallback) localhostFallback = value;
+      continue;
+    }
+    return value;
   }
-  return '';
+  return localhostFallback;
 }
 
 /** Primary (prefer pooled) connection string for Prisma Client runtime traffic. */
 export function resolveDatabaseUrl(): string {
-  return firstNonEmpty(RUNTIME_DATABASE_URL_ALIASES);
+  return firstNonEmpty(RUNTIME_DATABASE_URL_ALIASES, { preferNonLocalhost: true });
 }
 
 /** Direct (prefer non-pooled) connection string for Prisma migrations/introspection. */
 export function resolveDirectDatabaseUrl(): string {
-  return firstNonEmpty(DIRECT_DATABASE_URL_ALIASES) || resolveDatabaseUrl();
+  return firstNonEmpty(DIRECT_DATABASE_URL_ALIASES, { preferNonLocalhost: true }) || resolveDatabaseUrl();
 }
 
 /**
@@ -87,11 +102,14 @@ export function ensureDatabaseUrlEnv(): { databaseUrl: string; directDatabaseUrl
     process.env.DATABASE_URL = process.env.DATABASE_URL?.trim() || prefixedPooled;
   } else {
     const databaseUrl = resolveDatabaseUrl();
-    if (databaseUrl && !process.env.DATABASE_URL?.trim()) {
+    const current = process.env.DATABASE_URL?.trim() || '';
+    // Override localhost placeholder when a real provider alias is available (common on Vercel).
+    if (databaseUrl && (!current || (isLocalhostUrl(current) && !isLocalhostUrl(databaseUrl)))) {
       process.env.DATABASE_URL = databaseUrl;
     }
     const directDatabaseUrl = resolveDirectDatabaseUrl();
-    if (directDatabaseUrl && !process.env.DIRECT_DATABASE_URL?.trim()) {
+    const currentDirect = process.env.DIRECT_DATABASE_URL?.trim() || '';
+    if (directDatabaseUrl && (!currentDirect || (isLocalhostUrl(currentDirect) && !isLocalhostUrl(directDatabaseUrl)))) {
       process.env.DIRECT_DATABASE_URL = directDatabaseUrl;
     }
   }
