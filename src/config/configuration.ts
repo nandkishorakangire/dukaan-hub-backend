@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { resolveDatabaseUrl, resolveDirectDatabaseUrl } from './database-url';
 
 function csv(value: string | undefined): string[] {
   return (value ?? '')
@@ -64,6 +65,7 @@ export interface AppConfig {
   nodeEnv: string;
   port: number;
   databaseUrl: string;
+  directDatabaseUrl: string;
   corsOrigins: string[];
   publicBaseUrl: string;
   uploadDir: string;
@@ -228,7 +230,8 @@ export interface AppConfig {
 export default (): AppConfig => ({
   nodeEnv: process.env.NODE_ENV ?? 'development',
   port: Number(process.env.PORT ?? 4000),
-  databaseUrl: process.env.DATABASE_URL ?? '',
+  databaseUrl: resolveDatabaseUrl(),
+  directDatabaseUrl: resolveDirectDatabaseUrl(),
   corsOrigins: resolveCorsOrigins(),
   publicBaseUrl: (process.env.PUBLIC_BASE_URL ?? 'http://localhost:4000').replace(/\/$/, ''),
   uploadDir: process.env.UPLOAD_DIR ?? 'uploads',
@@ -381,3 +384,4 @@ export default (): AppConfig => ({
     termsUpdatedAt: process.env.LEGAL_TERMS_UPDATED_AT ?? '',
   },
 });
+

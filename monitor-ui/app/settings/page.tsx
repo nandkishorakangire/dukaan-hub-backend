@@ -148,7 +148,13 @@ export default function ServerSettingsPage() {
         ))}
       </div>
 
-      {data && groups.length === 0 ? <p className="empty">No settings match “{search}”.</p> : null}
+      {data && groups.length === 0 ? (
+        <div className="card">
+          <div className="panel-body">
+            <p className="empty" style={{ margin: 0 }}>No settings match &quot;{search}&quot;.</p>
+          </div>
+        </div>
+      ) : null}
       {!data && !error ? <div className="skeleton" /> : null}
 
       <footer className="footer">

@@ -499,6 +499,10 @@ body {
   flex: 0 0 auto;
   margin-top: 1px;
 }
+.banner span {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
 .banner-error {
   color: #fecdd3;
   border-color: rgba(251, 113, 133, 0.35);
@@ -522,19 +526,21 @@ body {
   border: 1px solid var(--border-soft);
   border-radius: var(--radius);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+  min-width: 0;
 }
 
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 14px;
-  margin-bottom: 16px;
+  gap: 16px;
+  margin-bottom: 20px;
 }
 
 .stat-card {
   padding: 16px 17px 17px;
   position: relative;
   overflow: hidden;
+  min-width: 0;
 }
 .stat-card::before {
   content: '';
@@ -600,18 +606,22 @@ body {
   font-weight: 680;
   letter-spacing: -0.6px;
   font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 .stat-sub {
-  margin-top: 5px;
+  margin-top: 6px;
   color: var(--faint);
   font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: break-word;
 }
 
 /* --------------------------------- layout -------------------------------- */
 
 .split {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 16px;
   margin-bottom: 16px;
 }
@@ -619,6 +629,7 @@ body {
 .panel {
   overflow: hidden;
   margin-bottom: 16px;
+  min-width: 0;
 }
 .split .panel {
   margin-bottom: 0;
@@ -631,15 +642,22 @@ body {
   padding: 16px 18px;
   border-bottom: 1px solid var(--border-soft);
 }
+.panel-head > div {
+  min-width: 0;
+  flex: 1;
+}
 .panel-head h2 {
   margin: 0;
   font-size: 14.5px;
   font-weight: 620;
+  overflow-wrap: break-word;
 }
 .panel-head p {
   margin: 4px 0 0;
   color: var(--muted);
   font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: break-word;
 }
 .panel-body {
   padding: 18px;
@@ -751,22 +769,30 @@ body {
 }
 .kv {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
-  padding: 9px 0;
+  gap: 16px;
+  padding: 10px 0;
   border-bottom: 1px dashed var(--border-soft);
   font-size: 12.5px;
+  line-height: 1.45;
 }
 .kv:last-child {
   border-bottom: 0;
 }
 .kv span {
   color: var(--muted);
+  flex: 0 1 42%;
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 .kv strong {
   font-weight: 580;
   font-variant-numeric: tabular-nums;
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
 /* ------------------------------- bar chart ------------------------------- */
@@ -844,6 +870,11 @@ body {
   color: var(--faint);
   font-size: 12.5px;
   margin: 6px 0 0;
+  line-height: 1.5;
+}
+.table-wrap .empty {
+  padding: 16px 18px;
+  margin: 0;
 }
 
 /* --------------------------------- table --------------------------------- */
@@ -1251,11 +1282,16 @@ body {
   color: var(--faint);
   font-size: 11.5px;
 }
+.footer span {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
 .footer code {
   color: #93a4c1;
   background: rgba(148, 163, 184, 0.08);
   padding: 2px 5px;
   border-radius: 4px;
+  overflow-wrap: anywhere;
 }
 
 /* ------------------------------- responsive ------------------------------ */

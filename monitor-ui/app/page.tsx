@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import MonitorNav from './components/MonitorNav';
-import { formatClock, formatNumber, Icon, Panel, StatCard, type Tone } from './components/ui';
+import { Donut, formatClock, formatNumber, Icon, MiniBars, Panel, Sparkline, StatCard, type Tone } from './components/ui';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? '';
 const API = `${API_BASE}/api/v1`;
@@ -54,6 +54,50 @@ interface StatusResponse {
 interface HealthResponse {
   status: string;
   database: string;
+}
+
+interface DbConnectionInfo {
+  provider: string | null;
+  host: string | null;
+  port: number | null;
+  database: string | null;
+  schema: string | null;
+  sslmode: string | null;
+  user: string | null;
+  pooled_hint: boolean;
+}
+
+interface DatabaseStatusResponse {
+  status: 'up' | 'down';
+  latency_ms: number | null;
+  checked_at: string;
+  connection: DbConnectionInfo | null;
+  direct_connection: DbConnectionInfo | null;
+  config: {
+    runtime_url_configured: boolean;
+    direct_url_configured: boolean;
+    backup_url_configured: boolean;
+    runtime_env: string | null;
+    direct_env: string | null;
+    backup_env: string | null;
+    supported_providers: string[];
+    orm: { name: string; version: string };
+  };
+  server: {
+    version: string | null;
+    database: string | null;
+    schema: string | null;
+    server_time: string | null;
+    timezone: string | null;
+    server_addr: string | null;
+    server_port: number | null;
+  } | null;
+  size: { bytes: number | null; pretty: string | null } | null;
+  migrations: { applied_count: number | null; last_applied_at: string | null; last_migration: string | null } | null;
+  tables: Array<{ name: string; rows_estimate: number }> | null;
+  replication_backup: { configured: boolean; env: string | null; note: string };
+  error: string | null;
+  took_ms: number;
 }
 
 /* ------------------------------- formatting ------------------------------ */
@@ -112,6 +156,7 @@ function Meter({
 export default function MonitorPage() {
   const [status, setStatus] = useState<StatusResponse | null>(null);
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [db, setDb] = useState<DatabaseStatusResponse | null>(null);
   const [metrics, setMetrics] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -122,9 +167,10 @@ export default function MonitorPage() {
   const load = useCallback(async () => {
     setRefreshing(true);
     try {
-      const [statusRes, healthRes, metricsRes] = await Promise.all([
+      const [statusRes, healthRes, dbRes, metricsRes] = await Promise.all([
         fetch(`${API}/monitor/status`, { cache: 'no-store' }),
         fetch(`${API}/monitor/health`, { cache: 'no-store' }),
+        fetch(`${API}/monitor/database`, { cache: 'no-store' }),
         fetch(`${API_BASE}/metrics`, { cache: 'no-store' }),
       ]);
 
@@ -132,6 +178,7 @@ export default function MonitorPage() {
 
       setStatus((await statusRes.json()) as StatusResponse);
       if (healthRes.ok) setHealth((await healthRes.json()) as HealthResponse);
+      if (dbRes.ok) setDb((await dbRes.json()) as DatabaseStatusResponse);
       if (metricsRes.ok) setMetrics(await metricsRes.text());
       setError(null);
       setLastUpdated(new Date());
@@ -170,12 +217,15 @@ export default function MonitorPage() {
     ];
   }, [analytics?.by_status]);
 
-  const maxStatusCount = Math.max(1, ...statusBuckets.map((b) => b.count));
-
   const methodEntries = useMemo(
     () => Object.entries(analytics?.by_method ?? {}).sort((a, b) => b[1] - a[1]),
     [analytics?.by_method],
   );
+
+  const latencySeries = useMemo(() => {
+    const recent = [...(analytics?.recent ?? [])].reverse();
+    return recent.map((r) => r.duration_ms);
+  }, [analytics?.recent]);
 
   const filteredMetrics = useMemo(() => {
     if (!metricFilter.trim()) return metrics;
@@ -259,8 +309,8 @@ export default function MonitorPage() {
         />
         <StatCard
           label="Database"
-          value={status ? (status.database === 'up' ? 'Connected' : 'Offline') : '—'}
-          sub={health ? `Health probe: ${health.status}` : 'Checking connection'}
+          value={status ? (status.database === 'up' ? 'Connected' : 'Offline') : '-'}
+          sub={db ? `Latency ${db.latency_ms ?? '-'} ms · ${db.config.runtime_env ?? 'DATABASE_URL'}` : health ? `Health probe: ${health.status}` : 'Checking connection'}
           tone={status?.database === 'up' ? 'good' : status ? 'bad' : 'neutral'}
           icon="database"
         />
@@ -390,38 +440,48 @@ export default function MonitorPage() {
           subtitle={`${formatNumber(analytics?.total ?? 0)} requests recorded`}
         >
           <div className="panel-body">
-            <div className="bar-list">
-              {statusBuckets.map((bucket) => (
-                <div className="bar-row" key={bucket.key}>
-                  <span className="bar-label">{bucket.label}</span>
-                  <div className="bar-track">
-                    <div
-                      className="bar-fill"
-                      style={{
-                        width: `${(bucket.count / maxStatusCount) * 100}%`,
-                        background: bucket.color,
-                      }}
-                    />
-                  </div>
-                  <strong className="bar-value">{formatNumber(bucket.count)}</strong>
-                </div>
-              ))}
-            </div>
-
-            <div className="divider" />
-
-            <h3 className="sub-title">By HTTP method</h3>
-            {methodEntries.length ? (
-              <div className="chips">
-                {methodEntries.map(([method, count]) => (
-                  <span className="method-chip" key={method}>
-                    <strong>{method}</strong> <span>{formatNumber(count)}</span>
-                  </span>
-                ))}
+            <div style={{ display: 'grid', gap: 18 }}>
+              <div>
+                <h3 className="sub-title">Response status distribution</h3>
+                <Donut
+                  segments={statusBuckets.map((b) => ({ label: b.label, value: b.count, color: b.color }))}
+                  centerValue={formatNumber(analytics?.total ?? 0)}
+                  centerLabel="requests"
+                />
               </div>
-            ) : (
-              <p className="empty">No application traffic recorded yet.</p>
-            )}
+
+              <div className="divider" style={{ margin: 0 }} />
+
+              <div>
+                <h3 className="sub-title">Recent latency (ms) - last {latencySeries.length || 0} requests</h3>
+                {latencySeries.length ? (
+                  <Sparkline values={latencySeries} color="#22d3ee" label="Request duration (ms), oldest → newest" />
+                ) : (
+                  <p className="empty">No request latency samples yet.</p>
+                )}
+              </div>
+
+              <div className="divider" style={{ margin: 0 }} />
+
+              <div>
+                <h3 className="sub-title">By HTTP method</h3>
+                {methodEntries.length ? (
+                  <MiniBars
+                    items={methodEntries.map(([method, count]) => ({
+                      label: method,
+                      value: count,
+                      color:
+                        method === 'GET' ? '#7dd3fc' :
+                        method === 'POST' ? '#86efac' :
+                        method === 'PUT' || method === 'PATCH' ? '#fcd34d' :
+                        method === 'DELETE' ? '#fda4af' : '#a78bfa',
+                    }))}
+                  />
+                ) : (
+                  <p className="empty">No application traffic recorded yet.</p>
+                )}
+              </div>
+            </div>
           </div>
         </Panel>
 
@@ -473,7 +533,7 @@ export default function MonitorPage() {
       {/* Prometheus metrics */}
       <Panel
         title="Prometheus metrics"
-        subtitle="Raw /metrics output — scrape-ready for Grafana"
+        subtitle="Raw /metrics output - scrape-ready for Grafana"
         action={
           <button type="button" className="ghost-btn" onClick={() => setShowMetrics((v) => !v)}>
             {showMetrics ? 'Hide' : 'Show'} metrics
@@ -522,6 +582,7 @@ export default function MonitorPage() {
             { label: 'Terms', value: '/api/v1/public/legal/terms', href: '/api/v1/public/legal/terms' },
             { label: 'Monitor status', value: '/api/v1/monitor/status', href: '/api/v1/monitor/status' },
             { label: 'Monitor health', value: '/api/v1/monitor/health', href: '/api/v1/monitor/health' },
+            { label: 'Monitor database', value: '/api/v1/monitor/database', href: '/api/v1/monitor/database' },
           ].map((item) => (
             <div className="kv" key={item.label}>
               <span>{item.label}</span>
@@ -539,7 +600,7 @@ export default function MonitorPage() {
         <span>DukaanHub server monitor · auto-refresh every {REFRESH_INTERVAL_MS / 1000}s</span>
         <span>
           Endpoints: <code>/api/v1/monitor/status</code> · <code>/api/v1/monitor/health</code> ·{' '}
-          <code>/metrics</code>
+          <code>/api/v1/monitor/database</code> · <code>/metrics</code>
         </span>
       </footer>
     </main>

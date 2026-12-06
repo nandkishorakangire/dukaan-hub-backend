@@ -1,0 +1,97 @@
+/**
+ * Resolve database URLs from common provider env names.
+ *
+ * Supports the classic single DATABASE_URL setup and Vercel Postgres naming:
+ * - Vercel/Prisma Postgres: DATABASE_URL (direct) + DATABASE_URL_POOLED (pooled)
+ * - Vercel Neon: POSTGRES_PRISMA_URL (pooled) + POSTGRES_URL_NON_POOLING (direct)
+ *
+ * Canonical outputs:
+ * - DATABASE_URL: pooled/runtime URL preferred (Prisma Client / app traffic)
+ * - DIRECT_DATABASE_URL: direct URL preferred (migrations / schema ops)
+ */
+const RUNTIME_DATABASE_URL_ALIASES = [
+  'DATABASE_URL_POOLED',
+  'POSTGRES_PRISMA_URL',
+  'PRISMA_DATABASE_URL',
+  'DATABASE_URL',
+  // Supabase Postgres (standard Postgres connection string)
+  'SUPABASE_DATABASE_URL',
+  'SUPABASE_DB_URL',
+  'SUPABASE_POSTGRES_URL',
+  'POSTGRES_URL',
+  'POSTGRES_URL_NON_POOLING',
+  'DATABASE_URL_UNPOOLED',
+] as const;
+
+const DIRECT_DATABASE_URL_ALIASES = [
+  'DIRECT_DATABASE_URL',
+  'POSTGRES_URL_NON_POOLING',
+  'DATABASE_URL_UNPOOLED',
+  // Vercel/Prisma Postgres convention: DATABASE_URL is the direct connection.
+  'DATABASE_URL',
+  'SUPABASE_DATABASE_URL',
+  'SUPABASE_DB_URL',
+  'SUPABASE_POSTGRES_URL',
+  'POSTGRES_URL',
+  'POSTGRES_PRISMA_URL',
+  'PRISMA_DATABASE_URL',
+  'DATABASE_URL_POOLED',
+] as const;
+
+function firstNonEmpty(names: readonly string[]): string {
+  for (const name of names) {
+    const value = process.env[name]?.trim();
+    if (value) return value;
+  }
+  return '';
+}
+
+/** Primary (prefer pooled) connection string for Prisma Client runtime traffic. */
+export function resolveDatabaseUrl(): string {
+  return firstNonEmpty(RUNTIME_DATABASE_URL_ALIASES);
+}
+
+/** Direct (prefer non-pooled) connection string for Prisma migrations/introspection. */
+export function resolveDirectDatabaseUrl(): string {
+  return firstNonEmpty(DIRECT_DATABASE_URL_ALIASES) || resolveDatabaseUrl();
+}
+
+/**
+ * Normalize env so Prisma and the app see canonical DATABASE_URL/DIRECT_DATABASE_URL.
+ * Safe to call multiple times; does not override an explicitly set canonical value
+ * except when the Vercel pooled+direct pair is detected.
+ */
+export function ensureDatabaseUrlEnv(): { databaseUrl: string; directDatabaseUrl: string } {
+  const explicitDatabaseUrl = process.env.DATABASE_URL?.trim() || '';
+  const pooled = process.env.DATABASE_URL_POOLED?.trim() || '';
+
+  // Vercel Prisma Postgres convention: DATABASE_URL=direct, DATABASE_URL_POOLED=pooled.
+  // Prefer the pooled URL for runtime when both are present.
+  if (explicitDatabaseUrl && pooled && explicitDatabaseUrl !== pooled) {
+    process.env.DIRECT_DATABASE_URL = process.env.DIRECT_DATABASE_URL?.trim() || explicitDatabaseUrl;
+    process.env.DATABASE_URL = pooled;
+  } else {
+    const databaseUrl = resolveDatabaseUrl();
+    if (databaseUrl && !process.env.DATABASE_URL?.trim()) {
+      process.env.DATABASE_URL = databaseUrl;
+    }
+    const directDatabaseUrl = resolveDirectDatabaseUrl();
+    if (directDatabaseUrl && !process.env.DIRECT_DATABASE_URL?.trim()) {
+      process.env.DIRECT_DATABASE_URL = directDatabaseUrl;
+    }
+  }
+
+  // Final fallback: make sure both are set when either is known.
+  if (!process.env.DATABASE_URL?.trim() && process.env.DIRECT_DATABASE_URL?.trim()) {
+    process.env.DATABASE_URL = process.env.DIRECT_DATABASE_URL;
+  }
+  if (!process.env.DIRECT_DATABASE_URL?.trim() && process.env.DATABASE_URL?.trim()) {
+    process.env.DIRECT_DATABASE_URL = process.env.DATABASE_URL;
+  }
+
+  return {
+    databaseUrl: process.env.DATABASE_URL?.trim() || '',
+    directDatabaseUrl: process.env.DIRECT_DATABASE_URL?.trim() || '',
+  };
+}
+

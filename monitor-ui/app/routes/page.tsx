@@ -173,9 +173,10 @@ export default function ApiRoutesPage() {
               ))}
             </div>
           </div>
+        </div>
 
-          {filtered.length ? (
-            <div className="table-wrap">
+        {filtered.length ? (
+          <div className="table-wrap">
               <table className="req-table">
                 <thead>
                   <tr>
@@ -210,11 +211,12 @@ export default function ApiRoutesPage() {
               </table>
             </div>
           ) : (
-            <p className="empty">
-              {loading ? 'Loading routes…' : 'No routes match the current filter.'}
-            </p>
+            <div className="panel-body">
+              <p className="empty" style={{ margin: 0 }}>
+                {loading ? 'Loading routes…' : 'No routes match the current filter.'}
+              </p>
+            </div>
           )}
-        </div>
       </Panel>
 
       <footer className="footer">
@@ -226,3 +228,4 @@ export default function ApiRoutesPage() {
     </main>
   );
 }
+

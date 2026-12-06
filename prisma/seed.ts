@@ -1,3 +1,6 @@
+import { ensureDatabaseUrlEnv } from '../src/config/database-url';
+ensureDatabaseUrlEnv();
+
 import {
   AdMediaType,
   CouponType,
@@ -1073,3 +1076,5 @@ seed()
   .finally(async () => {
     await prisma.$disconnect();
   });
+
+

@@ -3,6 +3,7 @@ import { Icon } from './ui';
 
 const TABS = [
   { key: 'overview', label: 'Overview', href: '/', icon: 'activity' },
+  { key: 'database', label: 'Database', href: '/database/', icon: 'database' },
   { key: 'settings', label: 'Server Settings', href: '/settings/', icon: 'server' },
   { key: 'utilities', label: 'Utilities', href: '/utilities/', icon: 'pulse' },
   { key: 'routes', label: 'API Routes', href: '/routes/', icon: 'requests' },

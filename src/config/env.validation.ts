@@ -1,9 +1,23 @@
 import * as Joi from 'joi';
+import { ensureDatabaseUrlEnv, resolveDatabaseUrl } from './database-url';
+
+const resolvedDatabaseUrl = ensureDatabaseUrlEnv().databaseUrl || resolveDatabaseUrl();
 
 export const envValidationSchema = Joi.object({
   NODE_ENV: Joi.string().valid('development', 'test', 'production').default('development'),
   PORT: Joi.number().port().default(4000),
-  DATABASE_URL: Joi.string().min(1).required(),
+  // Accept canonical DATABASE_URL or common Vercel/Prisma Postgres aliases.
+  DATABASE_URL: Joi.string().min(1).default(resolvedDatabaseUrl),
+  DIRECT_DATABASE_URL: Joi.string().min(1).default(process.env.DIRECT_DATABASE_URL?.trim() || resolvedDatabaseUrl),
+  DATABASE_URL_POOLED: Joi.string().allow('').default(''),
+  POSTGRES_PRISMA_URL: Joi.string().allow('').default(''),
+  POSTGRES_URL_NON_POOLING: Joi.string().allow('').default(''),
+  POSTGRES_URL: Joi.string().allow('').default(''),
+  PRISMA_DATABASE_URL: Joi.string().allow('').default(''),
+  DATABASE_URL_UNPOOLED: Joi.string().allow('').default(''),
+  SUPABASE_DATABASE_URL: Joi.string().allow('').default(''),
+  SUPABASE_DB_URL: Joi.string().allow('').default(''),
+  SUPABASE_POSTGRES_URL: Joi.string().allow('').default(''),
   CORS_ORIGINS: Joi.string().default('*'),
   PUBLIC_BASE_URL: Joi.string().uri().default('http://localhost:4000'),
 
@@ -151,3 +165,5 @@ export const envValidationSchema = Joi.object({
   APNS_PRIVATE_KEY: Joi.string().allow('').default(''),
   APNS_PRODUCTION: Joi.string().allow('').default('false'),
 });
+
+

@@ -218,9 +218,126 @@ export function formatBytes(value: number): string {
 }
 
 export function formatDuration(ms: number | null | undefined): string {
-  if (!Number.isFinite(ms) || (ms ?? 0) < 0) return '—';
+  if (!Number.isFinite(ms) || (ms ?? 0) < 0) return '-';
   const seconds = Math.round((ms as number) / 1000);
   if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
   return `${minutes}m ${seconds % 60}s`;
+}
+
+export function Sparkline({
+  values,
+  color = '#22d3ee',
+  height = 56,
+  label,
+}: {
+  values: number[];
+  color?: string;
+  height?: number;
+  label?: string;
+}) {
+  const w = 320;
+  const h = height;
+  const pad = 4;
+  const safe = values.length ? values : [0];
+  const max = Math.max(...safe, 1);
+  const min = Math.min(...safe, 0);
+  const range = Math.max(max - min, 1);
+  const pts = safe.map((v, i) => {
+    const x = pad + (i * (w - pad * 2)) / Math.max(safe.length - 1, 1);
+    const y = h - pad - ((v - min) / range) * (h - pad * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const area = `${pad},${h - pad} ${pts.join(' ')} ${w - pad},${h - pad}`;
+  const last = safe[safe.length - 1] ?? 0;
+  return (
+    <div style={{ width: '100%' }}>
+      {label ? <div style={{ color: 'var(--muted)', fontSize: 11, marginBottom: 6 }}>{label}</div> : null}
+      <svg viewBox={`0 0 ${w} ${h}`} width="100%" height={h} role="img" aria-label={label || 'trend'}>
+        <defs>
+          <linearGradient id={`g-${color.replace('#', '')}`} x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0%" stopColor={color} stopOpacity="0.35" />
+            <stop offset="100%" stopColor={color} stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <polygon points={area} fill={`url(#g-${color.replace('#', '')})`} />
+        <polyline points={pts.join(' ')} fill="none" stroke={color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx={pts[pts.length - 1]?.split(',')[0]} cy={pts[pts.length - 1]?.split(',')[1]} r="3" fill={color} />
+      </svg>
+      <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--faint)', fontSize: 10, marginTop: 4 }}>
+        <span>min {formatNumber(Math.round(min))}</span>
+        <span>max {formatNumber(Math.round(max))}</span>
+        <span>latest {formatNumber(Math.round(last))}</span>
+      </div>
+    </div>
+  );
+}
+
+export function MiniBars({
+  items,
+}: {
+  items: Array<{ label: string; value: number; color: string }>;
+}) {
+  const max = Math.max(1, ...items.map((i) => i.value));
+  return (
+    <div style={{ display: 'grid', gap: 10 }}>
+      {items.map((item) => (
+        <div key={item.label} style={{ display: 'grid', gridTemplateColumns: '90px 1fr 52px', gap: 10, alignItems: 'center' }}>
+          <span style={{ color: 'var(--muted)', fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.label}</span>
+          <div style={{ height: 10, borderRadius: 999, background: '#0b111d', border: '1px solid var(--border-soft)', overflow: 'hidden' }}>
+            <div style={{ width: `${(item.value / max) * 100}%`, height: '100%', background: item.color, borderRadius: 999, minWidth: item.value > 0 ? 2 : 0 }} />
+          </div>
+          <strong style={{ textAlign: 'right', fontSize: 12.5, fontVariantNumeric: 'tabular-nums' }}>{formatNumber(item.value)}</strong>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function Donut({
+  segments,
+  size = 140,
+  thickness = 18,
+  centerLabel,
+  centerValue,
+}: {
+  segments: Array<{ label: string; value: number; color: string }>;
+  size?: number;
+  thickness?: number;
+  centerLabel?: string;
+  centerValue?: string;
+}) {
+  const total = segments.reduce((s, x) => s + x.value, 0) || 1;
+  const r = (size - thickness) / 2;
+  const c = 2 * Math.PI * r;
+  let offset = 0;
+  return (
+    <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label="distribution chart" style={{ flex: '0 0 auto' }}>
+        <g transform={`rotate(-90 ${size / 2} ${size / 2})`}>
+          <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#0b111d" strokeWidth={thickness} />
+          {segments.map((seg) => {
+            const len = (seg.value / total) * c;
+            const el = (
+              <circle key={seg.label} cx={size / 2} cy={size / 2} r={r} fill="none" stroke={seg.color} strokeWidth={thickness}
+                strokeDasharray={`${len} ${c - len}`} strokeDashoffset={-offset} strokeLinecap="butt" />
+            );
+            offset += len;
+            return el;
+          })}
+        </g>
+        <text x="50%" y="48%" textAnchor="middle" fill="var(--text)" fontSize="16" fontWeight="700">{centerValue ?? ''}</text>
+        <text x="50%" y="60%" textAnchor="middle" fill="var(--muted)" fontSize="10">{centerLabel ?? ''}</text>
+      </svg>
+      <div style={{ display: 'grid', gap: 8, minWidth: 0 }}>
+        {segments.map((seg) => (
+          <div key={seg.label} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+            <span style={{ width: 10, height: 10, borderRadius: 3, background: seg.color, flex: '0 0 auto' }} />
+            <span style={{ color: 'var(--muted)' }}>{seg.label}</span>
+            <strong style={{ marginLeft: 'auto', fontVariantNumeric: 'tabular-nums' }}>{formatNumber(seg.value)}</strong>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
