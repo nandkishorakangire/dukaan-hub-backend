@@ -11,7 +11,7 @@ import { AnalyticsService } from './analytics.service';
 import { AnalyticsOverviewQueryDto } from './dto/analytics-query.dto';
 
 @ApiTags('analytics')
-@Controller('analytics')
+@Controller(['analytics', 'admin/analytics'])
 export class AnalyticsController {
   constructor(private readonly analytics: AnalyticsService, private readonly audit: AuditService) {}
 
