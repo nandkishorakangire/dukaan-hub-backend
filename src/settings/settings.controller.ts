@@ -48,8 +48,8 @@ export class PublicSettingsController {
 
   @Public()
   @Get('public')
-  @ApiOperation({ summary: 'Get public app settings' })
+  @ApiOperation({ summary: 'Get public app settings (safe allowlist; no admin/secrets)' })
   list() {
-    return this.settings.list();
+    return this.settings.listPublic();
   }
 }

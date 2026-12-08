@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -16,6 +17,7 @@ import {
   PaymentStatus,
   Prisma,
   ReconciliationMismatchStatus,
+  Role,
   RefundStatus,
   SavedPaymentMethodKind,
 } from '@prisma/client';
@@ -25,6 +27,7 @@ import { OrdersService } from '../orders/orders.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { paginate, PaginatedResult } from '../common/dto/pagination.dto';
 import { ConfirmPaymentDto, PaymentIntentDto, PaymentWebhookDto } from './dto/payment.dto';
+import { NotificationsService } from '../notifications/notifications.service';
 import { PaymentGatewayService } from './providers/payment-gateway.service';
 import type { PaymentIntentOutcome } from './providers/payment-gateway.types';
 import { RAZORPAY_PROVIDERS } from './providers/razorpay-providers';
@@ -37,6 +40,7 @@ export class PaymentsService {
     private readonly orders: OrdersService,
     private readonly config: ConfigService,
     private readonly gateways: PaymentGatewayService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   async createIntent(orderId: string, user: AuthenticatedUser, dto: PaymentIntentDto) {
@@ -477,6 +481,9 @@ export class PaymentsService {
 
   async adminMarkRefunded(id: string, actorId: string, body: { amount?: number; reason?: string } = {}) {
     return this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await (tx as any).$queryRaw(Prisma.sql`SELECT id FROM "payments" WHERE id = ${id} FOR UPDATE`);
+      }
       const payment = await tx.payment.findUnique({ where: { id } });
       if (!payment) throw new NotFoundException('Payment not found');
       if (![PaymentStatus.paid, PaymentStatus.partially_refunded].includes(payment.status as any)) {
@@ -511,6 +518,22 @@ export class PaymentsService {
       await tx.order.update({ where: { id: payment.order_id }, data: { payment_status: nextStatus } });
       return { refund, payment_status: nextStatus };
     });
+  }
+
+  private async notifyCriticalReconciliationMismatch(mismatch: { id?: string; order_id?: string | null; payment_id?: string | null; type?: string }) {
+    if (!this.notifications) return;
+    const admins = await this.prisma.user.findMany({
+      where: { OR: [{ role: { in: [Role.admin, Role.finance, Role.support] } }, { roles: { hasSome: [Role.admin, Role.finance, Role.support] } }] },
+      select: { id: true },
+    }).catch(() => []);
+    if (!admins.length) return;
+    await this.notifications.dispatchMany(admins.map((a) => ({
+      user_id: a.id,
+      type: 'reconciliation.critical_mismatch',
+      title: 'Critical payment reconciliation mismatch',
+      body: `Critical mismatch ${mismatch.type ?? 'db_paid_gateway_failed'} needs review${mismatch.payment_id ? ` for payment ${mismatch.payment_id}` : ''}.`,
+      data: { mismatch_id: mismatch.id, order_id: mismatch.order_id, payment_id: mismatch.payment_id, type: mismatch.type, severity: 'critical' },
+    }))).catch(() => undefined);
   }
 
   async adminReconciliationSummary() {
@@ -551,6 +574,7 @@ export class PaymentsService {
       take: 500,
     });
     let created = 0;
+    let criticalMismatchesCreated = 0;
     for (const p of paidPayments) {
       const issues: Array<{ type: string; severity: string; details: any }> = [];
       if (p.status === PaymentStatus.paid && p.order.payment_status === PaymentStatus.failed) {
@@ -567,8 +591,12 @@ export class PaymentsService {
       for (const issue of issues) {
         const existing = await this.prisma.reconciliationMismatch.findFirst({ where: { payment_id: p.id, type: issue.type, status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.manual_review, ReconciliationMismatchStatus.suggested] } } });
         if (!existing) {
-          await this.prisma.reconciliationMismatch.create({ data: { order_id: p.order_id, payment_id: p.id, type: issue.type, severity: issue.severity, status: ReconciliationMismatchStatus.open, source_of_truth: 'db', details: issue.details as any } });
+          const mismatch = await this.prisma.reconciliationMismatch.create({ data: { order_id: p.order_id, payment_id: p.id, type: issue.type, severity: issue.severity, status: ReconciliationMismatchStatus.open, source_of_truth: 'db', details: issue.details as any } });
           created++;
+          if (issue.severity === 'critical') {
+            criticalMismatchesCreated++;
+            await this.notifyCriticalReconciliationMismatch({ id: mismatch.id, order_id: p.order_id, payment_id: p.id, type: issue.type });
+          }
         }
       }
     }
@@ -579,13 +607,15 @@ export class PaymentsService {
         const type = 'db_paid_gateway_failed';
         const existing = await this.prisma.reconciliationMismatch.findFirst({ where: { payment_id: p.id, type, status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.manual_review, ReconciliationMismatchStatus.suggested] } } });
         if (!existing) {
-          await this.prisma.reconciliationMismatch.create({ data: { order_id: p.order_id, payment_id: p.id, type, severity: 'critical', status: ReconciliationMismatchStatus.open, source_of_truth: 'db', details: { payment_status: p.status, order_payment_status: p.order.payment_status } as any } });
+          const mismatch = await this.prisma.reconciliationMismatch.create({ data: { order_id: p.order_id, payment_id: p.id, type, severity: 'critical', status: ReconciliationMismatchStatus.open, source_of_truth: 'db', details: { payment_status: p.status, order_payment_status: p.order.payment_status } as any } });
           created++;
+          criticalMismatchesCreated++;
+          await this.notifyCriticalReconciliationMismatch({ id: mismatch.id, order_id: p.order_id, payment_id: p.id, type });
         }
       }
     }
     const mismatchCount = await this.prisma.reconciliationMismatch.count({ where: { status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.manual_review, ReconciliationMismatchStatus.suggested] } } });
-    return { ran_at: new Date().toISOString(), actor_id: actorId, mode: source, summary, mismatches_created: created, open_mismatches: mismatchCount };
+    return { ran_at: new Date().toISOString(), actor_id: actorId, mode: source, summary, mismatches_created: created, critical_mismatches_created: criticalMismatchesCreated, open_mismatches: mismatchCount };
   }
 
   async adminListMismatches(query: { page: number; limit: number; status?: ReconciliationMismatchStatus }) {

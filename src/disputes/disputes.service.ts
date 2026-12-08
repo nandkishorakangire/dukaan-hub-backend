@@ -168,7 +168,7 @@ export class DisputesService {
       const allowedSellerTypes = caseAllowed ? globallyAllowed.filter((t) => caseAllowed.includes(t)) : globallyAllowed;
       if (!allowedSellerTypes.includes(dto.type)) throw new BadRequestException(`Evidence type ${dto.type} is not permitted for sellers`);
     }
-    if (['won', 'lost', 'closed'].includes(dispute.status)) throw new BadRequestException('Cannot add evidence to a resolved dispute');
+    if (['won', 'lost', 'recovered', 'closed'].includes(dispute.status)) throw new BadRequestException('Cannot add evidence to a resolved dispute');
     const typeEnabled = (t: string) => {
       if (t === 'text') return cfg.dispute_evidence_text_enabled !== 'false';
       if (t === 'image') return cfg.dispute_evidence_image_enabled !== 'false';

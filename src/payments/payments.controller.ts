@@ -170,7 +170,7 @@ export class AdminPaymentsController {
   @ApiOperation({ summary: 'Run manual reconciliation (admin)' })
   async reconciliationRun(@CurrentUser() user: AuthenticatedUser) {
     const result = await this.payments.adminReconciliationRun(user.id, 'manual');
-    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'reconciliation.run', entityType: 'reconciliation', details: { mode: 'manual' } as any });
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'reconciliation.run', entityType: 'reconciliation', details: { mode: 'manual', mismatches_created: result.mismatches_created, critical_mismatches_created: result.critical_mismatches_created, open_mismatches: result.open_mismatches } as any });
     return result;
   }
 

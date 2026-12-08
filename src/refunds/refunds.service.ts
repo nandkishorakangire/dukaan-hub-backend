@@ -195,6 +195,11 @@ export class RefundsService {
   async create(dto: CreateRefundDto, actor: AuthenticatedUser) {
     const policy = await this.getApprovalPolicy();
     return this.prisma.$transaction(async (tx) => {
+      // Serialize concurrent refunds for the same payment so the cumulative
+      // requested/approved/processing/succeeded/recorded cap cannot race.
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await (tx as any).$queryRaw(Prisma.sql`SELECT id FROM "payments" WHERE id = ${dto.payment_id} FOR UPDATE`);
+      }
       const payment = await tx.payment.findUnique({ where: { id: dto.payment_id }, include: { order: { include: { marketplace: { select: { owner_id: true } }, items: true } } } });
       if (!payment) throw new NotFoundException('Payment not found');
       if (payment.order_id !== dto.order_id) throw new BadRequestException('Payment does not belong to order');
@@ -450,8 +455,13 @@ export class RefundsService {
   async update(id: string, dto: UpdateRefundDto, actor: AuthenticatedUser) {
     if (!isAdmin(actor)) throw new ForbiddenException('Only admins can update refunds');
     return this.prisma.$transaction(async (tx) => {
-      const existing = await tx.refund.findUnique({ where: { id } });
+      let existing = await tx.refund.findUnique({ where: { id } });
       if (!existing) throw new NotFoundException('Refund not found');
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await (tx as any).$queryRaw(Prisma.sql`SELECT id FROM "payments" WHERE id = ${existing.payment_id} FOR UPDATE`);
+        existing = await tx.refund.findUnique({ where: { id } });
+        if (!existing) throw new NotFoundException('Refund not found');
+      }
 
       if (dto.status) {
         const countableStatuses: RefundStatus[] = [RefundStatus.succeeded, RefundStatus.recorded, RefundStatus.approved, RefundStatus.processing, RefundStatus.requested];

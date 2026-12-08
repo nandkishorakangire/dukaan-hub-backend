@@ -60,6 +60,21 @@ export class SettingsService {
     return Object.fromEntries(rows.map((row) => [row.key, row.value])) as Record<string, string>;
   }
 
+  async listPublic() {
+    const all = await this.list();
+    const publicKeys = new Set([
+      'category_icon_mode',
+      'support_email',
+      'support_phone',
+      'support_whatsapp',
+      'terms_url',
+      'privacy_url',
+      'announcement_text',
+      'maintenance_mode',
+    ]);
+    return Object.fromEntries(Object.entries(all).filter(([key]) => publicKeys.has(key)));
+  }
+
   async set(key: string, value: string) {
     await this.prisma.appSetting.upsert({
       where: { key },

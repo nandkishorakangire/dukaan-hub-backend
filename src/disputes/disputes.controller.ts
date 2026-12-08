@@ -80,6 +80,7 @@ export class DisputesController {
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 } }))
   async uploadEvidence(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string, @UploadedFile() file: Express.Multer.File, @Body() body: any) {
     if (!file) throw new BadRequestException('file is required');
+    if (!file.mimetype?.startsWith('image/') && file.mimetype !== 'application/pdf') throw new BadRequestException('Only image or PDF dispute evidence files are supported');
     const uploaded = await this.uploads.save(file, { creatorId: user.id, visibility: 'private' });
     const type = uploaded.mime_type.startsWith('image/') ? 'image' : uploaded.mime_type === 'application/pdf' ? 'pdf' : 'link';
     const result = await this.disputes.addEvidence(id, { type: type as any, title: body?.title || uploaded.original_name, content: body?.description, asset_id: uploaded.id || undefined, url: uploaded.url ?? undefined }, user);
