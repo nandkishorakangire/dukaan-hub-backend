@@ -41,6 +41,22 @@ describe('RefundsService', () => {
     expect(tx.payment.update).toHaveBeenCalledWith({ where: { id: 'p1' }, data: { status: PaymentStatus.partially_refunded } });
   });
 
+  it('excludes non-refundable shipping/tip/donation/platform components from refundable amount', async () => {
+    const { service, tx, settings } = build();
+    settings.list.mockResolvedValue({ refund_shipping_refundable: 'false', refund_tip_refundable: 'false', refund_donations_refundable: 'false', refund_platform_fee_refundable: 'false' });
+    tx.payment.findUnique.mockResolvedValue({
+      id: 'p1',
+      order_id: 'o1',
+      amount: 150,
+      currency: 'INR',
+      provider: 'mock',
+      status: PaymentStatus.paid,
+      order: { marketplace: { owner_id: 's1' }, items: [], total: 150, delivery_fee: 20, tip_amount: 10, donation_amount: 10, handling_fee: 10 },
+    });
+    tx.refund.findMany.mockResolvedValue([]);
+    await expect(service.create({ order_id: 'o1', payment_id: 'p1', amount: 150 } as any, admin)).rejects.toThrow('non-refundable components');
+  });
+
   it('rejects refund amount above remaining refundable amount', async () => {
     const { service, tx } = build();
     tx.payment.findUnique.mockResolvedValue({ id: 'p1', order_id: 'o1', amount: 100, currency: 'INR', provider: 'mock', status: PaymentStatus.paid, order: { marketplace: { owner_id: 's1' } } });

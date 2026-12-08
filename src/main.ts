@@ -11,8 +11,10 @@ import helmet from 'helmet';
 import { existsSync, mkdirSync, writeFileSync, unlinkSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { randomUUID } from 'node:crypto';
 import { AppModule } from './app.module';
 import { ROUTES } from './common/constants/routes';
+import { requestContext } from './common/request-context';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -87,6 +89,14 @@ async function bootstrap(): Promise<void> {
       },
     },
   });
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const incomingRequestId = typeof req.headers['x-request-id'] === 'string' ? req.headers['x-request-id'] : '';
+    const safeIncomingId = incomingRequestId.trim().replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 128);
+    const requestId = safeIncomingId || randomUUID();
+    res.setHeader('x-request-id', requestId);
+    requestContext.run({ requestId }, next);
+  });
+
   app.use((req: Request, res: Response, next: NextFunction) => {
     const relaxed = req.path.startsWith(ROUTES.monitor) || req.path.startsWith(ROUTES.docs);
     (relaxed ? docsHelmet : apiHelmet)(req, res, next);

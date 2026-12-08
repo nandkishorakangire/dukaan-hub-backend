@@ -22,6 +22,21 @@ function num(val: string | undefined, fallback: number) {
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
+type RefundComponentPolicy = { shippingRefundable: boolean; tipRefundable: boolean; donationsRefundable: boolean; platformFeeRefundable: boolean };
+
+function maxRefundableAmountForPayment(paymentAmount: number, order: any, policy: RefundComponentPolicy): number {
+  const amount = Math.max(0, Number(paymentAmount) || 0);
+  const orderTotal = Math.max(0, Number(order?.total || paymentAmount || 0));
+  const paymentShare = orderTotal > 0 ? Math.min(1, amount / orderTotal) : 1;
+  const scaled = (field: string) => Math.max(0, Number(order?.[field] || 0)) * paymentShare;
+  const nonRefundable =
+    (policy.shippingRefundable ? 0 : scaled('delivery_fee')) +
+    (policy.tipRefundable ? 0 : scaled('tip_amount')) +
+    (policy.donationsRefundable ? 0 : scaled('donation_amount')) +
+    (policy.platformFeeRefundable ? 0 : scaled('handling_fee'));
+  return Math.max(0, Math.min(amount, amount - nonRefundable));
+}
+
 @Injectable()
 export class RefundsService {
   constructor(
@@ -32,7 +47,13 @@ export class RefundsService {
   ) {}
 
   private async notifyAdmins(type: string, title: string, body: string, data: any) {
-    const admins = await this.prisma.user.findMany({ where: { role: Role.admin }, select: { id: true } }).catch(() => []);
+    const adminRoles = [Role.admin, Role.finance, Role.support];
+    const admins = await this.prisma.user
+      .findMany({
+        where: { OR: [{ role: { in: adminRoles } }, { roles: { hasSome: adminRoles } }] },
+        select: { id: true },
+      })
+      .catch(() => []);
     await this.notifications.dispatchMany(admins.map((a: any) => ({ user_id: a.id, type, title, body, data })));
   }
 
@@ -126,7 +147,7 @@ export class RefundsService {
     if (refund.mode !== 'provider') return;
     const executable: RefundStatus[] = [RefundStatus.approved, RefundStatus.processing, RefundStatus.requested];
     if (!executable.includes(refund.status)) return;
-    if (refund.provider === 'cod') return;
+    if (refund.payment.provider === 'cod') return;
 
     const adapter = this.gateways.get(refund.payment.provider);
     if (!adapter.executeRefund) {
@@ -183,6 +204,7 @@ export class RefundsService {
 
       const admin = isAdmin(actor);
       const sellerPerms = (policy.sellerPermissions?.sellers?.[actor.id]) ?? policy.sellerPermissions?.default ?? { can_request: true, requires_approval: true };
+      if (dto.mode === 'provider' && payment.provider === 'cod') throw new BadRequestException('COD payments require manual_record; no gateway refund is available');
       if (!admin) {
         if (payment.order.marketplace.owner_id !== actor.id) throw new ForbiddenException('You can only request refunds for your marketplace orders');
         if (sellerPerms.can_request === false) throw new ForbiddenException('Seller refund requests are disabled by policy');
@@ -205,18 +227,20 @@ export class RefundsService {
           const metaItems = (r.metadata as any)?.items;
           if (!Array.isArray(metaItems)) continue;
           for (const mi of metaItems) {
-            const key = mi.order_item_id || mi.product_id;
+            const matchingOrderItem = (payment.order.items || []).find((oi: any) => oi.id === mi.order_item_id || oi.id === mi.product_id || (mi.product_id && oi.product_id === mi.product_id) || (mi.order_item_id && oi.product_id === mi.order_item_id));
+            const key = String(matchingOrderItem?.id || mi.order_item_id || mi.product_id || '');
             if (!key) continue;
             refundedQtyByItem.set(key, (refundedQtyByItem.get(key) ?? 0) + Math.max(0, Number(mi.quantity ?? 0)));
           }
         }
         let computed = 0;
         for (const item of dto.items) {
-          const orderItem = (payment.order.items || []).find((oi: any) => oi.id === item.order_item_id || (item.product_id && oi.product_id === item.product_id));
+          const orderItems = payment.order.items || [];
+          const orderItem = orderItems.find((oi: any) => oi.id === item.order_item_id || (item.product_id && oi.product_id === item.product_id));
           if (!orderItem) throw new BadRequestException('Refund item does not belong to order');
           const qty = Math.max(1, Number(item.quantity ?? 1));
           if (qty > orderItem.quantity) throw new BadRequestException('Refund quantity exceeds ordered quantity');
-          const key = item.order_item_id || orderItem.id || item.product_id || orderItem.product_id;
+          const key = String(orderItem.id || orderItem.product_id || '');
           const already = key ? (refundedQtyByItem.get(key) ?? 0) : 0;
           if (key && already + qty > orderItem.quantity + 0.0001) {
             throw new BadRequestException(`Refund quantity exceeds remaining refundable quantity for item ${orderItem.name}`);
@@ -247,10 +271,11 @@ export class RefundsService {
       }
 
       const { counted, succeeded } = await this.getRefundedTotals(tx, dto.payment_id);
-      const remaining = Number(payment.amount) - counted;
-      if (amount > remaining + 0.0001) throw new BadRequestException(`Refund amount exceeds remaining refundable amount (${remaining.toFixed(2)})`);
+      const componentRefundableMax = maxRefundableAmountForPayment(Number(payment.amount), payment.order as any, policy);
+      const remaining = componentRefundableMax - counted;
+      if (amount > remaining + 0.0001) throw new BadRequestException(`Refund amount exceeds remaining refundable amount (${Math.max(0, remaining).toFixed(2)}); non-refundable components are excluded by policy`);
       if (succeeded > 0 && !policy.allowMultiplePartial) throw new BadRequestException('Multiple partial refunds are disabled by policy');
-      if (amount < Number(payment.amount) - 0.0001 && !policy.allowPartial) throw new BadRequestException('Partial refunds are disabled by policy');
+      if (amount < componentRefundableMax - counted - 0.0001 && !policy.allowPartial) throw new BadRequestException('Partial refunds are disabled by policy');
       const order = payment.order as any;
       const orderTotal = Number(order.total || payment.amount || 0);
       const ratio = orderTotal > 0 ? Math.min(1, amount / orderTotal) : 0;
@@ -322,7 +347,7 @@ export class RefundsService {
         },
       });
       await this.syncPaymentRefundStatus(tx, dto.payment_id);
-      return { refund, remainingAfterRequest: Math.max(0, Number(payment.amount) - counted - amount) };
+      return { refund, remainingAfterRequest: Math.max(0, remaining - amount) };
     }).then(async (out) => {
       let finalRefund = out.refund as any;
       if (out.refund.mode === 'provider' && out.refund.status === RefundStatus.approved) {
@@ -491,6 +516,7 @@ export class RefundsService {
     });
     if (!order) throw new NotFoundException('Order not found');
     if (!isAdmin(actor) && order.marketplace.owner_id !== actor.id) throw new ForbiddenException('Access denied');
+    const policy = await this.getApprovalPolicy();
 
     const payments = order.payments.map((p) => {
       const counted = p.refunds
@@ -508,7 +534,8 @@ export class RefundsService {
         currency: p.currency,
         refunded_counted: counted,
         refunded_succeeded: succeeded,
-        remaining_refundable: Math.max(0, Number(p.amount) - counted),
+        remaining_refundable: Math.max(0, maxRefundableAmountForPayment(Number(p.amount), order as any, policy) - counted),
+        remaining_payment_amount: Math.max(0, Number(p.amount) - counted),
         refunds: p.refunds,
       };
     });
@@ -520,7 +547,8 @@ export class RefundsService {
         const metaItems = (r.metadata as any)?.items;
         if (!Array.isArray(metaItems)) continue;
         for (const mi of metaItems) {
-          const key = mi.order_item_id || mi.product_id;
+          const matchingOrderItem = order.items.find((oi: any) => oi.id === mi.order_item_id || oi.id === mi.product_id || (mi.product_id && oi.product_id === mi.product_id) || (mi.order_item_id && oi.product_id === mi.order_item_id));
+          const key = String(matchingOrderItem?.id || mi.order_item_id || mi.product_id || '');
           if (!key) continue;
           refundedQtyByItem.set(key, (refundedQtyByItem.get(key) ?? 0) + Math.max(0, Number(mi.quantity ?? 0)));
         }
@@ -542,7 +570,6 @@ export class RefundsService {
       };
     });
 
-    const policy = await this.getApprovalPolicy();
     return {
       order: {
         id: order.id,

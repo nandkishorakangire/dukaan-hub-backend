@@ -1,6 +1,6 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { isAdmin, hasRole } from '../types/authenticated-user';
+import { hasRole, isAdmin, isFullAdmin } from '../types/authenticated-user';
 import { Role } from '@prisma/client';
 import { SettingsService } from '../../settings/settings.service';
 import { ADMIN_SCOPES_KEY, AdminScope } from '../decorators/admin-scope.decorator';
@@ -33,7 +33,10 @@ export class AdminScopeGuard implements CanActivate {
     if (!user) return false;
     if (!isAdmin(user)) return true; // non-admin roles handled by RolesGuard/controller logic
 
-    // First-class finance/support roles take precedence
+    // A full admin retains all permissions when additive scoped roles are present.
+    if (isFullAdmin(user)) return true;
+
+    // First-class finance/support roles take precedence over legacy assignments.
     let scope: AdminScope = 'all';
     if (hasRole(user, ('finance' as Role))) scope = 'finance';
     else if (hasRole(user, ('support' as Role))) scope = 'support';

@@ -28,6 +28,7 @@ const ALLOWED_KEYS = new Set([
   'dispute_evidence_image_enabled',
   'dispute_evidence_pdf_enabled',
   'dispute_evidence_link_enabled',
+  'dispute_evidence_due_dates_enabled',
   'dispute_sla_reminders_enabled',
   'reconciliation_auto_sync_enabled',
   'reconciliation_source_of_truth',
@@ -51,6 +52,12 @@ export class SettingsService {
       if (!(key in map)) map[key] = key === 'category_icon_mode' ? 'emoji' : '';
     }
     return map;
+  }
+
+  /** Internal read-only view used only by callers that apply their own strict allowlist. */
+  async listAll() {
+    const rows = await this.prisma.appSetting.findMany({ orderBy: { key: 'asc' } });
+    return Object.fromEntries(rows.map((row) => [row.key, row.value])) as Record<string, string>;
   }
 
   async set(key: string, value: string) {

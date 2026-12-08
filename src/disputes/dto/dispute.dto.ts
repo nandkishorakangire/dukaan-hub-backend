@@ -1,4 +1,4 @@
-import { IsDateString, IsEnum, IsNumber, IsOptional, IsString, IsUUID, Min } from 'class-validator';
+import { IsArray, IsBoolean, IsDateString, IsEnum, IsNumber, IsOptional, IsString, IsUUID, Min } from 'class-validator';
 import { DisputeStatus, PaymentProvider } from '@prisma/client';
 
 export class CreateDisputeDto {
@@ -76,6 +76,14 @@ export class UpdateDisputeDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  seller_evidence_enabled?: boolean;
+
+  @IsOptional()
+  @IsArray()
+  seller_evidence_types?: Array<'text' | 'image' | 'pdf' | 'link'>;
 }
 
 export class AddDisputeEvidenceDto {

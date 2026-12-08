@@ -193,7 +193,7 @@ export class ServerSettingsService {
   }
 
   async getEditableConfig() {
-    const rows = await this.settings.list();
+    const rows = await this.settings.listAll();
     const editable = Object.keys(rows)
       .filter((k) => (EDITABLE_KEYS.has(k) || EDITABLE_PREFIXES.some((p) => k.startsWith(p))) && !SECRET_KEY_RE.test(k))
       .sort()

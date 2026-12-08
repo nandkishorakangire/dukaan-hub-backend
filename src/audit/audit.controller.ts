@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Query } from '@nestjs/common';
+import { Controller, Get, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -16,7 +16,8 @@ export class AuditController {
   constructor(private readonly audit: AuditService) {}
 
   @Get()
-  @ApiOperation({ summary: 'List admin audit logs' })
+  @Roles(Role.admin, Role.seller)
+  @ApiOperation({ summary: 'List admin audit logs (admin; seller own marketplace)' })
   async list(
     @CurrentUser() user: AuthenticatedUser,
     @Query('page') page = '1',
@@ -45,7 +46,8 @@ export class AuditController {
   }
 
   @Get('export')
-  @ApiOperation({ summary: 'Export audit logs (admin)' })
+  @Roles(Role.admin, Role.seller)
+  @ApiOperation({ summary: 'Export audit logs (admin; seller own marketplace)' })
   async export(
     @CurrentUser() user: AuthenticatedUser,
     @Query('entityType') entityType?: string,

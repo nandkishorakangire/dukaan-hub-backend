@@ -74,6 +74,16 @@ export type NormalizedPaymentWebhook = {
     providerPaymentId?: string;
     status: 'processed' | 'failed' | 'pending' | 'other';
   };
+  dispute?: {
+    providerDisputeId?: string;
+    providerPaymentId?: string;
+    status?: 'open' | 'needs_evidence' | 'under_review' | 'won' | 'lost' | 'closed';
+    amount?: number;
+    currency?: string;
+    reason?: string;
+    evidenceDueAt?: string;
+    metadata?: Record<string, unknown>;
+  };
 };
 
 export type RefundExecutionContext = {

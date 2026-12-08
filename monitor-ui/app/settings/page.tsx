@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import MonitorNav from '../components/MonitorNav';
 import { formatClock, Icon, Panel } from '../components/ui';
+import EditableConfigEditor from './EditableConfigEditor';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? '';
 const API = `${API_BASE}/api/v1`;
@@ -94,6 +95,8 @@ export default function ServerSettingsPage() {
       </header>
 
       <MonitorNav active="settings" />
+
+      <EditableConfigEditor api={API} />
 
       {error ? (
         <div className="banner banner-error">

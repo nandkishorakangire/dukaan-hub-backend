@@ -5,6 +5,7 @@ import { Test } from '@nestjs/testing';
 import { Public } from '../common/decorators/public.decorator';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PrismaService } from '../prisma/prisma.service';
+import { StorageService } from '../storage/storage.service';
 import { MonitorToolsModule } from './monitor-tools.module';
 import { ServerUtilitiesService } from './server-utilities.service';
 
@@ -42,6 +43,7 @@ describe('ServerUtilitiesService.listRoutes', () => {
         Reflector,
         { provide: ConfigService, useValue: { get: () => undefined } },
         { provide: PrismaService, useValue: { $queryRaw: async () => 1 } },
+        { provide: StorageService, useValue: {} },
       ],
     }).compile();
 

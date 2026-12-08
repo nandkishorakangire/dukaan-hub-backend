@@ -402,16 +402,32 @@ export class OrdersService {
 
       let paymentStatus = order.payment_status;
       const autoRefunds: Array<{ id: string; payment_id: string; amount: any; status: string }> = [];
+      const disputeHold = (tx as any).dispute?.findFirst
+        ? await (tx as any).dispute.findFirst({
+            where: { order_id: order.id, status: { in: ['open', 'needs_evidence', 'under_review', 'recovery_pending', 'recovery_in_progress'] } },
+            select: { id: true },
+          }).catch(() => null)
+        : null;
       const refundablePayments = await tx.payment.findMany({
         where: { order_id: order.id, status: { in: [PaymentStatus.paid, PaymentStatus.partially_refunded] } },
       });
       for (const payment of refundablePayments) {
-        if (payment.provider === 'cod') continue;
+        if (payment.provider === 'cod' || disputeHold) continue;
         const counted = await tx.refund.aggregate({
           where: { payment_id: payment.id, status: { in: [RefundStatus.requested, RefundStatus.approved, RefundStatus.processing, RefundStatus.succeeded, RefundStatus.recorded] } },
           _sum: { amount: true },
         });
-        const remaining = Number(payment.amount) - Number(counted._sum.amount ?? 0);
+        const paymentAmount = Number(payment.amount);
+        const orderTotal = Number(order.total || paymentAmount);
+        const paymentShare = orderTotal > 0 ? Math.min(1, paymentAmount / orderTotal) : 1;
+        const scaled = (field: 'delivery_fee' | 'tip_amount' | 'donation_amount' | 'handling_fee') => Math.max(0, Number(order[field] || 0)) * paymentShare;
+        const nonRefundable =
+          (settings.refund_shipping_refundable === 'false' ? scaled('delivery_fee') : 0) +
+          (settings.refund_tip_refundable === 'true' ? 0 : scaled('tip_amount')) +
+          (settings.refund_donations_refundable === 'true' ? 0 : scaled('donation_amount')) +
+          (settings.refund_platform_fee_refundable === 'true' ? 0 : scaled('handling_fee'));
+        const componentMax = Math.max(0, Math.min(paymentAmount, paymentAmount - nonRefundable));
+        const remaining = componentMax - Number(counted._sum.amount ?? 0);
         if (remaining <= 0) continue;
         const eligibleAuto = autoRefundEnabled && (autoMax <= 0 || remaining <= autoMax);
         if (!eligibleAuto) continue;

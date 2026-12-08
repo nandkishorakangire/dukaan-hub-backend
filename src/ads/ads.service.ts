@@ -310,7 +310,7 @@ export class AdsService {
    * to activate a paid placement or alter spend is rejected and re-defaulted.
    */
   private assertBillingFields(dto: CreateAdDto | UpdateAdDto, user: AuthenticatedUser): void {
-    if (isAdmin(user)) return;
+    if (isFullAdmin(user)) return;
     if (dto.is_sponsored === true) {
       throw new ForbiddenException('Only admins can mark an ad as sponsored');
     }
@@ -366,7 +366,8 @@ export class AdsService {
     return paginate(data, total, query.page, query.limit);
   }
 
-  async listPreAppAdsMine(_user: AuthenticatedUser, query: ListPreAppAdsQueryDto): Promise<PaginatedResult<any>> {
+  async listPreAppAdsMine(user: AuthenticatedUser, query: ListPreAppAdsQueryDto): Promise<PaginatedResult<any>> {
+    if (!isFullAdmin(user)) throw new ForbiddenException('Only admins can list pre-app ads');
     const where: any = {
       ...(query.active !== undefined ? { is_active: query.active } : {}),
     };
@@ -383,7 +384,7 @@ export class AdsService {
   }
 
   async createPreAppAd(user: AuthenticatedUser, dto: CreatePreAppAdDto): Promise<any> {
-    if (!isAdmin(user)) throw new ForbiddenException('Only admins can create pre-app ads');
+    if (!isFullAdmin(user)) throw new ForbiddenException('Only admins can create pre-app ads');
     this.assertDateRange(dto.starts_at, dto.ends_at);
     return (this.prisma as any).preAppAd.create({
       data: {
@@ -404,7 +405,7 @@ export class AdsService {
   }
 
   async updatePreAppAd(id: string, user: AuthenticatedUser, dto: UpdatePreAppAdDto): Promise<any> {
-    if (!isAdmin(user)) throw new ForbiddenException('Only admins can update pre-app ads');
+    if (!isFullAdmin(user)) throw new ForbiddenException('Only admins can update pre-app ads');
     const existing = await (this.prisma as any).preAppAd.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Pre-app ad not found');
     this.assertDateRange(dto.starts_at ?? existing.starts_at?.toISOString(), dto.ends_at ?? existing.ends_at?.toISOString());
@@ -428,7 +429,7 @@ export class AdsService {
   }
 
   async removePreAppAd(id: string, user: AuthenticatedUser): Promise<{ success: true }> {
-    if (!isAdmin(user)) throw new ForbiddenException('Only admins can delete pre-app ads');
+    if (!isFullAdmin(user)) throw new ForbiddenException('Only admins can delete pre-app ads');
     const existing = await (this.prisma as any).preAppAd.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Pre-app ad not found');
     await (this.prisma as any).preAppAd.delete({ where: { id } });

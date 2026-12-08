@@ -35,6 +35,12 @@ type RazorpayEntity = {
   order_id?: string;
   payment_id?: string;
   status?: string;
+  amount?: number;
+  currency?: string;
+  reason?: string;
+  respond_by?: number;
+  created_at?: number;
+  updated_at?: number;
   notes?: Record<string, unknown>;
 };
 
@@ -44,6 +50,8 @@ type RazorpayWebhookPayload = {
     payment?: { entity?: RazorpayEntity };
     order?: { entity?: RazorpayEntity };
     refund?: { entity?: RazorpayEntity };
+    dispute?: { entity?: RazorpayEntity };
+    chargeback?: { entity?: RazorpayEntity };
   };
 };
 
@@ -191,6 +199,7 @@ export class RazorpayPaymentGateway implements PaymentGatewayAdapter {
     const paymentEntity = body.payload?.payment?.entity;
     const orderEntity = body.payload?.order?.entity;
     const refundEntity = body.payload?.refund?.entity;
+    const disputeEntity = body.payload?.dispute?.entity ?? body.payload?.chargeback?.entity;
     const reference = paymentEntity?.notes?.reference ?? orderEntity?.notes?.reference;
 
     const payloadPatch: Record<string, unknown> = {
@@ -198,7 +207,7 @@ export class RazorpayPaymentGateway implements PaymentGatewayAdapter {
       razorpay_webhook_at: new Date().toISOString(),
     };
     this.assignIfString(payloadPatch, 'razorpay_order_id', paymentEntity?.order_id ?? orderEntity?.id);
-    this.assignIfString(payloadPatch, 'razorpay_payment_id', paymentEntity?.id ?? refundEntity?.payment_id);
+    this.assignIfString(payloadPatch, 'razorpay_payment_id', paymentEntity?.id ?? refundEntity?.payment_id ?? disputeEntity?.payment_id);
 
     const refundInfo = event.startsWith('refund.') ? {
       providerRefundId: typeof refundEntity?.id === 'string' ? refundEntity.id : undefined,
@@ -206,15 +215,29 @@ export class RazorpayPaymentGateway implements PaymentGatewayAdapter {
       status: (event === 'refund.processed' ? 'processed' : event === 'refund.failed' ? 'failed' : event === 'refund.created' ? 'pending' : 'other') as 'processed' | 'failed' | 'pending' | 'other',
     } : undefined;
 
-    if (!status && !refundInfo) return { status: null, event };
+    const disputeInfo = this.isDisputeEvent(event)
+      ? {
+          providerDisputeId: typeof disputeEntity?.id === 'string' ? disputeEntity.id : undefined,
+          providerPaymentId: typeof disputeEntity?.payment_id === 'string' ? disputeEntity.payment_id : undefined,
+          status: this.disputeStatusForEvent(event, disputeEntity?.status),
+          amount: typeof disputeEntity?.amount === 'number' ? disputeEntity.amount / 100 : undefined,
+          currency: typeof disputeEntity?.currency === 'string' ? disputeEntity.currency : undefined,
+          reason: typeof disputeEntity?.reason === 'string' ? disputeEntity.reason : undefined,
+          evidenceDueAt: typeof disputeEntity?.respond_by === 'number' ? new Date(disputeEntity.respond_by * 1000).toISOString() : undefined,
+          metadata: { provider_event: event, provider_entity: disputeEntity ?? null } as Record<string, unknown>,
+        }
+      : undefined;
+
+    if (!status && !refundInfo && !disputeInfo) return { status: null, event };
 
     return {
-      status: refundInfo ? null : status,
+      status: refundInfo || disputeInfo ? null : status,
       event,
       eventId,
       reference: typeof reference === 'string' ? reference : undefined,
       payloadPatch,
       refund: refundInfo,
+      dispute: disputeInfo,
     };
   }
 
@@ -326,6 +349,23 @@ export class RazorpayPaymentGateway implements PaymentGatewayAdapter {
       throw new ServiceUnavailableException('Invalid Razorpay order response');
     }
     return { ...data, id: data.id };
+  }
+
+  private isDisputeEvent(event: string): boolean {
+    return event.startsWith('payment.dispute.') || event.startsWith('payment.chargeback.') || event.startsWith('dispute.') || event.startsWith('chargeback.');
+  }
+
+  private disputeStatusForEvent(event: string, providerStatus?: string): 'open' | 'needs_evidence' | 'under_review' | 'won' | 'lost' | 'closed' {
+    if (providerStatus === 'won') return 'won';
+    if (providerStatus === 'lost') return 'lost';
+    if (event.endsWith('.won')) return 'won';
+    if (event.endsWith('.lost')) return 'lost';
+    if (event.endsWith('.closed') || event.endsWith('.resolved')) return 'closed';
+    if (event.endsWith('.under_review')) return 'under_review';
+    if (event.endsWith('.action_required') || event.endsWith('.needs_response') || event.endsWith('.evidence_required')) return 'needs_evidence';
+    if (event.endsWith('.created')) return 'open';
+    if (providerStatus === 'open' || providerStatus === 'needs_evidence' || providerStatus === 'under_review') return providerStatus;
+    return 'open';
   }
 
   private statusForEvent(event: string): PaymentStatus | null {

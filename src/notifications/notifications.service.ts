@@ -283,9 +283,8 @@ export class NotificationsService {
         const header = Buffer.from(JSON.stringify({ alg: 'ES256', kid: keyId })).toString('base64url');
         const claims = Buffer.from(JSON.stringify({ iss: teamId, iat: now })).toString('base64url');
         const unsigned = `${header}.${claims}`;
-        const signer = crypto.createSign('SHA256');
-        signer.update(unsigned); signer.end();
-        const sig = signer.sign(privateKey).toString('base64url');
+        // APNs requires JOSE-format ECDSA signatures (raw R||S), not Node's default DER encoding.
+        const sig = crypto.sign(null, Buffer.from(unsigned), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
         this.apnsJwt = { token: `${unsigned}.${sig}`, exp: now + 3500 };
       }
       const prod = String(this.config.get<string>('APNS_PRODUCTION') || 'false') === 'true';

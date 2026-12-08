@@ -7,7 +7,7 @@ function build() {
   const prisma: any = {
     reconciliationMismatch: { findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn(), count: jest.fn(), create: jest.fn() },
     payment: { findUnique: jest.fn() },
-    refund: { count: jest.fn(), create: jest.fn() },
+    refund: { count: jest.fn(), create: jest.fn(), aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }) },
     $transaction: jest.fn((fn: any) => fn(tx)),
   };
   const orders: any = { broadcastOrder: jest.fn() };

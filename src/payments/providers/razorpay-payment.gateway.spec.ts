@@ -65,6 +65,19 @@ describe('RazorpayPaymentGateway', () => {
     expect(event?.status).toBeNull();
   });
 
+  it('normalizes provider dispute webhooks', async () => {
+    const { raw, signature } = signedBody({
+      event: 'payment.dispute.created',
+      payload: {
+        payment: { entity: { id: 'pay_1', notes: { reference: 'PAY-1' } } },
+        dispute: { entity: { id: 'disp_1', payment_id: 'pay_1', amount: 50000, currency: 'INR', reason: 'fraud', respond_by: 1765000000 } },
+      },
+    });
+    const event = await gateway.normalizeWebhook({ rawBody: raw, signature });
+    expect(event?.dispute).toMatchObject({ providerDisputeId: 'disp_1', providerPaymentId: 'pay_1', status: 'open', amount: 500, currency: 'INR', reason: 'fraud' });
+    expect(event?.payloadPatch).toMatchObject({ razorpay_payment_id: 'pay_1' });
+  });
+
   it('rejects an invalid checkout signature', async () => {
     const payment = {
       provider: 'razorpay',

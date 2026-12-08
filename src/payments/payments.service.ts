@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import * as ExcelJS from 'exceljs';
 import {
   type Payment,
+  DisputeStatus,
   PaymentProvider,
   PaymentStatus,
   Prisma,
@@ -250,11 +251,27 @@ export class PaymentsService {
     const payloadHash = createHash('sha256').update(raw).digest('hex');
 
     const adapter = this.gateways.webhook(slug);
-    const event = await adapter.normalizeWebhook!({
-      rawBody: raw,
-      signature,
-      headers,
-    });
+    let event;
+    try {
+      event = await adapter.normalizeWebhook!({
+        rawBody: raw,
+        signature,
+        headers,
+      });
+    } catch (e: any) {
+      await this.prisma.webhookEventLog.create({
+        data: {
+          provider: slug,
+          event_id: `rejected-${payloadHash}`,
+          payload_hash: payloadHash,
+          event_type: 'rejected',
+          status: 'rejected',
+          error: String(e?.message || 'webhook rejected').slice(0, 500),
+          processed_at: new Date(),
+        },
+      }).catch(() => undefined);
+      throw e;
+    }
     const eventId = event?.eventId || payloadHash;
     try {
       await this.prisma.webhookEventLog.create({ data: { provider: slug, event_id: eventId, payload_hash: payloadHash, event_type: event?.event, status: 'received' } });
@@ -289,6 +306,55 @@ export class PaymentsService {
       }
       // No matching refund record - ignore to avoid corrupting payment state.
       await this.prisma.webhookEventLog.update({ where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date() } }).catch(() => undefined);
+      return { received: true };
+    }
+
+    // Provider dispute/chargeback events create or update dispute records when
+    // enabled. They never automatically cancel fulfilled orders or issue refunds.
+    if (event.dispute) {
+      const cfg = await this.prisma.appSetting.findUnique({ where: { key: 'dispute_provider_integration_enabled' } }).catch(() => null);
+      if (cfg?.value === 'false') {
+        await this.prisma.webhookEventLog.update({ where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date(), error: 'provider_disputes_disabled' } }).catch(() => undefined);
+        return { received: true };
+      }
+
+      let payment: Payment | null = null;
+      if (event.reference) payment = await this.prisma.payment.findUnique({ where: { reference: event.reference } });
+      if (!payment && adapter.findWebhookPayment) payment = await adapter.findWebhookPayment(event);
+      if (!payment && event.dispute.providerPaymentId) {
+        payment = await this.prisma.payment.findFirst({ where: { payload: { path: ['razorpay_payment_id'], equals: event.dispute.providerPaymentId } } });
+      }
+      if (!payment) {
+        await this.prisma.webhookEventLog.update({ where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date(), error: 'payment_not_found' } }).catch(() => undefined);
+        return { received: true };
+      }
+
+      const providerDisputeId = event.dispute.providerDisputeId;
+      const existing = providerDisputeId
+        ? await this.prisma.dispute.findFirst({ where: { provider_dispute_id: providerDisputeId, provider: payment.provider } })
+        : null;
+      const disputeStatus = (event.dispute.status ?? 'open') as DisputeStatus;
+      const terminal = ['won', 'lost', 'closed', 'recovered'].includes(disputeStatus);
+      const disputeData = {
+        order_id: payment.order_id,
+        payment_id: payment.id,
+        provider: payment.provider,
+        provider_dispute_id: providerDisputeId,
+        status: disputeStatus,
+        reason: event.dispute.reason ?? existing?.reason ?? null,
+        amount: event.dispute.amount ?? Number(existing?.amount ?? payment.amount ?? 0),
+        currency: event.dispute.currency ?? existing?.currency ?? payment.currency,
+        evidence_due_at: event.dispute.evidenceDueAt ? new Date(event.dispute.evidenceDueAt) : existing?.evidence_due_at ?? null,
+        resolved_at: terminal ? new Date() : existing?.resolved_at ?? null,
+      };
+      const existingMetadata = (existing?.metadata as any || {});
+      const metadata = { ...existingMetadata, provider_event: event.event, provider_dispute: event.dispute.metadata ?? existingMetadata.provider_dispute ?? null, provider_last_webhook_at: new Date().toISOString() } as any;
+      if (existing) {
+        await this.prisma.dispute.update({ where: { id: existing.id }, data: { ...disputeData, metadata } });
+      } else {
+        await this.prisma.dispute.create({ data: { ...disputeData, metadata, opened_by_id: null } });
+      }
+      await this.prisma.webhookEventLog.update({ where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'processed', processed_at: new Date() } }).catch(() => undefined);
       return { received: true };
     }
 
@@ -519,7 +585,7 @@ export class PaymentsService {
       }
     }
     const mismatchCount = await this.prisma.reconciliationMismatch.count({ where: { status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.manual_review, ReconciliationMismatchStatus.suggested] } } });
-    return { ran_at: new Date().toISOString(), actor_id: actorId, mode: 'manual', summary, mismatches_created: created, open_mismatches: mismatchCount };
+    return { ran_at: new Date().toISOString(), actor_id: actorId, mode: source, summary, mismatches_created: created, open_mismatches: mismatchCount };
   }
 
   async adminListMismatches(query: { page: number; limit: number; status?: ReconciliationMismatchStatus }) {
@@ -562,6 +628,8 @@ export class PaymentsService {
       if (m.payment_id) {
         const existingRecorded = await this.prisma.refund.count({ where: { payment_id: m.payment_id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } } });
         if (existingRecorded > 0) return { mismatch_id: id, suggestion: 'resolve_stale', safe_auto_fix: true, recommended_actions: ['resolve_stale'], note: 'Refund record now exists; mismatch is stale and can be resolved safely.' };
+        const existingCounted = await this.prisma.refund.count({ where: { payment_id: m.payment_id, status: { in: [RefundStatus.requested, RefundStatus.approved, RefundStatus.processing, RefundStatus.succeeded, RefundStatus.recorded] } } });
+        if (existingCounted > 0) return { mismatch_id: id, suggestion: 'manual_review', safe_auto_fix: false, recommended_actions: ['inspect_pending_or_processing_refunds', 'avoid_duplicate_refund'], note: 'Pending/approved/processing refunds already reserve refundable amount; auto-creating another recorded refund would risk over-refund.' };
       }
       return { mismatch_id: id, suggestion: 'create_recorded_refund', safe_auto_fix: true, recommended_actions: ['create_recorded_refund', 'sync_payment_status'], note: 'Payment marked refunded but no succeeded/recorded refund record exists. Safe to create a recorded refund record and sync status.' };
     }
@@ -582,23 +650,34 @@ export class PaymentsService {
       if (!payment) throw new NotFoundException('Payment not found');
       const existingRecorded = await this.prisma.refund.count({ where: { payment_id: payment.id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } } });
       if (existingRecorded === 0) {
-        await this.prisma.refund.create({
-          data: {
-            order_id: payment.order_id,
-            payment_id: payment.id,
-            amount: payment.amount,
-            currency: payment.currency,
-            reason: 'Auto-fix reconciliation: refunded_without_refund_record',
-            status: RefundStatus.recorded,
-            mode: 'manual_record',
-            provider: payment.provider,
-            requested_by_id: actorId,
-            processed_by_id: actorId,
-            processed_at: new Date(),
-            metadata: { source: 'reconciliation_auto_fix', mismatch_id: id } as any,
-          },
+        const countedAgg = await this.prisma.refund.aggregate({
+          where: { payment_id: payment.id, status: { in: [RefundStatus.requested, RefundStatus.approved, RefundStatus.processing, RefundStatus.succeeded, RefundStatus.recorded] } },
+          _sum: { amount: true },
         });
-        await this.syncRefundPaymentStatus(payment.id);
+        const counted = Number(countedAgg._sum.amount ?? 0);
+        const paymentAmount = Number(payment.amount);
+        const remaining = Math.max(0, paymentAmount - counted);
+        if (remaining > 0.0001 && counted <= 0.0001) {
+          await this.prisma.refund.create({
+            data: {
+              order_id: payment.order_id,
+              payment_id: payment.id,
+              amount: remaining,
+              currency: payment.currency,
+              reason: 'Auto-fix reconciliation: refunded_without_refund_record',
+              status: RefundStatus.recorded,
+              mode: 'manual_record',
+              provider: payment.provider,
+              requested_by_id: actorId,
+              processed_by_id: actorId,
+              processed_at: new Date(),
+              metadata: { source: 'reconciliation_auto_fix', mismatch_id: id } as any,
+            },
+          });
+          await this.syncRefundPaymentStatus(payment.id);
+        } else {
+          throw new BadRequestException('Cannot auto-fix recorded refund because counted refunds already reserve payment; manual review required');
+        }
       }
       await this.prisma.reconciliationMismatch.update({ where: { id }, data: { status: ReconciliationMismatchStatus.auto_fixed, resolved_by_id: actorId, resolved_at: new Date(), resolution_note: 'Auto-fixed: created recorded refund record and synced payment status.' } });
       return { ok: true, action: 'create_recorded_refund' };
@@ -650,7 +729,7 @@ export class PaymentsService {
     return paginate(data, total, query.page, query.limit);
   }
 
-  async adminReconciliationExport(format: 'csv' | 'json' | 'ai' | 'excel' | 'xlsx' = 'csv') {
+  async adminReconciliationExport(format: 'csv' | 'json' | 'ai' | 'excel' | 'excel_html' | 'xlsx' = 'csv') {
     const rows = await this.prisma.payment.findMany({
       include: { order: { select: { id: true, order_number: true, payment_status: true, status: true } }, refunds: { select: { id: true, amount: true, status: true, mode: true } } },
       orderBy: { created_at: 'desc' },
@@ -666,6 +745,13 @@ export class PaymentsService {
       const lines = ['# Reconciliation Export (AI/tabular)', '', `Generated: ${new Date().toISOString()}`, '', '| ' + header.join(' | ') + ' |', '| ' + header.map(() => '---').join(' | ') + ' |'];
       for (const r of mapped) lines.push('| ' + r.map((v) => String(v ?? '').replace(/\|/g, '\\|')).join(' | ') + ' |');
       return { format: 'ai', filename: `reconciliation-${new Date().toISOString().slice(0, 10)}.md`, content: lines.join('\n') };
+    }
+    if (format === 'excel_html') {
+      const escHtml = (v: any) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      const headCells = header.map((h) => `<th>${escHtml(h)}</th>`).join('');
+      const bodyRows = mapped.map((r) => `<tr>${r.map((v) => `<td>${escHtml(v)}</td>`).join('')}</tr>`).join('\n');
+      const content = `<!DOCTYPE html><html xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>Reconciliation</x:Name><x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]--></head><body><table border="1"><thead><tr>${headCells}</tr></thead><tbody>${bodyRows}</tbody></table></body></html>`;
+      return { format: 'excel_html', filename: `reconciliation-${new Date().toISOString().slice(0, 10)}.xls`, content, contentType: 'application/vnd.ms-excel', note: 'Excel-compatible HTML worksheet; use XLSX export for native Excel workbook.' };
     }
     if (format === 'excel' || format === 'xlsx') {
       const wb = new ExcelJS.Workbook();
