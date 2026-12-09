@@ -126,6 +126,25 @@ export class UploadsController {
     return this.uploads.save(file, { creatorId: userId, visibility });
   }
 
+  @Post('app-release')
+  @ApiOperation({ summary: 'Upload an app release binary (APK/AAB/ZIP, admin use)' })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } }, required: ['file'] } })
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 250 * 1024 * 1024 } }))
+  uploadAppRelease(
+    @UploadedFile() file: Express.Multer.File,
+    @CurrentUser('id') userId?: string,
+    @CurrentUser('role') role?: string,
+  ) {
+    if (role !== 'admin') throw new ForbiddenException('Admin access required');
+    if (!file) throw new BadRequestException('file is required');
+    const allowed =
+      /\.(apk|aab|zip)$/i.test(file.originalname || '') ||
+      ['application/vnd.android.package-archive', 'application/x-authorware-bin', 'application/octet-stream', 'application/zip'].includes(file.mimetype);
+    if (!allowed) throw new BadRequestException('Only APK, AAB, or ZIP release files are allowed');
+    return this.uploads.save(file, { creatorId: userId, visibility: 'private' });
+  }
+
   @Get('assets')
   @ApiOperation({ summary: 'List my media assets' })
   listAssets(

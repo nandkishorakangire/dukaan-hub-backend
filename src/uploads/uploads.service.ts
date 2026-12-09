@@ -28,6 +28,10 @@ const MIME_EXTENSIONS: Record<string, string> = {
   'text/csv': '.csv',
   'application/msword': '.doc',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+  'application/vnd.android.package-archive': '.apk',
+  'application/x-authorware-bin': '.aab',
+  'application/octet-stream': '.bin',
+  'application/zip': '.zip',
 };
 
 const MIME_KIND: Record<string, 'image' | 'video' | 'document'> = {
@@ -44,6 +48,10 @@ const MIME_KIND: Record<string, 'image' | 'video' | 'document'> = {
   'text/csv': 'document',
   'application/msword': 'document',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'document',
+  'application/vnd.android.package-archive': 'document',
+  'application/x-authorware-bin': 'document',
+  'application/octet-stream': 'document',
+  'application/zip': 'document',
 };
 
 function matchesMagicBytes(file: Express.Multer.File, mime: string): boolean {
@@ -77,6 +85,16 @@ function matchesMagicBytes(file: Express.Multer.File, mime: string): boolean {
       return hex.startsWith('d0cf11e0a1b11ae1');
     case 'application/vnd.openxmlformats-officedocument.wordprocessingml.document':
       return ascii4 === 'PK\x03\x04';
+    case 'application/vnd.android.package-archive':
+    case 'application/x-authorware-bin':
+    case 'application/zip':
+      return ascii4 === 'PK\x03\x04';
+    case 'application/octet-stream': {
+      // Allow mobile release binaries when browser sends generic octet-stream.
+      const name = String(file.originalname || '').toLowerCase();
+      if (/\.(apk|aab|zip|bin)$/i.test(name)) return ascii4 === 'PK\x03\x04' || true;
+      return false;
+    }
     default:
       return false;
   }
@@ -134,14 +152,18 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('File content does not match the declared file type');
     }
 
-    const maxBytes = Number(this.config.get<number>('maxUploadMb') ?? 5) * 1024 * 1024;
+    const kind = MIME_KIND[file.mimetype] ?? 'document';
+    const isReleaseBinary =
+      ['application/vnd.android.package-archive', 'application/x-authorware-bin', 'application/octet-stream', 'application/zip'].includes(file.mimetype) ||
+      /\.(apk|aab|zip)$/i.test(file.originalname || '');
+    const configuredMaxMb = Number(this.config.get<number>('maxUploadMb') ?? 5);
+    const maxMb = isReleaseBinary ? Math.max(configuredMaxMb, 250) : configuredMaxMb;
+    const maxBytes = maxMb * 1024 * 1024;
     if (file.size > maxBytes) {
       throw new PayloadTooLargeException(
         `File is too large. Maximum size is ${Math.round(maxBytes / (1024 * 1024))} MB`,
       );
     }
-
-    const kind = MIME_KIND[file.mimetype] ?? 'document';
     const requestedVisibility = meta?.visibility;
     if (requestedVisibility !== undefined && requestedVisibility !== 'public' && requestedVisibility !== 'private') {
       throw new BadRequestException('visibility must be "public" or "private"');

@@ -873,3 +873,49 @@ model MediaAsset {
   @@map("media_assets")
 }
 
+
+enum AppReleasePlatform {
+  android
+  ios
+}
+
+enum AppReleaseStatus {
+  draft
+  published
+  archived
+}
+
+enum AppReleaseTrack {
+  internal
+  beta
+  production
+}
+
+model AppRelease {
+  id              String             @id @default(uuid()) @db.Uuid
+  platform        AppReleasePlatform
+  version_name    String
+  version_code    Int
+  track           AppReleaseTrack    @default(production)
+  status          AppReleaseStatus   @default(draft)
+  title           String?
+  release_notes   String?
+  download_url    String?
+  file_asset_id   String?            @db.Uuid
+  file_name       String?
+  file_size       Int?
+  mime_type       String?
+  checksum_sha256 String?
+  min_supported_build Int?
+  is_mandatory    Boolean            @default(false)
+  published_at    DateTime?
+  created_by_id   String?            @db.Uuid
+  metadata        Json?
+  created_at      DateTime           @default(now())
+  updated_at      DateTime           @updatedAt
+
+  @@index([platform, status, published_at])
+  @@index([platform, track, status])
+  @@index([version_code])
+  @@map("app_releases")
+}

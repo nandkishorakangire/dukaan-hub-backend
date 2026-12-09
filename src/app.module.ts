@@ -21,6 +21,7 @@ import { AuthModule } from './auth/auth.module';
 import { MarketplacesModule } from './marketplaces/marketplaces.module';
 import { CategoriesModule } from './categories/categories.module';
 import { ClientPolicyModule } from './client-policy/client-policy.module';
+import { AppReleasesModule } from './app-releases/app-releases.module';
 import { ChatModule } from './chat/chat.module';
 import { CouponsModule } from './coupons/coupons.module';
 import { SettingsModule } from './settings/settings.module';
