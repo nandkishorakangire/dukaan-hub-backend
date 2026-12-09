@@ -137,6 +137,7 @@ function resolveNodeEnv(): string | undefined {
     MarketplacesModule,
     CategoriesModule,
     ClientPolicyModule,
+    AppReleasesModule,
     ProductsModule,
     OrdersModule,
     PaymentsModule,
