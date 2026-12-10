@@ -118,6 +118,13 @@ export function Icon({ name, size = 18 }: { name: string; size?: number }) {
           <path d="M18 6 6 18M6 6l12 12" />
         </svg>
       );
+    case 'terminal':
+      return (
+        <svg {...common}>
+          <path d="m4 17 6-6-6-6" />
+          <path d="M12 19h8" />
+        </svg>
+      );
     case 'skip':
       return (
         <svg {...common}>

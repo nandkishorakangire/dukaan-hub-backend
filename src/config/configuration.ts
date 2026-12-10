@@ -176,6 +176,13 @@ export interface AppConfig {
     projectPath: string;
     timeoutMs: number;
   };
+  /** Admin-only server shell for /monitor dashboard. Disabled by default. */
+  monitorShell: {
+    enabled: boolean;
+    timeoutMs: number;
+    maxOutputKb: number;
+    allowed: string[];
+  };
   /** HMAC key for short-lived ad tracking tokens included with public ad lists. */
   videoAnalytics: {
     signingSecret: string;
@@ -336,6 +343,12 @@ export default (): AppConfig => ({
       process.env.AUTOMATED_TEST_PROJECT_PATH?.trim() || '../DukaanHub',
     ),
     timeoutMs: Number(process.env.AUTOMATED_TEST_TIMEOUT_MS ?? 180_000),
+  },
+  monitorShell: {
+    enabled: bool(process.env.MONITOR_SHELL_ENABLED),
+    timeoutMs: Number(process.env.MONITOR_SHELL_TIMEOUT_MS ?? 120_000),
+    maxOutputKb: Number(process.env.MONITOR_SHELL_MAX_OUTPUT_KB ?? 256),
+    allowed: csv(process.env.MONITOR_SHELL_ALLOWED_COMMANDS),
   },
   videoAnalytics: {
     signingSecret: process.env.VIDEO_ANALYTICS_SIGNING_SECRET ?? '',

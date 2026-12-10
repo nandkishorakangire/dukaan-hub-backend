@@ -116,6 +116,10 @@ export const envValidationSchema = Joi.object({
   /** Directory of the companion frontend whose Jest suite the monitor tab runs. */
   AUTOMATED_TEST_PROJECT_PATH: Joi.string().allow('').default(''),
   AUTOMATED_TEST_TIMEOUT_MS: Joi.number().min(1000).max(900000).default(180000),
+  MONITOR_SHELL_ENABLED: Joi.boolean().default(false),
+  MONITOR_SHELL_TIMEOUT_MS: Joi.number().min(1000).max(600000).default(120000),
+  MONITOR_SHELL_MAX_OUTPUT_KB: Joi.number().min(16).max(4096).default(256),
+  MONITOR_SHELL_ALLOWED_COMMANDS: Joi.string().allow('').default(''),
   VIDEO_ANALYTICS_SIGNING_SECRET: Joi.string().allow('').default(''),
 
   // Public client policy served by GET /api/v1/client-policy. Empty values mean
