@@ -2,9 +2,10 @@
 
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import DashboardSidebar, { type SidebarItem, type SidebarView } from './DashboardSidebar';
 import { Icon } from './ui';
+import { getAccessToken } from '../lib/monitor-auth';
 
 /** Root dashboard nav — only Monitor and Automated Testing. */
 const ROOT_VIEW: SidebarView = {
@@ -41,12 +42,22 @@ const AUTOMATED_VIEW: SidebarView = {
 
 export default function DashboardShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? '/';
+  const router = useRouter();
   const current = pathname.replace(/^\/monitor/, '').replace(/\/+$/, '') || '/';
   const isAutomated = current === '/automated-testing';
+  const isLogin = current === '/login';
 
   const [view, setView] = useState<'root' | 'secondary'>(isAutomated ? 'secondary' : 'root');
   const [mobileOpen, setMobileOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    const token = getAccessToken();
+    if (!token && !isLogin) { router.replace('/login/'); return; }
+    if (token && isLogin) { router.replace('/'); return; }
+    setReady(true);
+  }, [isLogin, router, pathname]);
 
   useEffect(() => {
     setView(isAutomated ? 'secondary' : 'root');
@@ -82,6 +93,9 @@ export default function DashboardShell({ children }: { children: ReactNode }) {
     if (item.key === 'testing') setView('secondary');
     if (isMobile) setMobileOpen(false);
   };
+
+  if (isLogin) return <>{children}</>;
+  if (!ready) return <div className="shell"><div className="skeleton" /></div>;
 
   return (
     <div className="dashboard-shell">

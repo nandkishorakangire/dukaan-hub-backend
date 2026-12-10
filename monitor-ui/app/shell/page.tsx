@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import MonitorNav from '../components/MonitorNav';
 import { formatClock, Icon, Panel } from '../components/ui';
+import { getAccessToken, monitorFetch } from '../lib/monitor-auth';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? '';
 const API = `${API_BASE}/api/v1`;
@@ -56,17 +57,9 @@ export default function ShellPage() {
   const [loadingEnv, setLoadingEnv] = useState(false);
   const [running, setRunning] = useState(false);
 
-  useEffect(() => {
-    const saved = typeof window !== 'undefined' ? window.localStorage.getItem('monitor_admin_token') : null;
-    if (saved) setToken(saved);
-  }, []);
+  useEffect(() => { const saved = getAccessToken(); if (saved) setToken(saved); }, []);
 
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      if (token) window.localStorage.setItem('monitor_admin_token', token);
-      else window.localStorage.removeItem('monitor_admin_token');
-    }
-  }, [token]);
+  useEffect(() => { if (!token) { const saved = getAccessToken(); if (saved) setToken(saved); } }, [token]);
 
   const headers = useCallback(() => ({
     Authorization: `Bearer ${token}`,
@@ -77,7 +70,7 @@ export default function ShellPage() {
     setLoadingEnv(true);
     setError(null);
     try {
-      const res = await fetch(`${API}/monitor/shell/env`, { headers: headers(), cache: 'no-store' });
+      const res = await monitorFetch('/monitor/shell/env');
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body?.message || `Failed to load shell env (${res.status})`);
       const data = body as ShellEnvResponse;
@@ -98,11 +91,7 @@ export default function ShellPage() {
     setError(null);
     setResult(null);
     try {
-      const res = await fetch(`${API}/monitor/shell/exec`, {
-        method: 'POST',
-        headers: headers(),
-        body: JSON.stringify({ shell, command, cwd: cwd || undefined, timeoutMs }),
-      });
+      const res = await monitorFetch('/monitor/shell/exec', { method: 'POST', body: JSON.stringify({ shell, command, cwd: cwd || undefined, timeoutMs }) });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body?.message || `Command failed (${res.status})`);
       setResult(body as ExecResponse);

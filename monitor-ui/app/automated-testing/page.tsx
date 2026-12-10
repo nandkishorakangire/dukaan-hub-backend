@@ -10,6 +10,7 @@ import {
   StatCard,
   type Tone,
 } from '../components/ui';
+import { monitorFetch } from '../lib/monitor-auth';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? '';
 const API = `${API_BASE}/api/v1`;
@@ -103,7 +104,7 @@ export default function AutomatedTestingPage() {
 
   const load = useCallback(async () => {
     try {
-      const response = await fetch(`${API}/monitor/automated-testing/results`, {
+      const response = await monitorFetch(`/monitor/automated-testing/results`, {
         cache: 'no-store',
       });
       if (!response.ok) throw new Error(`Results endpoint returned ${response.status}`);
@@ -119,7 +120,7 @@ export default function AutomatedTestingPage() {
   const run = useCallback(async () => {
     setActionBusy(true);
     try {
-      const response = await fetch(`${API}/monitor/automated-testing/run`, {
+      const response = await monitorFetch(`/monitor/automated-testing/run`, {
         method: 'POST',
         cache: 'no-store',
       });

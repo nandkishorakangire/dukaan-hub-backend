@@ -120,6 +120,13 @@ export const envValidationSchema = Joi.object({
   MONITOR_SHELL_TIMEOUT_MS: Joi.number().min(1000).max(600000).default(120000),
   MONITOR_SHELL_MAX_OUTPUT_KB: Joi.number().min(16).max(4096).default(256),
   MONITOR_SHELL_ALLOWED_COMMANDS: Joi.string().allow('').default(''),
+  MONITOR_DATABASE_URL: Joi.string().allow('').default('file:./monitor.db'),
+  MONITOR_JWT_SECRET: Joi.string().allow('').default(''),
+  MONITOR_JWT_EXPIRES_IN: Joi.string().default('30m'),
+  MONITOR_REFRESH_EXPIRES_DAYS: Joi.number().min(1).max(30).default(7),
+  MONITOR_BOOTSTRAP_SYSTEM_ADMIN_EMAIL: Joi.string().allow('').default(''),
+  MONITOR_BOOTSTRAP_SYSTEM_ADMIN_PASSWORD: Joi.string().allow('').default(''),
+  MONITOR_BOOTSTRAP_SYSTEM_ADMIN_NAME: Joi.string().allow('').default('System Admin'),
   VIDEO_ANALYTICS_SIGNING_SECRET: Joi.string().allow('').default(''),
 
   // Public client policy served by GET /api/v1/client-policy. Empty values mean

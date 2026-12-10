@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import MonitorNav from '../components/MonitorNav';
+import { monitorFetch } from '../lib/monitor-auth';
 import { formatClock, Icon, Panel } from '../components/ui';
 import EditableConfigEditor from './EditableConfigEditor';
 
@@ -34,7 +35,7 @@ export default function ServerSettingsPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await fetch(`${API}/monitor/settings`, { cache: 'no-store' });
+      const response = await monitorFetch(`/monitor/settings`, { cache: 'no-store' });
       if (!response.ok) throw new Error(`Settings endpoint returned ${response.status}`);
       setData((await response.json()) as SettingsResponse);
       setError(null);

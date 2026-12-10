@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import MonitorNav from '../components/MonitorNav';
+import { monitorFetch } from '../lib/monitor-auth';
 import { formatClock, formatNumber, Icon, MiniBars, Panel, StatCard, type Tone } from '../components/ui';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? '';
@@ -69,7 +70,7 @@ export default function DatabaseMonitorPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${API}/monitor/database`, { cache: 'no-store' });
+      const res = await monitorFetch(`/monitor/database`, { cache: 'no-store' });
       if (!res.ok) throw new Error(`Database endpoint returned ${res.status}`);
       setDb((await res.json()) as DatabaseStatusResponse);
       setError(null);

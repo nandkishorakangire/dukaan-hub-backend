@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import MonitorNav from '../components/MonitorNav';
+import { monitorFetch } from '../lib/monitor-auth';
 import { Icon, Panel } from '../components/ui';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? '';
@@ -26,7 +27,7 @@ export default function ApiRoutesPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await fetch(`${API}/monitor/utilities/routes`, { cache: 'no-store' });
+      const response = await monitorFetch(`/monitor/utilities/routes`, { cache: 'no-store' });
       if (!response.ok) throw new Error(`Routes endpoint returned ${response.status}`);
       setRoutes((await response.json()) as ApiRoute[]);
       setError(null);

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import MonitorNav from '../components/MonitorNav';
+import { monitorFetch } from '../lib/monitor-auth';
 import { formatBytes, formatClock, Icon, Panel } from '../components/ui';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? '';
@@ -78,7 +79,7 @@ export default function ServerUtilitiesPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await fetch(`${API}/monitor/utilities/health`, { cache: 'no-store' });
+      const response = await monitorFetch(`/monitor/utilities/health`, { cache: 'no-store' });
       if (!response.ok) throw new Error(`Health endpoint returned ${response.status}`);
       setData((await response.json()) as UtilityHealthResponse);
       setError(null);

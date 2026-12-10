@@ -3,9 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import MonitorNav from './components/MonitorNav';
 import { Donut, formatClock, formatNumber, Icon, MiniBars, Panel, Sparkline, StatCard, type Tone } from './components/ui';
-
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? '';
-const API = `${API_BASE}/api/v1`;
+import { monitorFetch, API, API_BASE } from './lib/monitor-auth';
 const REFRESH_INTERVAL_MS = 5000;
 
 interface RecentRequest {
@@ -168,9 +166,9 @@ export default function MonitorPage() {
     setRefreshing(true);
     try {
       const [statusRes, healthRes, dbRes, metricsRes] = await Promise.all([
-        fetch(`${API}/monitor/status`, { cache: 'no-store' }),
-        fetch(`${API}/monitor/health`, { cache: 'no-store' }),
-        fetch(`${API}/monitor/database`, { cache: 'no-store' }),
+        monitorFetch(`/monitor/status`),
+        monitorFetch(`/monitor/health`),
+        monitorFetch(`/monitor/database`),
         fetch(`${API_BASE}/metrics`, { cache: 'no-store' }),
       ]);
 

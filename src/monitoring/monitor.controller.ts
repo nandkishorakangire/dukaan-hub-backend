@@ -1,10 +1,16 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import { Public } from '../common/decorators/public.decorator';
+import { MonitorAuthGuard } from '../monitor-auth/monitor-auth.guard';
 import { StorageService } from '../storage/storage.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestStatsService } from './request-stats.service';
 
+@ApiTags('monitor')
+@ApiBearerAuth()
+@Public() // bypass main app JWT guard; MonitorAuthGuard enforces monitor auth
+@UseGuards(MonitorAuthGuard)
 @Controller('monitor')
 export class MonitorController {
   constructor(
@@ -14,7 +20,6 @@ export class MonitorController {
     private readonly config: ConfigService,
   ) {}
 
-  @Public()
   @Get('status')
   async status() {
     let database: 'up' | 'down' = 'down';
@@ -44,7 +49,6 @@ export class MonitorController {
     };
   }
 
-  @Public()
   @Get('health')
   async healthCheck() {
     try {
@@ -55,7 +59,6 @@ export class MonitorController {
     }
   }
 
-  @Public()
   @Get('database')
   async databaseStatus() {
     const started = Date.now();
@@ -166,7 +169,6 @@ export class MonitorController {
     };
   }
 
-  @Public()
   @Get('storage')
   async storageStatus() {
     const storage = this.storage.getStatusReport();

@@ -15,6 +15,11 @@ coverage/
 /private/
 /files/
 
+# Monitor auth local DB
+monitor.db
+monitor.db-journal
+*.db-journal
+
 # Next.js dashboard build artifacts (source lives in monitor-ui/)
 monitor-ui/.next/
 monitor-ui/out/
@@ -27,3 +32,5 @@ npm-debug.log*
 .vscode/
 .history/
 .lh/
+
+.vercel

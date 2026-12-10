@@ -14,6 +14,7 @@ import { AnalyticsModule } from './analytics/analytics.module';
 import { AutomatedTestingModule } from './automated-testing/automated-testing.module';
 import { MonitoringModule } from './monitoring/monitoring.module';
 import { MonitorToolsModule } from './monitor-tools/monitor-tools.module';
+import { MonitorAuthModule } from './monitor-auth/monitor-auth.module';
 import { RequestStatsMiddleware } from './monitoring/request-stats.middleware';
 import { AddressesModule } from './addresses/addresses.module';
 import { AppController } from './app.controller';
@@ -129,6 +130,7 @@ function resolveNodeEnv(): string | undefined {
     PrismaModule,
     MonitoringModule,
     AutomatedTestingModule,
+    MonitorAuthModule,
     MonitorToolsModule,
     NotificationsModule,
     AuthModule,

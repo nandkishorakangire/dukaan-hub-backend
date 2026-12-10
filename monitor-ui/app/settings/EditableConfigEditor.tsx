@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { monitorFetch } from '../lib/monitor-auth';
 
 interface EditableItem {
   key: string;
@@ -23,17 +24,12 @@ export default function EditableConfigEditor({ api }: { api: string }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const headers = () => ({
-    Authorization: `Bearer ${token}`,
-    'Content-Type': 'application/json',
-  });
-
   async function load() {
     setBusy(true);
     setError(null);
     setMessage(null);
     try {
-      const response = await fetch(`${api}/monitor/settings/editable`, { headers: headers(), cache: 'no-store' });
+      const response = await monitorFetch('/monitor/settings/editable');
       if (!response.ok) throw new Error(`Unable to load editable settings (${response.status})`);
       const data = (await response.json()) as EditableResponse;
       setItems(data.items ?? []);
@@ -54,9 +50,8 @@ export default function EditableConfigEditor({ api }: { api: string }) {
     setError(null);
     setMessage(null);
     try {
-      const response = await fetch(`${api}/monitor/settings/editable`, {
+      const response = await monitorFetch('/monitor/settings/editable', {
         method: 'PATCH',
-        headers: headers(),
         body: JSON.stringify({ key: key.trim(), value }),
       });
       if (!response.ok) {
@@ -80,16 +75,8 @@ export default function EditableConfigEditor({ api }: { api: string }) {
         Admin-only allowlisted non-secret keys. Secrets remain environment/production-secret-manager only.
       </p>
       <div style={{ display: 'grid', gap: 10, maxWidth: 760 }}>
-        <input
-          type="password"
-          value={token}
-          onChange={(event) => setToken(event.target.value)}
-          placeholder="Admin bearer token"
-          autoComplete="off"
-          aria-label="Admin bearer token"
-        />
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" className="ghost-btn" onClick={() => void load()} disabled={busy || !token}>
+          <button type="button" className="ghost-btn" onClick={() => void load()} disabled={busy}>
             Load editable keys
           </button>
         </div>
@@ -122,7 +109,7 @@ export default function EditableConfigEditor({ api }: { api: string }) {
           aria-label="Editable setting value"
           rows={3}
         />
-        <button type="button" onClick={() => void save()} disabled={busy || !token || !key.trim()}>
+        <button type="button" onClick={() => void save()} disabled={busy || !key.trim()}>
           Save audited change
         </button>
       </div>

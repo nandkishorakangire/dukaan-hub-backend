@@ -183,6 +183,16 @@ export interface AppConfig {
     maxOutputKb: number;
     allowed: string[];
   };
+  /** Separate monitor auth DB + auth settings. */
+  monitorAuth: {
+    databaseUrl: string;
+    jwtSecret: string;
+    jwtExpiresIn: string;
+    refreshExpiresDays: number;
+    bootstrapSystemAdminEmail: string;
+    bootstrapSystemAdminPassword: string;
+    bootstrapSystemAdminName: string;
+  };
   /** HMAC key for short-lived ad tracking tokens included with public ad lists. */
   videoAnalytics: {
     signingSecret: string;
@@ -349,6 +359,15 @@ export default (): AppConfig => ({
     timeoutMs: Number(process.env.MONITOR_SHELL_TIMEOUT_MS ?? 120_000),
     maxOutputKb: Number(process.env.MONITOR_SHELL_MAX_OUTPUT_KB ?? 256),
     allowed: csv(process.env.MONITOR_SHELL_ALLOWED_COMMANDS),
+  },
+  monitorAuth: {
+    databaseUrl: process.env.MONITOR_DATABASE_URL ?? 'file:./monitor.db',
+    jwtSecret: process.env.MONITOR_JWT_SECRET ?? process.env.JWT_ACCESS_SECRET ?? 'change-me-monitor-jwt',
+    jwtExpiresIn: process.env.MONITOR_JWT_EXPIRES_IN ?? '30m',
+    refreshExpiresDays: Number(process.env.MONITOR_REFRESH_EXPIRES_DAYS ?? 7),
+    bootstrapSystemAdminEmail: process.env.MONITOR_BOOTSTRAP_SYSTEM_ADMIN_EMAIL ?? '',
+    bootstrapSystemAdminPassword: process.env.MONITOR_BOOTSTRAP_SYSTEM_ADMIN_PASSWORD ?? '',
+    bootstrapSystemAdminName: process.env.MONITOR_BOOTSTRAP_SYSTEM_ADMIN_NAME ?? 'System Admin',
   },
   videoAnalytics: {
     signingSecret: process.env.VIDEO_ANALYTICS_SIGNING_SECRET ?? '',
