@@ -5,6 +5,7 @@ import { PaginationQueryDto } from '../../common/dto/pagination.dto';
 export enum AppReleasePlatformDto {
   android = 'android',
   ios = 'ios',
+  web = 'web',
 }
 
 export enum AppReleaseStatusDto {
@@ -43,18 +44,26 @@ export class PublicLatestReleaseQueryDto {
   track?: AppReleaseTrackDto;
 }
 
-export class CreateAppReleaseDto {
-  @IsEnum(AppReleasePlatformDto)
-  platform!: AppReleasePlatformDto;
+export enum AppReleaseIntentDto {
+  submit = 'submit',
+  draft = 'draft',
+}
 
+export class CreateAppReleaseDto {
+  @IsOptional()
+  @IsEnum(AppReleasePlatformDto)
+  platform?: AppReleasePlatformDto;
+
+  @IsOptional()
   @IsString()
   @MaxLength(64)
-  version_name!: string;
+  version_name?: string;
 
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(0)
-  version_code!: number;
+  version_code?: number;
 
   @IsOptional()
   @IsEnum(AppReleaseTrackDto)
@@ -119,6 +128,10 @@ export class CreateAppReleaseDto {
   @Transform(({ value }) => value === true || value === 'true')
   @IsBoolean()
   publish?: boolean;
+
+  @IsOptional()
+  @IsEnum(AppReleaseIntentDto)
+  intent?: AppReleaseIntentDto;
 }
 
 export class UpdateAppReleaseDto {
@@ -191,4 +204,13 @@ export class UpdateAppReleaseDto {
   @Transform(({ value }) => value === true || value === 'true')
   @IsBoolean()
   is_mandatory?: boolean;
+
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  publish?: boolean;
+
+  @IsOptional()
+  @IsEnum(AppReleaseIntentDto)
+  intent?: AppReleaseIntentDto;
 }

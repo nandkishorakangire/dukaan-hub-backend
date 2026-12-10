@@ -1,5 +1,6 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { Public } from '../common/decorators/public.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -8,6 +9,8 @@ import { Role } from '@prisma/client';
 import type { AuthenticatedUser } from '../common/types/authenticated-user';
 import { AppReleasesService } from './app-releases.service';
 import { CreateAppReleaseDto, ListAppReleasesQueryDto, PublicLatestReleaseQueryDto, UpdateAppReleaseDto } from './dto/app-release.dto';
+
+const APP_RELEASE_UPLOAD_LIMIT = { limits: { fileSize: 250 * 1024 * 1024 } };
 
 @ApiTags('app-releases')
 @Controller()
@@ -56,16 +59,80 @@ export class AdminAppReleasesController {
     return this.service.listAdmin(query, user, req);
   }
 
+  @Get('next-version')
+  @ApiOperation({ summary: 'Get next eligible app release version (admin)' })
+  nextVersion(@Query('platform') platform: string, @Query('track') track: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.nextVersion(user, { platform, track } as any);
+  }
+
   @Post()
-  @ApiOperation({ summary: 'Create app release (admin)' })
-  create(@Body() dto: CreateAppReleaseDto, @CurrentUser() user: AuthenticatedUser, @Req() req: Request) {
-    return this.service.create(dto, user, req);
+  @ApiOperation({ summary: 'Create app release (admin). Supports multipart form + file for atomic submit or draft save.' })
+  @ApiConsumes('multipart/form-data', 'application/json')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', format: 'binary' },
+        platform: { type: 'string', enum: ['android', 'ios'] },
+        version_name: { type: 'string' },
+        version_code: { type: 'integer' },
+        track: { type: 'string', enum: ['internal', 'beta', 'production'] },
+        status: { type: 'string', enum: ['draft', 'published', 'archived'] },
+        title: { type: 'string' },
+        release_notes: { type: 'string' },
+        download_url: { type: 'string' },
+        file_asset_id: { type: 'string' },
+        checksum_sha256: { type: 'string' },
+        min_supported_build: { type: 'integer' },
+        is_mandatory: { type: 'boolean' },
+        publish: { type: 'boolean' },
+        intent: { type: 'string', enum: ['submit', 'draft'] },
+      },
+    },
+  })
+  @UseInterceptors(FileInterceptor('file', APP_RELEASE_UPLOAD_LIMIT))
+  create(
+    @Body() dto: CreateAppReleaseDto,
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
+  ) {
+    return this.service.create(dto, user, req, file);
   }
 
   @Patch(':id')
-  @ApiOperation({ summary: 'Update app release (admin)' })
-  update(@Param('id') id: string, @Body() dto: UpdateAppReleaseDto, @CurrentUser() user: AuthenticatedUser, @Req() req: Request) {
-    return this.service.update(id, dto, user, req);
+  @ApiOperation({ summary: 'Update app release (admin). Supports multipart form + file for atomic submit or draft save.' })
+  @ApiConsumes('multipart/form-data', 'application/json')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', format: 'binary' },
+        version_name: { type: 'string' },
+        version_code: { type: 'integer' },
+        track: { type: 'string', enum: ['internal', 'beta', 'production'] },
+        status: { type: 'string', enum: ['draft', 'published', 'archived'] },
+        title: { type: 'string' },
+        release_notes: { type: 'string' },
+        download_url: { type: 'string' },
+        file_asset_id: { type: 'string' },
+        checksum_sha256: { type: 'string' },
+        min_supported_build: { type: 'integer' },
+        is_mandatory: { type: 'boolean' },
+        publish: { type: 'boolean' },
+        intent: { type: 'string', enum: ['submit', 'draft'] },
+      },
+    },
+  })
+  @UseInterceptors(FileInterceptor('file', APP_RELEASE_UPLOAD_LIMIT))
+  update(
+    @Param('id') id: string,
+    @Body() dto: UpdateAppReleaseDto,
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
+  ) {
+    return this.service.update(id, dto, user, req, file);
   }
 
   @Post(':id/publish')
@@ -78,6 +145,12 @@ export class AdminAppReleasesController {
   @ApiOperation({ summary: 'Archive app release (admin)' })
   archive(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser, @Req() req: Request) {
     return this.service.archive(id, user, req);
+  }
+
+  @Get(':id/download')
+  @ApiOperation({ summary: 'Download app release build (admin, includes drafts)' })
+  download(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser, @Req() req: Request, @Res() res: Response) {
+    return this.service.downloadAdmin(id, user, req, res);
   }
 
   @Delete(':id')
