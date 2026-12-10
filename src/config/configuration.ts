@@ -193,6 +193,24 @@ export interface AppConfig {
     bootstrapSystemAdminPassword: string;
     bootstrapSystemAdminName: string;
   };
+  /** Separate admin-personal DB (future-use personal vault/profile data unrelated to DukaanHub app data). */
+  adminPersonal: {
+    databaseUrl: string; // primary (backward compat)
+    primaryDatabaseUrl: string;
+    replicaDatabaseUrl: string;
+    replicaEnabled: boolean;
+    syncIntervalMinutes: number; // fallback interval (0 disables)
+    syncDailyEnabled: boolean;
+    syncDailyHour: number;
+    syncDailyMinute: number;
+    syncWatcherIntervalSeconds: number;
+    syncMaxRetries: number;
+    syncRetryDelayMs: number;
+    syncManualRateLimitPerMinute: number;
+    useDbGateway: boolean;
+    dbGatewayUrl: string;
+    dbGatewayToken: string;
+  };
   /** HMAC key for short-lived ad tracking tokens included with public ad lists. */
   videoAnalytics: {
     signingSecret: string;
@@ -368,6 +386,23 @@ export default (): AppConfig => ({
     bootstrapSystemAdminEmail: process.env.MONITOR_BOOTSTRAP_SYSTEM_ADMIN_EMAIL ?? '',
     bootstrapSystemAdminPassword: process.env.MONITOR_BOOTSTRAP_SYSTEM_ADMIN_PASSWORD ?? '',
     bootstrapSystemAdminName: process.env.MONITOR_BOOTSTRAP_SYSTEM_ADMIN_NAME ?? 'System Admin',
+  },
+  adminPersonal: {
+    databaseUrl: process.env.ADMIN_PERSONAL_DATABASE_URL ?? 'file:./admin-personal.db',
+    primaryDatabaseUrl: process.env.ADMIN_PERSONAL_PRIMARY_DATABASE_URL ?? process.env.ADMIN_PERSONAL_DATABASE_URL ?? 'file:./admin-personal.db',
+    replicaDatabaseUrl: process.env.ADMIN_PERSONAL_REPLICA_DATABASE_URL ?? '',
+    replicaEnabled: bool(process.env.ADMIN_PERSONAL_REPLICA_ENABLED),
+    syncIntervalMinutes: Number(process.env.ADMIN_PERSONAL_SYNC_INTERVAL_MINUTES ?? 1440),
+    syncDailyEnabled: process.env.ADMIN_PERSONAL_SYNC_DAILY_ENABLED ? bool(process.env.ADMIN_PERSONAL_SYNC_DAILY_ENABLED) : true,
+    syncDailyHour: Number(process.env.ADMIN_PERSONAL_SYNC_DAILY_HOUR ?? 0),
+    syncDailyMinute: Number(process.env.ADMIN_PERSONAL_SYNC_DAILY_MINUTE ?? 0),
+    syncWatcherIntervalSeconds: Number(process.env.ADMIN_PERSONAL_SYNC_WATCHER_INTERVAL_SECONDS ?? 0),
+    syncMaxRetries: Number(process.env.ADMIN_PERSONAL_SYNC_MAX_RETRIES ?? 2),
+    syncRetryDelayMs: Number(process.env.ADMIN_PERSONAL_SYNC_RETRY_DELAY_MS ?? 5000),
+    syncManualRateLimitPerMinute: Number(process.env.ADMIN_PERSONAL_SYNC_MANUAL_RATE_LIMIT_PER_MINUTE ?? 6),
+    useDbGateway: bool(process.env.ADMIN_PERSONAL_USE_DB_GATEWAY),
+    dbGatewayUrl: process.env.DB_GATEWAY_URL ?? '',
+    dbGatewayToken: process.env.DB_GATEWAY_TOKEN ?? '',
   },
   videoAnalytics: {
     signingSecret: process.env.VIDEO_ANALYTICS_SIGNING_SECRET ?? '',

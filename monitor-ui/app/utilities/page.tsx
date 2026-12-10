@@ -5,8 +5,6 @@ import MonitorNav from '../components/MonitorNav';
 import { monitorFetch } from '../lib/monitor-auth';
 import { formatBytes, formatClock, Icon, Panel } from '../components/ui';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? '';
-const API = `${API_BASE}/api/v1`;
 
 interface HealthCheck {
   name: string;

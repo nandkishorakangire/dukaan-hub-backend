@@ -4,6 +4,7 @@ import { Icon } from './ui';
 const TABS = [
   { key: 'overview', label: 'Overview', href: '/', icon: 'activity' },
   { key: 'database', label: 'Database', href: '/database/', icon: 'database' },
+  { key: 'jobs', label: 'Jobs', href: '/jobs/', icon: 'pulse' },
   { key: 'settings', label: 'Server Settings', href: '/settings/', icon: 'server' },
   { key: 'utilities', label: 'Utilities', href: '/utilities/', icon: 'pulse' },
   { key: 'shell', label: 'Shell', href: '/shell/', icon: 'terminal' },

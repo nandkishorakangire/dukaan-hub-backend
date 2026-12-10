@@ -15,8 +15,7 @@ interface EditableResponse {
   allowlistPrefixes?: string[];
 }
 
-export default function EditableConfigEditor({ api }: { api: string }) {
-  const [token, setToken] = useState('');
+export default function EditableConfigEditor() {
   const [items, setItems] = useState<EditableItem[]>([]);
   const [key, setKey] = useState('');
   const [value, setValue] = useState('');

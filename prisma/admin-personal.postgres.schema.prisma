@@ -1,0 +1,42 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../node_modules/.prisma/admin-personal-postgres-client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("ADMIN_PERSONAL_DATABASE_URL")
+}
+
+// Separate DB for monitor-admin personal data (unrelated to DukaanHub app data).
+// Postgres variant for multi-instance/shared deployments.
+
+model AdminPersonalProfile {
+  id               String   @id @default(uuid())
+  monitor_user_id  String   @unique
+  display_name     String?
+  bio              String?
+  timezone         String?
+  avatar_url       String?
+  preferences_json String?  // JSON string for flexible future personal settings
+  created_at       DateTime @default(now())
+  updated_at       DateTime @updatedAt
+  notes            AdminPersonalNote[]
+
+  @@map("admin_personal_profiles")
+}
+
+model AdminPersonalNote {
+  id               String   @id @default(uuid())
+  monitor_user_id  String
+  profile_id       String?
+  title            String
+  content          String?
+  is_pinned        Boolean  @default(false)
+  created_at       DateTime @default(now())
+  updated_at       DateTime @updatedAt
+  profile          AdminPersonalProfile? @relation(fields: [profile_id], references: [id], onDelete: SetNull)
+
+  @@index([monitor_user_id])
+  @@map("admin_personal_notes")
+}

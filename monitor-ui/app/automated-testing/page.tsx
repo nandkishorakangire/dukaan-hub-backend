@@ -12,8 +12,6 @@ import {
 } from '../components/ui';
 import { monitorFetch } from '../lib/monitor-auth';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? '';
-const API = `${API_BASE}/api/v1`;
 const POLL_INTERVAL_MS = 2000;
 
 type TestRunState = 'idle' | 'running' | 'passed' | 'failed' | 'error';

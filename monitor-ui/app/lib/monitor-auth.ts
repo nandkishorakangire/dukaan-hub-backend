@@ -31,6 +31,11 @@ export async function monitorFetch(path: string, init: RequestInit = {}) {
       headers2.set('Authorization', `Bearer ${getAccessToken()}`);
       if (!headers2.has('Content-Type') && init.body) headers2.set('Content-Type', 'application/json');
       res = await fetch(`${API}${path}`, { ...init, headers: headers2, cache: 'no-store' });
+    } else {
+      clearSession();
+      if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
+        window.location.replace('/monitor/login/');
+      }
     }
   }
   return res;

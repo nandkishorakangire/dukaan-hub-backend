@@ -15,6 +15,9 @@ import { AutomatedTestingModule } from './automated-testing/automated-testing.mo
 import { MonitoringModule } from './monitoring/monitoring.module';
 import { MonitorToolsModule } from './monitor-tools/monitor-tools.module';
 import { MonitorAuthModule } from './monitor-auth/monitor-auth.module';
+import { AdminPersonalModule } from './admin-personal/admin-personal.module';
+import { JobsModule } from './jobs/jobs.module';
+import { DbGatewayModule } from './db-gateway/db-gateway.module';
 import { RequestStatsMiddleware } from './monitoring/request-stats.middleware';
 import { AddressesModule } from './addresses/addresses.module';
 import { AppController } from './app.controller';
@@ -131,6 +134,9 @@ function resolveNodeEnv(): string | undefined {
     MonitoringModule,
     AutomatedTestingModule,
     MonitorAuthModule,
+    JobsModule,
+    DbGatewayModule,
+    AdminPersonalModule,
     MonitorToolsModule,
     NotificationsModule,
     AuthModule,

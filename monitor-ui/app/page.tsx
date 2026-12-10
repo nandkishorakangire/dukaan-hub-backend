@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import MonitorNav from './components/MonitorNav';
 import { Donut, formatClock, formatNumber, Icon, MiniBars, Panel, Sparkline, StatCard, type Tone } from './components/ui';
-import { monitorFetch, API, API_BASE } from './lib/monitor-auth';
+import { monitorFetch, API_BASE } from './lib/monitor-auth';
 const REFRESH_INTERVAL_MS = 5000;
 
 interface RecentRequest {

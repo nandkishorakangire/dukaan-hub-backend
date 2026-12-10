@@ -4,17 +4,86 @@ import { PrismaClient } from '@prisma/client';
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PrismaService.name);
+  private connecting: Promise<void> | null = null;
 
   constructor() {
     super({
       log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
     });
+
+    // Conservative global retry: safe reads always retry on transient connection errors.
+    // Writes retry ONLY when explicitly marked idempotent (safe opt-in) to avoid duplicate side effects.
+    (this as any).$use?.(async (params: any, next: any) => {
+      const readActions = new Set(['findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'findMany', 'count', 'aggregate', 'groupBy', 'queryRaw', 'aggregateRaw', 'findRaw']);
+      const writeActions = new Set(['create', 'update', 'upsert', 'delete', 'createMany', 'updateMany', 'deleteMany', 'executeRaw']);
+      const action = String(params?.action);
+      const isRead = readActions.has(action);
+      const isWrite = writeActions.has(action);
+      const idempotentWrite = isWrite && !!(params?.args as any)?.__idempotentRetry;
+      if ((params?.args as any)?.__idempotentRetry) {
+        try { delete (params.args as any).__idempotentRetry; } catch {}
+      }
+      const maxAttempts = isRead ? 2 : (idempotentWrite ? 2 : 1);
+      let lastErr: any;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          return await next(params);
+        } catch (e: any) {
+          lastErr = e;
+          const canRetry = (isRead || idempotentWrite) && this.isTransientConnectionError(e) && attempt < maxAttempts;
+          if (!canRetry) throw e;
+          this.logger.warn(`Transient DB ${isRead ? 'read' : 'idempotent-write'} error (${params?.model || 'raw'}.${action}), retry ${attempt}/${maxAttempts}`);
+          // Reconnect only for real connectivity drops; do not amplify pool exhaustion.
+          await this.connectWithRetry(1).catch(() => undefined);
+          await new Promise((r) => setTimeout(r, 300 * attempt));
+        }
+      }
+      throw lastErr;
+    });
+  }
+
+  private isTransientConnectionError(e: any) {
+    const msg = String(e?.message || e || '').toLowerCase();
+    const code = String(e?.code || '');
+
+    // Pool exhaustion/timeouts (P2024) should NOT be retried aggressively - that amplifies load.
+    if (code === 'P2024' || msg.includes('connection pool') || msg.includes('pool timeout') || msg.includes('timed out fetching a new connection')) {
+      return false;
+    }
+
+    // Retry only real connectivity failures where a reconnect/read retry is safe.
+    return ['P1001', 'P1002', 'P1008', 'P1017'].includes(code)
+      || msg.includes("can't reach database server")
+      || msg.includes('server closed the connection')
+      || msg.includes('terminating connection')
+      || msg.includes('econnreset')
+      || msg.includes('etimedout')
+      || msg.includes('connection refused');
+  }
+
+  async connectWithRetry(maxAttempts = 5): Promise<void> {
+    if (this.connecting) return this.connecting;
+    this.connecting = (async () => {
+      let lastErr: any;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          await this.$connect();
+          this.logger.log('Connected to PostgreSQL');
+          return;
+        } catch (e: any) {
+          lastErr = e;
+          this.logger.warn(`Database connection attempt ${attempt}/${maxAttempts} failed: ${e?.message || e}`);
+          if (attempt < maxAttempts) await new Promise((r) => setTimeout(r, Math.min(1000 * attempt, 5000)));
+        }
+      }
+      throw lastErr;
+    })().finally(() => { this.connecting = null; });
+    return this.connecting;
   }
 
   async onModuleInit(): Promise<void> {
     try {
-      await this.$connect();
-      this.logger.log('Connected to PostgreSQL');
+      await this.connectWithRetry(5);
     } catch (error) {
       // Keep the process alive so health checks and tooling still work while the
       // database is being provisioned. Individual queries will surface the error.

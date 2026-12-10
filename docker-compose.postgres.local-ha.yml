@@ -1,0 +1,128 @@
+# Local PostgreSQL stack with strong production-like mechanisms:
+# - primary + streaming replica
+# - WAL archiving
+# - scheduled logical dumps (pg_dump)
+# - scheduled physical base backups (pg_basebackup)
+# - manual failover/promote scripts
+#
+# Usage:
+#   cp .env.postgres.local.example .env.postgres.local
+#   docker compose -f docker-compose.postgres.local-ha.yml --env-file .env.postgres.local up -d
+#
+# Notes:
+# - This is a strong local/dev HA setup. True managed-Postgres-grade HA also needs
+#   multi-host placement, automated failover orchestration, monitoring/alerting,
+#   backup encryption/offsite storage, and tested disaster-recovery runbooks.
+
+name: dukaanhub-postgres-local-ha
+
+services:
+  postgres-primary:
+    image: postgres:16
+    container_name: dukaanhub-postgres-primary
+    restart: unless-stopped
+    env_file:
+      - .env.postgres.local
+    environment:
+      POSTGRES_USER: ${POSTGRES_SUPERUSER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:-change-me-superuser-password}
+      POSTGRES_DB: postgres
+      APP_DB: ${POSTGRES_APP_DB:-dukaanhub}
+      APP_USER: ${POSTGRES_APP_USER:-dukaanhub}
+      APP_PASSWORD: ${POSTGRES_APP_PASSWORD:-change-me-app-password}
+      MONITOR_DB: ${POSTGRES_MONITOR_DB:-dukaanhub_monitor}
+      REPLICATION_USER: ${POSTGRES_REPLICATION_USER:-replicator}
+      REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD:-change-me-replication-password}
+    ports:
+      - "${POSTGRES_PRIMARY_PORT:-5432}:5432"
+    volumes:
+      - postgres_primary_data:/var/lib/postgresql/data
+      - postgres_wal_archive:/var/lib/postgresql/wal-archive
+      - ./scripts/postgres/primary-init:/docker-entrypoint-initdb.d:ro
+    command:
+      - bash
+      - -c
+      - |
+        mkdir -p /var/lib/postgresql/wal-archive
+        chown postgres:postgres /var/lib/postgresql/wal-archive || true
+        exec docker-entrypoint.sh postgres \
+          -c wal_level=replica \
+          -c archive_mode=on \
+          -c archive_command='test ! -f /var/lib/postgresql/wal-archive/%f && cp %p /var/lib/postgresql/wal-archive/%f' \
+          -c restore_command='cp /var/lib/postgresql/wal-archive/%f %p' \
+          -c max_wal_senders=10 \
+          -c max_replication_slots=10 \
+          -c wal_keep_size=256MB \
+          -c hot_standby=on \
+          -c listen_addresses='*' \
+          -c hba_file=/var/lib/postgresql/data/pg_hba.conf
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_SUPERUSER:-postgres} -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  postgres-replica:
+    image: postgres:16
+    container_name: dukaanhub-postgres-replica
+    restart: unless-stopped
+    env_file:
+      - .env.postgres.local
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+    environment:
+      POSTGRES_USER: ${POSTGRES_SUPERUSER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:-change-me-superuser-password}
+      REPLICATION_USER: ${POSTGRES_REPLICATION_USER:-replicator}
+      REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD:-change-me-replication-password}
+      PRIMARY_HOST: postgres-primary
+      PRIMARY_PORT: 5432
+      REPLICATION_SLOT: replica_slot_1
+    ports:
+      - "${POSTGRES_REPLICA_PORT:-5433}:5432"
+    volumes:
+      - postgres_replica_data:/var/lib/postgresql/data
+      - postgres_wal_archive:/var/lib/postgresql/wal-archive:ro
+      - ./scripts/postgres/replica:/opt/replica:ro
+    entrypoint: ["/bin/bash", "/opt/replica/entrypoint.sh"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_SUPERUSER:-postgres} -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  postgres-backup:
+    image: postgres:16
+    container_name: dukaanhub-postgres-backup
+    restart: unless-stopped
+    env_file:
+      - .env.postgres.local
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: postgres-primary
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_SUPERUSER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:-change-me-superuser-password}
+      POSTGRES_DB: ${POSTGRES_APP_DB:-dukaanhub}
+      POSTGRES_MONITOR_DB: ${POSTGRES_MONITOR_DB:-dukaanhub_monitor}
+      DUMP_INTERVAL_SECONDS: ${POSTGRES_DUMP_INTERVAL_SECONDS:-86400}
+      BASEBACKUP_INTERVAL_SECONDS: ${POSTGRES_BASEBACKUP_INTERVAL_SECONDS:-86400}
+      # Optional future cron-based scheduler (not used by current script):
+      # DUMP_CRON: ${POSTGRES_DUMP_CRON:-30 1 * * *}
+      # BASEBACKUP_CRON: ${POSTGRES_BASEBACKUP_CRON:-0 2 * * *}
+      BACKUP_RETENTION_DAYS: ${POSTGRES_BACKUP_RETENTION_DAYS:-14}
+      DUMP_RETENTION_DAYS: ${POSTGRES_DUMP_RETENTION_DAYS:-14}
+    volumes:
+      - postgres_backups:/backups
+      - postgres_wal_archive:/var/lib/postgresql/wal-archive:ro
+      - ./scripts/postgres/backup:/opt/backup:ro
+    entrypoint: ["/bin/bash", "/opt/backup/entrypoint.sh"]
+
+volumes:
+  postgres_primary_data:
+  postgres_replica_data:
+  postgres_wal_archive:
+  postgres_backups:

@@ -5,8 +5,6 @@ import MonitorNav from '../components/MonitorNav';
 import { monitorFetch } from '../lib/monitor-auth';
 import { formatClock, formatNumber, Icon, MiniBars, Panel, StatCard, type Tone } from '../components/ui';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? '';
-const API = `${API_BASE}/api/v1`;
 const REFRESH_INTERVAL_MS = 10000;
 
 interface DbConnectionInfo {
@@ -49,6 +47,24 @@ interface DatabaseStatusResponse {
   migrations: { applied_count: number | null; last_applied_at: string | null; last_migration: string | null } | null;
   tables: Array<{ name: string; rows_estimate: number }> | null;
   replication_backup: { configured: boolean; env: string | null; note: string };
+  admin_personal?: {
+    primary: { provider: string; ok: boolean; error?: string };
+    replica: { enabled: boolean; provider?: string | null; ok?: boolean; error?: string };
+    strategy: string;
+    sync?: {
+      enabled: boolean;
+      intervalMinutes: number;
+      dailyEnabled?: boolean;
+      dailyAt?: string;
+      nextDailyRunAt?: string | null;
+      watcherIntervalSeconds?: number;
+      mode: string;
+      lock?: string;
+      manualRateLimitPerMinute?: number;
+      inFlight?: boolean;
+      lastResult: null | { at?: string; ok?: boolean; skipped?: boolean; error?: string; profilesToPrimary?: number; profilesToReplica?: number; notesToPrimary?: number; notesToReplica?: number; conflictsResolved?: number };
+    };
+  };
   error: string | null;
   took_ms: number;
 }
@@ -66,6 +82,8 @@ export default function DatabaseMonitorPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -81,6 +99,22 @@ export default function DatabaseMonitorPage() {
       setLoading(false);
     }
   }, []);
+
+  const runSync = useCallback(async () => {
+    setSyncing(true);
+    setSyncMsg(null);
+    try {
+      const res = await monitorFetch(`/monitor/personal/sync`, { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || `Sync failed (${res.status})`);
+      setSyncMsg(`Sync OK: +${data?.profilesToPrimary ?? 0} profiles→primary, +${data?.profilesToReplica ?? 0} profiles→replica, +${data?.notesToPrimary ?? 0} notes→primary, +${data?.notesToReplica ?? 0} notes→replica, conflicts=${data?.conflictsResolved ?? 0}`);
+      await load();
+    } catch (err) {
+      setSyncMsg(err instanceof Error ? err.message : 'Sync failed');
+    } finally {
+      setSyncing(false);
+    }
+  }, [load]);
 
   useEffect(() => {
     void load();
@@ -193,6 +227,45 @@ export default function DatabaseMonitorPage() {
               <div className="kv"><span>Backup env name</span><strong>{db.replication_backup.env ?? '-'}</strong></div>
               <div className="kv"><span>Runbook</span><strong><a href="https://github.com/nandkishorakangire/dukaan-hub-backend/blob/develop/docs/DB_REPLICATION_BACKUP.md" target="_blank" rel="noreferrer" style={{ color: 'var(--accent)' }}>docs/DB_REPLICATION_BACKUP.md</a></strong></div>
               <div className="kv"><span>Note</span><strong>{db.replication_backup.note}</strong></div>
+            </>
+          ) : <div className="skeleton" />}
+        </div>
+      </Panel>
+
+      <Panel title="Admin personal DB (separate)" subtitle="Primary managed Postgres + optional local SQLite replica (monitor-admin personal data)">
+        <div className="panel-body kv-list">
+          {db?.admin_personal ? (
+            <>
+              <div className="kv"><span>Strategy</span><strong>{db.admin_personal.strategy}</strong></div>
+              <div className="kv"><span>Primary provider</span><strong>{db.admin_personal.primary.provider}</strong></div>
+              <div className="kv"><span>Primary status</span><strong style={{ color: db.admin_personal.primary.ok ? 'var(--good, #34d399)' : 'var(--bad, #fb7185)' }}>{db.admin_personal.primary.ok ? 'connected' : 'down'}</strong></div>
+              {db.admin_personal.primary.error ? <div className="kv"><span>Primary error</span><strong>{db.admin_personal.primary.error}</strong></div> : null}
+              <div className="kv"><span>Replica enabled</span><strong>{db.admin_personal.replica.enabled ? 'yes' : 'no'}</strong></div>
+              {db.admin_personal.replica.enabled ? (
+                <>
+                  <div className="kv"><span>Replica provider</span><strong>{db.admin_personal.replica.provider ?? '-'}</strong></div>
+                  <div className="kv"><span>Replica status</span><strong style={{ color: db.admin_personal.replica.ok ? 'var(--good, #34d399)' : 'var(--warn, #fbbf24)' }}>{db.admin_personal.replica.ok ? 'connected' : 'down'}</strong></div>
+                  {db.admin_personal.replica.error ? <div className="kv"><span>Replica error</span><strong>{db.admin_personal.replica.error}</strong></div> : null}
+                </>
+              ) : null}
+              <div className="kv"><span>Sync mode</span><strong>{db.admin_personal.sync?.mode ?? '-'}</strong></div>
+              <div className="kv"><span>Daily schedule</span><strong>{db.admin_personal.sync?.dailyEnabled ? `enabled @ ${db.admin_personal.sync?.dailyAt ?? '00:00'} (server time)` : 'disabled'}</strong></div>
+              <div className="kv"><span>Next daily run</span><strong>{db.admin_personal.sync?.nextDailyRunAt ? formatClock(db.admin_personal.sync.nextDailyRunAt) : '-'}</strong></div>
+              <div className="kv"><span>Watcher / interval</span><strong>{db.admin_personal.sync?.watcherIntervalSeconds ? `${db.admin_personal.sync.watcherIntervalSeconds}s watcher` : `interval ${db.admin_personal.sync?.intervalMinutes ?? '-'} min`} (startup + scheduled + manual)</strong></div>
+              <div className="kv"><span>Sync lock/rate limit</span><strong>{db.admin_personal.sync?.lock ?? '-'}; manual {db.admin_personal.sync?.manualRateLimitPerMinute ?? '-'} / min</strong></div>
+              <div className="kv"><span>Last sync</span><strong>{db.admin_personal.sync?.lastResult?.at ? `${db.admin_personal.sync.lastResult.ok ? 'ok' : (db.admin_personal.sync.lastResult.skipped ? 'skipped' : 'failed')} @ ${formatClock(String(db.admin_personal.sync.lastResult.at))}` : 'not run yet'}</strong></div>
+              {db.admin_personal.sync?.lastResult ? (
+                <div className="kv"><span>Last sync detail</span><strong>{db.admin_personal.sync.lastResult.ok ? `→primary P:${db.admin_personal.sync.lastResult.profilesToPrimary ?? 0} N:${db.admin_personal.sync.lastResult.notesToPrimary ?? 0} | →replica P:${db.admin_personal.sync.lastResult.profilesToReplica ?? 0} N:${db.admin_personal.sync.lastResult.notesToReplica ?? 0} | conflicts:${db.admin_personal.sync.lastResult.conflictsResolved ?? 0}` : (db.admin_personal.sync.lastResult.error || 'failed')}</strong></div>
+              ) : null}
+              <div className="kv"><span>Manual sync</span>
+                <strong>
+                  <button type="button" className="refresh-btn" onClick={() => void runSync()} disabled={syncing || !db.admin_personal.replica.enabled} aria-label="Sync admin personal DBs">
+                    <Icon name="refresh" size={14} />
+                    <span>{syncing ? 'Syncing...' : 'Sync now'}</span>
+                  </button>
+                </strong>
+              </div>
+              {syncMsg ? <div className="kv"><span>Sync result</span><strong>{syncMsg}</strong></div> : null}
             </>
           ) : <div className="skeleton" />}
         </div>

@@ -6,6 +6,8 @@ import { MonitorAuthGuard } from '../monitor-auth/monitor-auth.guard';
 import { StorageService } from '../storage/storage.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestStatsService } from './request-stats.service';
+import { AdminPersonalPrismaService } from '../admin-personal/admin-personal-prisma.service';
+import { AdminPersonalService } from '../admin-personal/admin-personal.service';
 
 @ApiTags('monitor')
 @ApiBearerAuth()
@@ -18,6 +20,8 @@ export class MonitorController {
     private readonly stats: RequestStatsService,
     private readonly storage: StorageService,
     private readonly config: ConfigService,
+    private readonly adminPersonalDb: AdminPersonalPrismaService,
+    private readonly adminPersonalService: AdminPersonalService,
   ) {}
 
   @Get('status')
@@ -148,6 +152,26 @@ export class MonitorController {
 
     const runtime = (process.env.DATABASE_URL || '').trim();
     const direct = (process.env.DIRECT_DATABASE_URL || '').trim();
+
+    // Admin personal DB (separate). Supports single-store or primary+replica.
+    const adminPersonal: any = {
+      primary: { provider: this.adminPersonalDb.primaryProvider, ok: false },
+      replica: this.adminPersonalDb.replicaEnabled
+        ? { enabled: true, provider: this.adminPersonalDb.replicaProvider, ok: false }
+        : { enabled: false },
+      strategy: this.adminPersonalDb.replicaEnabled ? 'primary-managed-postgres-with-local-sqlite-replica' : 'single-store',
+      sync: {
+        enabled: !!(this.adminPersonalDb.replicaEnabled && this.adminPersonalDb.replica),
+        intervalMinutes: Number(this.config.get('adminPersonal.syncIntervalMinutes') ?? 1440),
+        mode: 'two-way-merge-no-delete (last-updated-wins)',
+        lastResult: this.adminPersonalService.getLastSyncResult(),
+      },
+    };
+    try { await (this.adminPersonalDb.primary as any).$queryRaw`SELECT 1`; adminPersonal.primary.ok = true; } catch (e: any) { adminPersonal.primary.error = e?.message || String(e); }
+    if (this.adminPersonalDb.replica) {
+      try { await (this.adminPersonalDb.replica as any).$queryRaw`SELECT 1`; adminPersonal.replica.ok = true; } catch (e: any) { adminPersonal.replica.error = e?.message || String(e); }
+    }
+
     return {
       status,
       latency_ms,
@@ -164,6 +188,7 @@ export class MonitorController {
         env: backupAlias,
         note: backupAlias ? 'Backup DB URL is configured (env name only). Replication itself is managed at DB level.' : 'No backup DB URL configured. See docs/DB_REPLICATION_BACKUP.md.',
       },
+      admin_personal: adminPersonal,
       error,
       took_ms: Date.now() - started,
     };

@@ -6,8 +6,7 @@ import { monitorFetch } from '../lib/monitor-auth';
 import { formatClock, Icon, Panel } from '../components/ui';
 import EditableConfigEditor from './EditableConfigEditor';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? '';
-const API = `${API_BASE}/api/v1`;
+
 
 interface SettingItem {
   key: string;
@@ -97,7 +96,7 @@ export default function ServerSettingsPage() {
 
       <MonitorNav active="settings" />
 
-      <EditableConfigEditor api={API} />
+      <EditableConfigEditor />
 
       {error ? (
         <div className="banner banner-error">
