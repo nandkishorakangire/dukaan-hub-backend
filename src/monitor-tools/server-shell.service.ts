@@ -32,12 +32,22 @@ function which(executable: string): string | null {
   try {
     const cmd = process.platform === 'win32' ? 'where' : 'which';
     const r = spawnSync(cmd, [executable], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
-    if (r.status !== 0) return null;
-    const line = (r.stdout || '').split(/\r?\n/).map((s) => s.trim()).find(Boolean);
-    return line || null;
+    if (r.status === 0) {
+      const line = (r.stdout || '').split(/\r?\n/).map((s) => s.trim()).find(Boolean);
+      if (line) return line;
+    }
   } catch {
-    return null;
+    // fall through to known-path probe
   }
+
+  // Fallback for minimal serverless/container environments where `which` may be unavailable.
+  const candidates = process.platform === 'win32'
+    ? []
+    : [`/bin/${executable}`, `/usr/bin/${executable}`, `/usr/local/bin/${executable}`];
+  for (const p of candidates) {
+    if (existsSync(p)) return p;
+  }
+  return null;
 }
 
 function clamp(n: number, min: number, max: number) { return Math.max(min, Math.min(max, n)); }
