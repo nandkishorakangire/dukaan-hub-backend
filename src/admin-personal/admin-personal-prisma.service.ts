@@ -1,7 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaClient as SqlitePrismaClient } from '.prisma/admin-personal-client';
-import { PrismaClient as PostgresPrismaClient } from '.prisma/admin-personal-postgres-client';
 import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
@@ -12,50 +11,62 @@ function isPostgresUrl(url: string) {
   return /^postgres(ql)?:\/\//i.test(url);
 }
 
-function makeClient(url: string): { client: AdminPersonalClient; cleanup: () => Promise<void> } {
-  if (isPostgresUrl(url)) {
-    const pool = new Pool({ connectionString: url });
-    const adapter = new PrismaPg(pool);
-    const client = new PostgresPrismaClient({ adapter }) as unknown as AdminPersonalClient;
-    return { client, cleanup: async () => { await pool.end().catch(() => undefined); } };
-  }
-  const adapter = new PrismaBetterSqlite3({ url });
-  const client = new SqlitePrismaClient({ adapter }) as unknown as AdminPersonalClient;
-  return { client, cleanup: async () => undefined };
+async function loadPostgresPrismaClient(): Promise<any> {
+  // Dynamic import so CI/builds that don't use managed Postgres don't need the generated postgres client.
+  const moduleName = '.prisma/admin-personal-postgres-client';
+  const mod: any = await import(moduleName);
+  return mod.PrismaClient;
 }
 
 @Injectable()
 export class AdminPersonalPrismaService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AdminPersonalPrismaService.name);
 
-  public readonly enabled: boolean;
+  public enabled = false;
   /** Primary store (source of truth). Null when ADMIN_PERSONAL_DATABASE_URL is not configured. */
-  public readonly primary: AdminPersonalClient | null;
+  public primary: AdminPersonalClient | null = null;
   /** Optional local replica (e.g. SQLite file). Used for read fallback / local copy. */
-  public readonly replica: AdminPersonalClient | null;
+  public replica: AdminPersonalClient | null = null;
+  public primaryDb: any = null;
+  public replicaDb: any = null;
 
-  public readonly primaryProvider: 'sqlite' | 'postgresql' | null;
-  public readonly replicaProvider: 'sqlite' | 'postgresql' | null;
-  public readonly replicaEnabled: boolean;
+  public primaryProvider: 'sqlite' | 'postgresql' | null = null;
+  public replicaProvider: 'sqlite' | 'postgresql' | null = null;
+  public replicaEnabled = false;
 
   private readonly cleanupFns: Array<() => Promise<void>> = [];
+  private readonly primaryUrl: string;
+  private readonly replicaUrl: string;
 
   constructor(config: ConfigService) {
-    const primaryUrl = (config.get<string>('adminPersonal.databaseUrl') || '').trim();
-    const replicaUrl = (config.get<string>('adminPersonal.replicaDatabaseUrl') || '').trim();
+    this.primaryUrl = (config.get<string>('adminPersonal.databaseUrl') || '').trim();
+    this.replicaUrl = (config.get<string>('adminPersonal.replicaDatabaseUrl') || '').trim();
+  }
+
+  private async makeClient(url: string): Promise<{ client: AdminPersonalClient; cleanup: () => Promise<void> }> {
+    if (isPostgresUrl(url)) {
+      const PostgresPrismaClient = await loadPostgresPrismaClient();
+      const pool = new Pool({ connectionString: url });
+      const adapter = new PrismaPg(pool);
+      const client = new PostgresPrismaClient({ adapter }) as unknown as AdminPersonalClient;
+      return { client, cleanup: async () => { await pool.end().catch(() => undefined); } };
+    }
+    const adapter = new PrismaBetterSqlite3({ url });
+    const client = new SqlitePrismaClient({ adapter }) as unknown as AdminPersonalClient;
+    return { client, cleanup: async () => undefined };
+  }
+
+  async onModuleInit() {
+    const primaryUrl = this.primaryUrl;
+    const replicaUrl = this.replicaUrl;
 
     if (!primaryUrl) {
       this.enabled = false;
-      this.primary = null;
-      this.replica = null;
-      this.primaryProvider = null;
-      this.replicaProvider = null;
-      this.replicaEnabled = false;
       this.logger.log('Admin-personal DB disabled (ADMIN_PERSONAL_DATABASE_URL not set)');
       return;
     }
 
-    const primary = makeClient(primaryUrl);
+    const primary = await this.makeClient(primaryUrl);
     this.enabled = true;
     this.primary = primary.client;
     this.cleanupFns.push(primary.cleanup);
@@ -63,7 +74,7 @@ export class AdminPersonalPrismaService implements OnModuleInit, OnModuleDestroy
 
     // Prevent duplicate work/connections when someone points replica to the same DB as primary.
     if (replicaUrl && replicaUrl !== primaryUrl) {
-      const replica = makeClient(replicaUrl);
+      const replica = await this.makeClient(replicaUrl);
       this.replica = replica.client;
       this.cleanupFns.push(replica.cleanup);
       this.replicaProvider = isPostgresUrl(replicaUrl) ? 'postgresql' : 'sqlite';
@@ -73,10 +84,7 @@ export class AdminPersonalPrismaService implements OnModuleInit, OnModuleDestroy
       this.replicaProvider = null;
       this.replicaEnabled = false;
     }
-  }
 
-  async onModuleInit() {
-    if (!this.enabled || !this.primary) return;
     await this.primary.$connect();
     if (this.replica) await this.replica.$connect();
 

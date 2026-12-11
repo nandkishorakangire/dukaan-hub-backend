@@ -8,23 +8,14 @@ import { AdminPersonalPrismaService } from './admin-personal-prisma.service';
  */
 @Injectable()
 export class AdminPersonalDbContext {
-  readonly enabled: boolean;
-  readonly primary: any;
-  readonly replica: any;
-  readonly primaryDb: DbAdapter | null;
-  readonly replicaDb: DbAdapter | null;
-  readonly primaryProvider: 'sqlite' | 'postgresql' | null;
-  readonly replicaProvider: 'sqlite' | 'postgresql' | null;
-  readonly replicaEnabled: boolean;
+  constructor(private readonly prisma: AdminPersonalPrismaService) {}
 
-  constructor(private readonly prisma: AdminPersonalPrismaService) {
-    this.enabled = prisma.enabled;
-    this.primary = prisma.primary;
-    this.replica = prisma.replica;
-    this.primaryDb = prisma.primary ? new DbAdapter(prisma.primary) : null;
-    this.replicaDb = prisma.replica ? new DbAdapter(prisma.replica) : null;
-    this.primaryProvider = prisma.primaryProvider;
-    this.replicaProvider = prisma.replicaProvider;
-    this.replicaEnabled = prisma.replicaEnabled;
-  }
+  get enabled(): boolean { return this.prisma.enabled; }
+  get primary(): any { return this.prisma.primary; }
+  get replica(): any { return this.prisma.replica; }
+  get primaryDb(): DbAdapter | null { return this.prisma.primary ? new DbAdapter(this.prisma.primary) : null; }
+  get replicaDb(): DbAdapter | null { return this.prisma.replica ? new DbAdapter(this.prisma.replica) : null; }
+  get primaryProvider(): 'sqlite' | 'postgresql' | null { return this.prisma.primaryProvider; }
+  get replicaProvider(): 'sqlite' | 'postgresql' | null { return this.prisma.replicaProvider; }
+  get replicaEnabled(): boolean { return this.prisma.replicaEnabled; }
 }

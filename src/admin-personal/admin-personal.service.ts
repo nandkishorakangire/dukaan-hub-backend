@@ -32,8 +32,6 @@ export class AdminPersonalService implements OnModuleInit, OnModuleDestroy {
   private nextDailyRunAt: string | null = null;
   private manualRateWindow = new Map<string, { count: number; resetAt: number }>();
   private gateway: DbGatewayClient | null = null;
-  private readonly primaryDb: DbAdapter | null;
-  private readonly replicaDb: DbAdapter | null;
 
   constructor(
     private readonly dbContext: AdminPersonalDbContext,
@@ -43,15 +41,18 @@ export class AdminPersonalService implements OnModuleInit, OnModuleDestroy {
     const url = String(this.config.get('adminPersonal.dbGatewayUrl') || this.config.get('DB_GATEWAY_URL') || '').trim();
     const token = String(this.config.get('adminPersonal.dbGatewayToken') || this.config.get('DB_GATEWAY_TOKEN') || '').trim();
     if (url) this.gateway = new DbGatewayClient(url, token || undefined);
-    this.primaryDb = dbContext.primaryDb;
-    this.replicaDb = dbContext.replicaDb;
   }
 
   private getPrimaryDb(): DbAdapter {
-    if (!this.primaryDb || !this.dbContext.enabled) {
+    const db = this.dbContext.primaryDb;
+    if (!db || !this.dbContext.enabled) {
       throw new HttpException('Admin personal DB is not configured (ADMIN_PERSONAL_DATABASE_URL is not set)', HttpStatus.SERVICE_UNAVAILABLE);
     }
-    return this.primaryDb;
+    return db;
+  }
+
+  private get replicaDb(): DbAdapter | null {
+    return this.dbContext.replicaDb;
   }
 
   async onModuleInit() {

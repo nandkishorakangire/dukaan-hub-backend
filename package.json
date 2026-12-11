@@ -29,7 +29,7 @@
     "prisma:generate:monitor": "prisma generate --config prisma/monitor.prisma.config.ts",
     "prisma:generate:admin-personal": "prisma generate --config prisma/admin-personal.prisma.config.ts",
     "prisma:generate:admin-personal-postgres": "prisma generate --config prisma/admin-personal.postgres.prisma.config.ts",
-    "prisma:generate:all": "npm run prisma:generate && npm run prisma:generate:monitor && npm run prisma:generate:admin-personal && npm run prisma:generate:admin-personal-postgres",
+    "prisma:generate:all": "npm run prisma:generate && npm run prisma:generate:monitor && npm run prisma:generate:admin-personal",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
     "prisma:studio": "prisma studio",
