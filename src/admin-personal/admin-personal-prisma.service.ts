@@ -2,6 +2,9 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import { ConfigService } from '@nestjs/config';
 import { PrismaClient as SqlitePrismaClient } from '.prisma/admin-personal-client';
 import { PrismaClient as PostgresPrismaClient } from '.prisma/admin-personal-postgres-client';
+import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { Pool } from 'pg';
 
 type AdminPersonalClient = SqlitePrismaClient;
 
@@ -9,12 +12,16 @@ function isPostgresUrl(url: string) {
   return /^postgres(ql)?:\/\//i.test(url);
 }
 
-function makeClient(url: string): AdminPersonalClient {
-  return (
-    isPostgresUrl(url)
-      ? new PostgresPrismaClient({ datasources: { db: { url } } })
-      : new SqlitePrismaClient({ datasources: { db: { url } } })
-  ) as unknown as AdminPersonalClient;
+function makeClient(url: string): { client: AdminPersonalClient; cleanup: () => Promise<void> } {
+  if (isPostgresUrl(url)) {
+    const pool = new Pool({ connectionString: url });
+    const adapter = new PrismaPg(pool);
+    const client = new PostgresPrismaClient({ adapter }) as unknown as AdminPersonalClient;
+    return { client, cleanup: async () => { await pool.end().catch(() => undefined); } };
+  }
+  const adapter = new PrismaBetterSqlite3({ url });
+  const client = new SqlitePrismaClient({ adapter }) as unknown as AdminPersonalClient;
+  return { client, cleanup: async () => undefined };
 }
 
 @Injectable()
@@ -30,58 +37,166 @@ export class AdminPersonalPrismaService implements OnModuleInit, OnModuleDestroy
   public readonly replicaProvider: 'sqlite' | 'postgresql' | null;
   public readonly replicaEnabled: boolean;
 
+  private readonly cleanupFns: Array<() => Promise<void>> = [];
+
   constructor(config: ConfigService) {
-    const primaryUrl = config.get<string>('adminPersonal.primaryDatabaseUrl') || config.get<string>('adminPersonal.databaseUrl') || 'file:./admin-personal.db';
+    const primaryUrl = config.getOrThrow<string>('adminPersonal.databaseUrl');
     const replicaUrl = (config.get<string>('adminPersonal.replicaDatabaseUrl') || '').trim();
-    const replicaEnabled = !!config.get<boolean>('adminPersonal.replicaEnabled') && !!replicaUrl && replicaUrl !== primaryUrl;
-
+    const primary = makeClient(primaryUrl);
+    this.primary = primary.client;
+    this.cleanupFns.push(primary.cleanup);
     this.primaryProvider = isPostgresUrl(primaryUrl) ? 'postgresql' : 'sqlite';
-    this.primary = makeClient(primaryUrl);
 
-    this.replicaEnabled = replicaEnabled;
-    this.replicaProvider = replicaEnabled ? (isPostgresUrl(replicaUrl) ? 'postgresql' : 'sqlite') : null;
-    this.replica = replicaEnabled ? makeClient(replicaUrl) : null;
-  }
-
-  /** Backward compat: primary client. */
-  get client() {
-    return this.primary;
-  }
-
-  get provider() {
-    return this.primaryProvider;
-  }
-
-  private async configureSqlite(client: AdminPersonalClient, label: string) {
-    // Shared-volume SQLite safety: WAL improves reader/writer concurrency; busy_timeout reduces lock errors.
-    // Use $queryRawUnsafe because some PRAGMA statements return rows in SQLite.
-    try {
-      await (client as any).$queryRawUnsafe(`PRAGMA journal_mode=WAL;`);
-      await (client as any).$queryRawUnsafe(`PRAGMA synchronous=NORMAL;`);
-      await (client as any).$queryRawUnsafe(`PRAGMA busy_timeout=5000;`);
-      await (client as any).$queryRawUnsafe(`PRAGMA foreign_keys=ON;`);
-    } catch (e: any) {
-      this.logger.warn(`SQLite pragma setup failed for ${label}: ${e?.message || e}`);
+    // Prevent duplicate work/connections when someone points replica to the same DB as primary.
+    if (replicaUrl && replicaUrl !== primaryUrl) {
+      const replica = makeClient(replicaUrl);
+      this.replica = replica.client;
+      this.cleanupFns.push(replica.cleanup);
+      this.replicaProvider = isPostgresUrl(replicaUrl) ? 'postgresql' : 'sqlite';
+      this.replicaEnabled = true;
+    } else {
+      this.replica = null;
+      this.replicaProvider = null;
+      this.replicaEnabled = false;
     }
   }
 
   async onModuleInit() {
-    await (this.primary as any).$connect();
-    if (this.primaryProvider === 'sqlite') await this.configureSqlite(this.primary, 'primary');
+    await this.primary.$connect();
+    if (this.replica) await this.replica.$connect();
+
+    // Important: do NOT use P2021 table-exists probing on Postgres.
+    // In a failed transaction, that error poisons the transaction and causes
+    // "current transaction is aborted..." for subsequent commands.
+    if (this.primaryProvider === 'sqlite') {
+      await this.ensureSqliteSchema(this.primary);
+    } else {
+      await this.ensurePostgresSchema(this.primary);
+    }
 
     if (this.replica) {
-      try {
-        await (this.replica as any).$connect();
-        if (this.replicaProvider === 'sqlite') await this.configureSqlite(this.replica, 'replica');
-      } catch (e: any) {
-        // Replica is optional; primary remains source of truth.
-        this.logger.warn(`Admin personal replica DB connect failed (continuing with primary only): ${e?.message || e}`);
+      if (this.replicaProvider === 'sqlite') {
+        await this.ensureSqliteSchema(this.replica);
+      } else {
+        await this.ensurePostgresSchema(this.replica);
       }
     }
+
+    this.logger.log(`Admin-personal DB ready (primary=${this.primaryProvider}${this.replica ? `, replica=${this.replicaProvider}` : ', replica=disabled'})`);
   }
 
   async onModuleDestroy() {
-    await (this.primary as any).$disconnect().catch(() => undefined);
-    if (this.replica) await (this.replica as any).$disconnect().catch(() => undefined);
+    await this.primary.$disconnect();
+    if (this.replica) await this.replica.$disconnect();
+    await Promise.all(this.cleanupFns.map((fn) => fn().catch(() => undefined)));
+  }
+
+  private async ensureSqliteSchema(client: AdminPersonalClient) {
+    // Ensure schema exists even when `prisma db push` was not run for this DB.
+    // Keep SQL aligned with prisma/admin-personal.schema.prisma.
+    await client.$executeRawUnsafe(`PRAGMA journal_mode = WAL;`);
+    await client.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "admin_personal_profiles" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "monitor_user_id" TEXT NOT NULL,
+        "display_name" TEXT,
+        "bio" TEXT,
+        "timezone" TEXT,
+        "avatar_url" TEXT,
+        "preferences_json" TEXT,
+        "created_at" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" DATETIME NOT NULL
+      );
+    `);
+    await client.$executeRawUnsafe(`
+      CREATE UNIQUE INDEX IF NOT EXISTS "admin_personal_profiles_monitor_user_id_key"
+      ON "admin_personal_profiles"("monitor_user_id");
+    `);
+    await client.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "admin_personal_notes" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "monitor_user_id" TEXT NOT NULL,
+        "title" TEXT NOT NULL,
+        "body" TEXT,
+        "tags_json" TEXT,
+        "pinned" BOOLEAN NOT NULL DEFAULT false,
+        "created_at" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" DATETIME NOT NULL
+      );
+    `);
+    await client.$executeRawUnsafe(`
+      CREATE INDEX IF NOT EXISTS "admin_personal_notes_monitor_user_id_updated_at_idx"
+      ON "admin_personal_notes"("monitor_user_id", "updated_at");
+    `);
+    await client.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "admin_personal_vault_meta" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "monitor_user_id" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "cipher_hint" TEXT,
+        "metadata_json" TEXT,
+        "last_rotated_at" DATETIME,
+        "created_at" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" DATETIME NOT NULL
+      );
+    `);
+    await client.$executeRawUnsafe(`
+      CREATE INDEX IF NOT EXISTS "admin_personal_vault_meta_monitor_user_id_updated_at_idx"
+      ON "admin_personal_vault_meta"("monitor_user_id", "updated_at");
+    `);
+  }
+
+  private async ensurePostgresSchema(client: AdminPersonalClient) {
+    // Postgres-safe DDL bootstrap for fresh managed DBs.
+    // Keep table/column names aligned with prisma/admin-personal.postgres.schema.prisma.
+    await client.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "admin_personal_profiles" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "monitor_user_id" TEXT NOT NULL,
+        "display_name" TEXT,
+        "bio" TEXT,
+        "timezone" TEXT,
+        "avatar_url" TEXT,
+        "preferences_json" JSONB,
+        "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    await client.$executeRawUnsafe(`
+      CREATE UNIQUE INDEX IF NOT EXISTS "admin_personal_profiles_monitor_user_id_key"
+      ON "admin_personal_profiles"("monitor_user_id");
+    `);
+    await client.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "admin_personal_notes" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "monitor_user_id" TEXT NOT NULL,
+        "title" TEXT NOT NULL,
+        "body" TEXT,
+        "tags_json" JSONB,
+        "pinned" BOOLEAN NOT NULL DEFAULT false,
+        "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    await client.$executeRawUnsafe(`
+      CREATE INDEX IF NOT EXISTS "admin_personal_notes_monitor_user_id_updated_at_idx"
+      ON "admin_personal_notes"("monitor_user_id", "updated_at");
+    `);
+    await client.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "admin_personal_vault_meta" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "monitor_user_id" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "cipher_hint" TEXT,
+        "metadata_json" JSONB,
+        "last_rotated_at" TIMESTAMPTZ(6),
+        "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    await client.$executeRawUnsafe(`
+      CREATE INDEX IF NOT EXISTS "admin_personal_vault_meta_monitor_user_id_updated_at_idx"
+      ON "admin_personal_vault_meta"("monitor_user_id", "updated_at");
+    `);
   }
 }

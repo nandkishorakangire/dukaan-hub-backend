@@ -5,7 +5,6 @@ generator client {
 
 datasource db {
   provider = "sqlite"
-  url      = env("ADMIN_PERSONAL_DATABASE_URL")
 }
 
 // Separate DB for monitor-admin personal data (unrelated to DukaanHub app data).

@@ -1,5 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { Pool } from 'pg';
 
 /**
  * SINGLE DB GATEWAY (future ORM/ODM swap point).
@@ -9,11 +11,18 @@ import { PrismaClient } from '@prisma/client';
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PrismaService.name);
   private connecting: Promise<void> | null = null;
+  private readonly pool: Pool;
 
   constructor() {
+    const connectionString = process.env.DATABASE_URL;
+    if (!connectionString) throw new Error('DATABASE_URL is required');
+    const pool = new Pool({ connectionString });
+    const adapter = new PrismaPg(pool);
     super({
+      adapter,
       log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
     });
+    this.pool = pool;
 
     // Conservative global retry: safe reads always retry on transient connection errors.
     // Writes retry ONLY when explicitly marked idempotent (safe opt-in) to avoid duplicate side effects.
@@ -90,6 +99,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
   async onModuleDestroy(): Promise<void> {
     await this.$disconnect();
+    await this.pool.end().catch(() => undefined);
   }
 
   async isHealthy(): Promise<boolean> {
