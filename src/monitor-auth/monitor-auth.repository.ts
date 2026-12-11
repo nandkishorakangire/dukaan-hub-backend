@@ -7,6 +7,7 @@ import { MonitorRole } from './monitor-auth.types';
 export class MonitorAuthRepository {
   private readonly db: DbAdapter;
   constructor(prisma: MonitorPrismaService) {
+    // Pass service instance (delegates are exposed via getters after onModuleInit).
     this.db = new DbAdapter(prisma);
   }
 

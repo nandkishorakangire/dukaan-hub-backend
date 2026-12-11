@@ -23,8 +23,9 @@ export class MonitorPrismaService implements OnModuleInit, OnModuleDestroy {
   private cleanup: (() => Promise<void>) | null = null;
   private readonly url: string;
 
-  // Model delegates (assigned after init so DbAdapter can use this service instance).
-  [key: string]: any;
+  // Model delegates (DbAdapter accesses client[model] at call time).
+  get monitorUser() { return this.client?.monitorUser; }
+  get monitorSession() { return this.client?.monitorSession; }
 
   constructor(config: ConfigService) {
     const configured = (
@@ -65,9 +66,7 @@ export class MonitorPrismaService implements OnModuleInit, OnModuleDestroy {
       this.logger.log(`Monitor DB ready (sqlite: ${this.url})`);
     }
 
-    // Expose model delegates for DbAdapter (which accesses client[model]).
-    this.monitorUser = this.client.monitorUser;
-    this.monitorSession = this.client.monitorSession;
+    // Delegates are exposed via getters.
   }
 
   async onModuleDestroy() {

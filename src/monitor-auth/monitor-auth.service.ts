@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { createHash, randomUUID } from 'node:crypto';
 import * as bcrypt from 'bcryptjs';
 import { MonitorAuthRepository } from './monitor-auth.repository';
+import { MonitorPrismaService } from './monitor-prisma.service';
 import { MonitorAuthUser, MonitorRole } from './monitor-auth.types';
 
 type SafeUser = { id: string; email: string; name: string; role: MonitorRole; is_active: boolean; last_login_at: Date | null; created_at: Date; updated_at: Date };
@@ -18,6 +19,8 @@ export class MonitorAuthService implements OnModuleInit {
     private readonly repo: MonitorAuthRepository,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
+    // Ensure DB client is initialized before this service's onModuleInit.
+    private readonly _monitorPrisma: MonitorPrismaService,
   ) {}
 
   async onModuleInit() {
