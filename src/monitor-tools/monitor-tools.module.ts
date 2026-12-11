@@ -7,13 +7,14 @@ import { ServerSettingsController } from './server-settings.controller';
 import { ServerSettingsService } from './server-settings.service';
 import { ServerShellController } from './server-shell.controller';
 import { ServerShellService } from './server-shell.service';
+import { ServerShellSessionService } from './server-shell-session.service';
 import { ServerUtilitiesController } from './server-utilities.controller';
 import { ServerUtilitiesService } from './server-utilities.service';
 
 @Module({
   imports: [SettingsModule, AuditModule, StorageModule],
   controllers: [ServerSettingsController, ServerUtilitiesController, ServerShellController],
-  providers: [ServerSettingsService, ServerUtilitiesService, ServerShellService, DiscoveryService, Reflector],
-  exports: [ServerSettingsService, ServerUtilitiesService, ServerShellService],
+  providers: [ServerSettingsService, ServerUtilitiesService, ServerShellService, ServerShellSessionService, DiscoveryService, Reflector],
+  exports: [ServerSettingsService, ServerUtilitiesService, ServerShellService, ServerShellSessionService],
 })
 export class MonitorToolsModule {}

@@ -62,9 +62,9 @@ export class ServerShellService {
     const enabled = this.config.get<boolean>('monitorShell.enabled') === true;
     const allowed = this.config.get<string[]>('monitorShell.allowed') ?? [];
     const shells = SHELLS
-      .filter((s) => !s.platforms || s.platforms.includes(process.platform))
       .map((s) => {
-        const resolved = s.id === 'node' ? process.execPath : which(s.executable);
+        const platformOk = !s.platforms || s.platforms.includes(process.platform);
+        const resolved = platformOk ? (s.id === 'node' ? process.execPath : which(s.executable)) : null;
         return { id: s.id, label: s.label, executable: s.executable, available: !!resolved, resolvedPath: resolved };
       });
     return {
