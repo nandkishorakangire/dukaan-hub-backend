@@ -22,6 +22,7 @@ export class MonitorPrismaService implements OnModuleInit, OnModuleDestroy {
   private client: any = null;
   private cleanup: (() => Promise<void>) | null = null;
   private readonly url: string;
+  private initPromise: Promise<void> | null = null;
 
   // Model delegates (DbAdapter accesses client[model] at call time).
   get monitorUser() { return this.client?.monitorUser; }
@@ -48,7 +49,16 @@ export class MonitorPrismaService implements OnModuleInit, OnModuleDestroy {
     this.url = url;
   }
 
+  async ensureReady() {
+    if (!this.initPromise) this.initPromise = this.init();
+    return this.initPromise;
+  }
+
   async onModuleInit() {
+    await this.ensureReady();
+  }
+
+  private async init() {
     if (isPostgresUrl(this.url)) {
       const PostgresPrismaClient = await loadPostgresMonitorPrismaClient();
       const pool = new Pool({ connectionString: this.url });
@@ -65,8 +75,6 @@ export class MonitorPrismaService implements OnModuleInit, OnModuleDestroy {
       await this.ensureSqliteSchema();
       this.logger.log(`Monitor DB ready (sqlite: ${this.url})`);
     }
-
-    // Delegates are exposed via getters.
   }
 
   async onModuleDestroy() {

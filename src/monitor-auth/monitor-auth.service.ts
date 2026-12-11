@@ -24,6 +24,7 @@ export class MonitorAuthService implements OnModuleInit {
   ) {}
 
   async onModuleInit() {
+    await this._monitorPrisma.ensureReady();
     await this.bootstrapSystemAdmin();
   }
 
