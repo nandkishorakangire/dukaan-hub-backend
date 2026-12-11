@@ -11,6 +11,15 @@ function isPostgresUrl(url: string) {
   return /^postgres(ql)?:\/\//i.test(url);
 }
 
+function resolveSqliteUrlForRuntime(url: string) {
+  // Vercel/serverless filesystem is read-only except /tmp.
+  if (process.env.VERCEL && /^file:\.?\/?(?!\/tmp\/)/i.test(url)) {
+    const name = url.split('/').pop()?.replace(/[^a-zA-Z0-9._-]/g, '_') || 'admin-personal.db';
+    return `file:/tmp/${name}`;
+  }
+  return url;
+}
+
 async function loadPostgresPrismaClient(): Promise<any> {
   // Dynamic import so CI/builds that don't use managed Postgres don't need the generated postgres client.
   const moduleName = '.prisma/admin-personal-postgres-client';
@@ -51,7 +60,8 @@ export class AdminPersonalPrismaService implements OnModuleInit, OnModuleDestroy
       const client = new PostgresPrismaClient({ adapter }) as unknown as AdminPersonalClient;
       return { client, cleanup: async () => { await pool.end().catch(() => undefined); } };
     }
-    const adapter = new PrismaBetterSqlite3({ url });
+    const sqliteUrl = resolveSqliteUrlForRuntime(url);
+    const adapter = new PrismaBetterSqlite3({ url: sqliteUrl });
     const client = new SqlitePrismaClient({ adapter }) as unknown as AdminPersonalClient;
     return { client, cleanup: async () => undefined };
   }

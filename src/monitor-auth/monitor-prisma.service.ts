@@ -13,7 +13,11 @@ export class MonitorPrismaService extends PrismaClient implements OnModuleInit, 
     ).trim();
     // Vercel/serverless filesystem is read-only except /tmp.
     const fallback = process.env.VERCEL ? 'file:/tmp/monitor.db' : 'file:./monitor.db';
-    const url = configured || fallback;
+    let url = configured || fallback;
+    if (process.env.VERCEL && /^file:\.?\/?(?!\/tmp\/)/i.test(url)) {
+      const name = url.split('/').pop()?.replace(/[^a-zA-Z0-9._-]/g, '_') || 'monitor.db';
+      url = `file:/tmp/${name}`;
+    }
     const adapter = new PrismaBetterSqlite3({ url });
     super({ adapter });
   }
