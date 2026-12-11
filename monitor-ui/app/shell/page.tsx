@@ -91,6 +91,13 @@ export default function ShellPage() {
     }
   }
 
+  const selectedShell = env?.shells.find((s) => s.id === shell);
+  const commandPlaceholder = shell === 'node'
+    ? "process.cwd()"
+    : shell === 'python'
+      ? "print('hello')"
+      : "pwd";
+
   return (
     <main className="shell">
       <header className="topbar">
@@ -121,7 +128,11 @@ export default function ShellPage() {
         <span><strong>High risk:</strong> commands run on the server with app process privileges. Access requires monitor login (system-admin role) and <code>MONITOR_SHELL_ENABLED=true</code>.</span>
       </div>
 
-      <Panel title="Run command" subtitle="Select a shell/CLI environment and execute a command">
+      <Panel
+        title="Terminal"
+        subtitle="Run a command and see output in one place"
+        right={result ? <span className={`status-badge ${result.ok ? 'passed' : 'failed'}`}>{result.ok ? 'ok' : `exit ${result.exitCode ?? 'null'}`}</span> : undefined}
+      >
         <div className="panel-body" style={{ display: 'grid', gap: 12 }}>
           <div className="form-grid">
             <label className="form-field">
@@ -147,53 +158,84 @@ export default function ShellPage() {
 
           <label className="form-field">
             <span>Command</span>
-            <textarea value={command} onChange={(e) => setCommand(e.target.value)} rows={6} placeholder={shell === 'node' ? "console.log(process.version)" : shell === 'python' ? "print('hello')" : "echo hello"} aria-label="Command" className="mono" />
+            <textarea
+              value={command}
+              onChange={(e) => setCommand(e.target.value)}
+              rows={5}
+              placeholder={commandPlaceholder}
+              aria-label="Command"
+              className="mono"
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !running && shell && command.trim()) {
+                  e.preventDefault();
+                  void run();
+                }
+              }}
+            />
           </label>
 
-          <div className="form-actions">
-            <button type="button" className="btn-primary" onClick={() => void run()} disabled={running || !shell || !command.trim()}>
-              <Icon name="play" size={14} /><span>{running ? 'Running...' : 'Run command'}</span>
-            </button>
-            <span className="muted">Use PowerShell/cmd/bash/sh/zsh/WSL/node/python as available on the server.</span>
+          <div className="form-actions" style={{ justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button type="button" className="btn-primary" onClick={() => void run()} disabled={running || !shell || !command.trim()}>
+                <Icon name="play" size={14} /><span>{running ? 'Running...' : 'Run command'}</span>
+              </button>
+              <span className="muted">Ctrl/Cmd + Enter to run</span>
+            </div>
+            <span className="muted">
+              {selectedShell ? <><strong>{selectedShell.label}</strong>{selectedShell.resolvedPath ? <> · <code>{selectedShell.resolvedPath}</code></> : null}</> : 'Select a shell'}
+            </span>
           </div>
 
           {env ? <p className="muted" style={{ margin: 0 }}>Mode: <code>{env.mode || 'full'}</code> · Default: <code>{env.defaultShell}</code> · Max output: {env.limits.maxOutputKb} KB · Max timeout: {env.limits.timeoutMs} ms{env.allowedCommandPrefixes?.length ? ` · Allowed prefixes: ${env.allowedCommandPrefixes.join(', ')}` : ''}</p> : null}
+
+          <div style={{ display: 'grid', gap: 10 }}>
+            <div className="section-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span>Output</span>
+              {result ? (
+                <span className="muted">
+                  {result.shell} · exit {String(result.exitCode)} · {result.durationMs} ms · {result.stdoutBytes}/{result.stderrBytes} bytes
+                  {result.timedOut ? ' · timed out' : ''}
+                  {result.truncated ? ' · truncated' : ''}
+                </span>
+              ) : <span className="muted">No command run yet</span>}
+            </div>
+
+            {result ? (
+              <div className="kv-grid kv-list">
+                <div className="kv"><span>Status</span><strong className={result.ok ? 'badge-good' : 'badge-bad'}>{result.ok ? 'ok' : 'failed'}</strong></div>
+                <div className="kv"><span>Exit code</span><strong>{String(result.exitCode)}</strong></div>
+                <div className="kv"><span>Signal</span><strong>{result.signal || '-'}</strong></div>
+                <div className="kv"><span>Duration</span><strong>{result.durationMs} ms</strong></div>
+              </div>
+            ) : null}
+
+            <div>
+              <div className="section-title">stdout</div>
+              <pre className="metrics-output" style={{ minHeight: 140 }}>{result?.stdout || (running ? 'Running...' : '(empty)')}</pre>
+            </div>
+            <div>
+              <div className="section-title">stderr</div>
+              <pre className="metrics-output" style={{ minHeight: 90 }}>{result?.stderr || '(empty)'}</pre>
+            </div>
+          </div>
         </div>
       </Panel>
 
       {env ? (
         <Panel title="Available environments" subtitle="Detected on the server">
-          <div className="panel-body check-list">
-            {env.shells.map((s) => (
-              <div className="check-row" key={s.id}>
-                <span className={`status-badge ${s.available ? 'passed' : 'failed'}`}>{s.available ? 'available' : 'missing'}</span>
-                <strong>{s.label}</strong>
-                <span className="check-detail" title={s.resolvedPath || ''}>{s.resolvedPath || s.executable}</span>
+          <div className="panel-body">
+            <details>
+              <summary className="muted" style={{ cursor: 'pointer' }}>Show detected shells/CLIs</summary>
+              <div className="check-list" style={{ marginTop: 12 }}>
+                {env.shells.map((s) => (
+                  <div className="check-row" key={s.id}>
+                    <span className={`status-badge ${s.available ? 'passed' : 'failed'}`}>{s.available ? 'available' : 'missing'}</span>
+                    <strong>{s.label}</strong>
+                    <span className="check-detail" title={s.resolvedPath || ''}>{s.resolvedPath || s.executable}</span>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        </Panel>
-      ) : null}
-
-      {result ? (
-        <Panel title="Result" subtitle={`${result.shell} · exit ${result.exitCode ?? 'null'} · ${result.durationMs} ms`}>
-          <div className="panel-body" style={{ display: 'grid', gap: 12 }}>
-            <div className="kv-grid kv-list">
-              <div className="kv"><span>Status</span><strong className={result.ok ? 'badge-good' : 'badge-bad'}>{result.ok ? 'ok' : 'failed'}</strong></div>
-              <div className="kv"><span>Exit code</span><strong>{String(result.exitCode)}</strong></div>
-              <div className="kv"><span>Signal</span><strong>{result.signal || '-'}</strong></div>
-              <div className="kv"><span>Timed out</span><strong>{String(result.timedOut)}</strong></div>
-              <div className="kv"><span>Truncated</span><strong>{String(result.truncated)}</strong></div>
-              <div className="kv"><span>stdout / stderr bytes</span><strong>{result.stdoutBytes} / {result.stderrBytes}</strong></div>
-            </div>
-            <div>
-              <div className="section-title">stdout</div>
-              <pre className="metrics-output" style={{ minHeight: 120 }}>{result.stdout || '(empty)'}</pre>
-            </div>
-            <div>
-              <div className="section-title">stderr</div>
-              <pre className="metrics-output" style={{ minHeight: 80 }}>{result.stderr || '(empty)'}</pre>
-            </div>
+            </details>
           </div>
         </Panel>
       ) : null}
