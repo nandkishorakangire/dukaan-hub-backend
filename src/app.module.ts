@@ -118,7 +118,16 @@ function resolveNodeEnv(): string | undefined {
         if (error) {
           throw new Error(`Environment validation failed: ${error.message}`);
         }
-        return value as Record<string, any>;
+        // Fallback when an env file defines a key but leaves it empty (Nest precedence can pick that empty value).
+        const v = value as Record<string, any>;
+        const dbUrl = String(v.DATABASE_URL || '').trim();
+        const directUrl = String(v.DIRECT_DATABASE_URL || '').trim();
+        v.DATABASE_URL = dbUrl || directUrl;
+        v.DIRECT_DATABASE_URL = directUrl || dbUrl;
+        if (!v.DATABASE_URL) {
+          throw new Error('Environment validation failed: "DATABASE_URL" is required (or set DIRECT_DATABASE_URL)');
+        }
+        return v;
       },
     }),
     ThrottlerModule.forRootAsync({
