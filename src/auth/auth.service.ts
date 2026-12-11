@@ -26,6 +26,7 @@ import { FirebaseAdminProviderService } from './providers/firebase-admin.provide
 import { PasswordProviderService } from './providers/password.provider';
 import { PhoneOtpProviderService } from './providers/phone-otp.provider';
 import { SocialProviderName, SocialProviderService } from './providers/social.provider';
+import { CaptchaService } from './captcha.service';
 import { DbService } from '../db/db.service';
 import { PublicUser } from '../users/user.select';
 import { UsersService } from '../users/users.service';
@@ -99,9 +100,11 @@ export class AuthService {
     private readonly phoneOtp: PhoneOtpProviderService,
     private readonly firebaseAdmin: FirebaseAdminProviderService,
     private readonly social: SocialProviderService,
+    private readonly captcha: CaptchaService,
   ) {}
 
   async register(dto: RegisterDto): Promise<AuthResponse> {
+    await this.captcha.assertValid(dto.captchaToken);
     const email = normalizeVerificationTarget('email', dto.email);
     await verifyVerificationToken(this.jwt, this.config, dto.email_verification_token, {
       target: email,
@@ -153,6 +156,8 @@ export class AuthService {
   }
 
   async login(dto: LoginDto): Promise<AuthResponse> {
+    // Captcha intentionally disabled for login for now.
+    // await this.captcha.assertValid(dto.captchaToken);
     const user = await this.users.findByEmail(dto.email);
     if (!user) throw new UnauthorizedException('Invalid email or password');
     if (user.is_disabled) throw new UnauthorizedException('Account is disabled');
@@ -251,6 +256,7 @@ export class AuthService {
   /* ------------------------------------------------------------------ */
 
   async requestOtp(dto: RequestOtpDto) {
+    await this.captcha.assertValid(dto.captchaToken);
     const phone = normalizePhone(dto.phone);
     if (!/^[6-9]\d{9}$/.test(phone)) {
       throw new BadRequestException('Enter a valid 10-digit mobile number');

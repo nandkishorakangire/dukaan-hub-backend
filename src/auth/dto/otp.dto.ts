@@ -28,6 +28,12 @@ export class RequestOtpDto {
   @IsOptional()
   @IsBoolean()
   force_sms?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(5000)
+  captchaToken?: string;
 }
 
 export class VerifyOtpDto {

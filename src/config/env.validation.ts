@@ -58,7 +58,10 @@ export const envValidationSchema = Joi.object({
   PHONE_OTP_PROVIDERS: Joi.string().allow('').default('firebase,phone.email,fast2sms'),
   FIREBASE_WEB_API_KEY: Joi.string().allow('').default(''),
   FIREBASE_SERVICE_ACCOUNT_JSON: Joi.string().allow('').default(''),
-  FIREBASE_RECAPTCHA_TOKEN: Joi.string().allow('').default(''),
+  // Captcha verification (Google reCAPTCHA)
+  CAPTCHA_PROVIDER: Joi.string().valid('', 'none', 'recaptcha').default(''),
+  RECAPTCHA_SECRET_KEY: Joi.string().allow('').default(''),
+  RECAPTCHA_MIN_SCORE: Joi.number().min(0).max(1).default(0.5),
   RESEND_API_KEY: Joi.string().allow('').default(''),
   EMAIL_FROM: Joi.string().allow('').default(''),
   BRAVO_EMAIL_WEBHOOK_URL: Joi.string().uri().allow('').default(''),

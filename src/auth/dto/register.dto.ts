@@ -41,4 +41,10 @@ export class RegisterDto {
   @IsString()
   @MinLength(1)
   phone_verification_token?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(5000)
+  captchaToken?: string;
 }

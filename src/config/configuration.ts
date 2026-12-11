@@ -147,6 +147,9 @@ export interface AppConfig {
     phoneOtpProviders: string;
     firebaseWebApiKey: string;
     firebaseServiceAccountJson: string;
+    captchaProvider: string;
+    recaptchaSecretKey: string;
+    recaptchaMinScore: number;
     phoneEmailUrl: string;
     phoneEmailApiKey: string;
     phoneEmailClientId: string;
@@ -341,6 +344,9 @@ export default (): AppConfig => ({
     phoneOtpProviders: process.env.PHONE_OTP_PROVIDERS ?? 'firebase,phone.email,fast2sms',
     firebaseWebApiKey: process.env.FIREBASE_WEB_API_KEY ?? '',
     firebaseServiceAccountJson: process.env.FIREBASE_SERVICE_ACCOUNT_JSON ?? '',
+    captchaProvider: process.env.CAPTCHA_PROVIDER ?? '',
+    recaptchaSecretKey: process.env.RECAPTCHA_SECRET_KEY ?? '',
+    recaptchaMinScore: Number(process.env.RECAPTCHA_MIN_SCORE ?? 0.5),
     phoneEmailUrl: process.env.PHONE_EMAIL_OTP_URL ?? '',
     phoneEmailApiKey: process.env.PHONE_EMAIL_API_KEY ?? '',
     phoneEmailClientId: process.env.PHONE_EMAIL_CLIENT_ID ?? '',
