@@ -26,12 +26,16 @@
     "test:cov": "jest --coverage",
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "prisma:generate": "prisma generate",
+    "prisma:generate:monitor": "prisma generate --config prisma/monitor.prisma.config.ts",
+    "prisma:generate:admin-personal": "prisma generate --config prisma/admin-personal.prisma.config.ts",
+    "prisma:generate:admin-personal-postgres": "prisma generate --config prisma/admin-personal.postgres.prisma.config.ts",
+    "prisma:generate:all": "npm run prisma:generate && npm run prisma:generate:monitor && npm run prisma:generate:admin-personal && npm run prisma:generate:admin-personal-postgres",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
     "prisma:studio": "prisma studio",
     "db:push": "prisma db push",
     "db:seed": "prisma db seed",
-    "postinstall": "prisma generate"
+    "postinstall": "npm run prisma:generate:all"
   },
   "prisma": {
     "seed": "ts-node --transpile-only prisma/seed.ts"
