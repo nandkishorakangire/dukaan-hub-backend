@@ -28,21 +28,35 @@ function makeClient(url: string): { client: AdminPersonalClient; cleanup: () => 
 export class AdminPersonalPrismaService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AdminPersonalPrismaService.name);
 
-  /** Primary store (source of truth). Prefer managed Postgres in multi-instance deployments. */
-  public readonly primary: AdminPersonalClient;
+  public readonly enabled: boolean;
+  /** Primary store (source of truth). Null when ADMIN_PERSONAL_DATABASE_URL is not configured. */
+  public readonly primary: AdminPersonalClient | null;
   /** Optional local replica (e.g. SQLite file). Used for read fallback / local copy. */
   public readonly replica: AdminPersonalClient | null;
 
-  public readonly primaryProvider: 'sqlite' | 'postgresql';
+  public readonly primaryProvider: 'sqlite' | 'postgresql' | null;
   public readonly replicaProvider: 'sqlite' | 'postgresql' | null;
   public readonly replicaEnabled: boolean;
 
   private readonly cleanupFns: Array<() => Promise<void>> = [];
 
   constructor(config: ConfigService) {
-    const primaryUrl = config.getOrThrow<string>('adminPersonal.databaseUrl');
+    const primaryUrl = (config.get<string>('adminPersonal.databaseUrl') || '').trim();
     const replicaUrl = (config.get<string>('adminPersonal.replicaDatabaseUrl') || '').trim();
+
+    if (!primaryUrl) {
+      this.enabled = false;
+      this.primary = null;
+      this.replica = null;
+      this.primaryProvider = null;
+      this.replicaProvider = null;
+      this.replicaEnabled = false;
+      this.logger.log('Admin-personal DB disabled (ADMIN_PERSONAL_DATABASE_URL not set)');
+      return;
+    }
+
     const primary = makeClient(primaryUrl);
+    this.enabled = true;
     this.primary = primary.client;
     this.cleanupFns.push(primary.cleanup);
     this.primaryProvider = isPostgresUrl(primaryUrl) ? 'postgresql' : 'sqlite';
@@ -62,6 +76,7 @@ export class AdminPersonalPrismaService implements OnModuleInit, OnModuleDestroy
   }
 
   async onModuleInit() {
+    if (!this.enabled || !this.primary) return;
     await this.primary.$connect();
     if (this.replica) await this.replica.$connect();
 
@@ -86,8 +101,8 @@ export class AdminPersonalPrismaService implements OnModuleInit, OnModuleDestroy
   }
 
   async onModuleDestroy() {
-    await this.primary.$disconnect();
-    if (this.replica) await this.replica.$disconnect();
+    if (this.primary) await this.primary.$disconnect().catch(() => undefined);
+    if (this.replica) await this.replica.$disconnect().catch(() => undefined);
     await Promise.all(this.cleanupFns.map((fn) => fn().catch(() => undefined)));
   }
 

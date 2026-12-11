@@ -394,9 +394,12 @@ export default (): AppConfig => ({
     bootstrapSystemAdminName: process.env.MONITOR_BOOTSTRAP_SYSTEM_ADMIN_NAME ?? 'System Admin',
   },
   adminPersonal: {
-    databaseUrl: process.env.ADMIN_PERSONAL_DATABASE_URL ?? 'file:./admin-personal.db',
-    primaryDatabaseUrl: process.env.ADMIN_PERSONAL_PRIMARY_DATABASE_URL ?? process.env.ADMIN_PERSONAL_DATABASE_URL ?? 'file:./admin-personal.db',
-    replicaDatabaseUrl: process.env.ADMIN_PERSONAL_REPLICA_DATABASE_URL ?? '',
+    // Optional. When unset, admin-personal DB initialization/usage is skipped.
+    databaseUrl: (process.env.ADMIN_PERSONAL_DATABASE_URL ?? '').trim(),
+    primaryDatabaseUrl:
+      (process.env.ADMIN_PERSONAL_PRIMARY_DATABASE_URL ?? '').trim() ||
+      (process.env.ADMIN_PERSONAL_DATABASE_URL ?? '').trim(),
+    replicaDatabaseUrl: (process.env.ADMIN_PERSONAL_REPLICA_DATABASE_URL ?? '').trim(),
     replicaEnabled: bool(process.env.ADMIN_PERSONAL_REPLICA_ENABLED),
     syncIntervalMinutes: Number(process.env.ADMIN_PERSONAL_SYNC_INTERVAL_MINUTES ?? 1440),
     syncDailyEnabled: process.env.ADMIN_PERSONAL_SYNC_DAILY_ENABLED ? bool(process.env.ADMIN_PERSONAL_SYNC_DAILY_ENABLED) : true,

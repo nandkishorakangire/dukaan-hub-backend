@@ -8,18 +8,20 @@ import { AdminPersonalPrismaService } from './admin-personal-prisma.service';
  */
 @Injectable()
 export class AdminPersonalDbContext {
+  readonly enabled: boolean;
   readonly primary: any;
   readonly replica: any;
-  readonly primaryDb: DbAdapter;
+  readonly primaryDb: DbAdapter | null;
   readonly replicaDb: DbAdapter | null;
-  readonly primaryProvider: 'sqlite' | 'postgresql';
+  readonly primaryProvider: 'sqlite' | 'postgresql' | null;
   readonly replicaProvider: 'sqlite' | 'postgresql' | null;
   readonly replicaEnabled: boolean;
 
   constructor(private readonly prisma: AdminPersonalPrismaService) {
+    this.enabled = prisma.enabled;
     this.primary = prisma.primary;
     this.replica = prisma.replica;
-    this.primaryDb = new DbAdapter(prisma.primary);
+    this.primaryDb = prisma.primary ? new DbAdapter(prisma.primary) : null;
     this.replicaDb = prisma.replica ? new DbAdapter(prisma.replica) : null;
     this.primaryProvider = prisma.primaryProvider;
     this.replicaProvider = prisma.replicaProvider;
