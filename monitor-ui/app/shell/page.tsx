@@ -131,7 +131,7 @@ export default function ShellPage() {
       <Panel
         title="Terminal"
         subtitle="Run a command and see output in one place"
-        right={result ? <span className={`status-badge ${result.ok ? 'passed' : 'failed'}`}>{result.ok ? 'ok' : `exit ${result.exitCode ?? 'null'}`}</span> : undefined}
+        action={result ? <span className={`status-badge ${result.ok ? 'passed' : 'failed'}`}>{result.ok ? 'ok' : `exit ${result.exitCode ?? 'null'}`}</span> : undefined}
       >
         <div className="panel-body" style={{ display: 'grid', gap: 12 }}>
           <div className="form-grid">
