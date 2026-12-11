@@ -93,7 +93,7 @@ export default function ShellPage() {
 
   const selectedShell = env?.shells.find((s) => s.id === shell);
   const commandPlaceholder = shell === 'node'
-    ? "process.cwd()"
+    ? "console.log(process.cwd())"
     : shell === 'python'
       ? "print('hello')"
       : "pwd";
