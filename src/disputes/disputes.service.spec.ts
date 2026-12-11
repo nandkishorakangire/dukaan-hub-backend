@@ -1,16 +1,22 @@
 import { DisputeStatus } from '@prisma/client';
 import { DisputesService } from './disputes.service';
-import { PrismaService } from '../prisma/prisma.service';
 
 function build() {
   const prisma = {
     dispute: { findMany: jest.fn(), count: jest.fn(), create: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
     order: { update: jest.fn() },
-    $transaction: jest.fn(async (ops: any[]) => Promise.all(ops)),
   } as any;
+  const db: any = {
+    findMany: jest.fn((m: string, a: any) => prisma[m].findMany(a)),
+    count: jest.fn((m: string, a: any) => prisma[m].count(a)),
+    create: jest.fn((m: string, a: any) => prisma[m].create(a)),
+    findOne: jest.fn((m: string, a: any) => prisma[m].findUnique(a)),
+    updateOne: jest.fn((m: string, a: any) => prisma[m].update(a)),
+    transaction: jest.fn(async (ops: any[]) => Promise.all(ops)),
+  };
   const settings = { list: jest.fn().mockResolvedValue({}) } as any;
   const uploads = { save: jest.fn() } as any;
-  return { service: new DisputesService(prisma as PrismaService, settings, uploads), prisma, settings, uploads };
+  return { service: new DisputesService(db as any, settings, uploads), prisma, db, settings, uploads };
 }
 
 describe('DisputesService', () => {
@@ -45,7 +51,7 @@ describe('DisputesService', () => {
 
     expect(prisma.order.update).not.toHaveBeenCalled();
   });
-
+});
   it('SLA check flags open overdue disputes', async () => {
     const { service, prisma } = build();
     prisma.dispute.findMany.mockResolvedValue([{ id: 'd1', status: DisputeStatus.open, evidence_due_at: new Date('2020-01-01') }]);
@@ -79,4 +85,3 @@ describe('DisputesService', () => {
     prisma.dispute.findUnique.mockResolvedValue({ id: 'd1', status: DisputeStatus.open, metadata: {}, order: { marketplace: { owner_id: 's1' } } });
     await expect(service.addEvidence('d1', { type: 'image', content: 'hi' } as any, { id: 's1', role: 'seller', roles: ['seller'] } as any)).rejects.toThrow('not permitted');
   });
-});

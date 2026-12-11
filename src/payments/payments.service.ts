@@ -24,7 +24,7 @@ import {
 import { AuthenticatedUser, isAdmin } from '../common/types/authenticated-user';
 import { orderInclude } from '../orders/order.include';
 import { OrdersService } from '../orders/orders.service';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 import { paginate, PaginatedResult } from '../common/dto/pagination.dto';
 import { ConfirmPaymentDto, PaymentIntentDto, PaymentWebhookDto } from './dto/payment.dto';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -36,7 +36,7 @@ import { verifyHmacSha256 } from './providers/signature';
 @Injectable()
 export class PaymentsService {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly db: DbService,
     private readonly orders: OrdersService,
     private readonly config: ConfigService,
     private readonly gateways: PaymentGatewayService,
@@ -59,7 +59,7 @@ export class PaymentsService {
     if (order.status === 'cancelled') throw new BadRequestException('Order was cancelled');
 
     const savedMethod = dto.saved_method_id
-      ? await this.prisma.savedPaymentMethod.findFirst({
+      ? await this.db.findFirst('savedPaymentMethod', {
           where: { id: dto.saved_method_id, user_id: user.id },
         })
       : null;
@@ -130,11 +130,11 @@ export class PaymentsService {
     }
     if (order.payment_status === 'paid') return order;
 
-    let payment = await this.prisma.payment.findFirst({
+    let payment = await this.db.findFirst('payment', {
       where: { order_id: order.id, reference: dto.reference },
     });
     if (!payment && isSeller) {
-      payment = await this.prisma.payment.create({
+      payment = await this.db.create('payment', {
         data: {
           order_id: order.id,
           provider: dto.provider ?? PaymentProvider.vendor_qr,
@@ -157,7 +157,7 @@ export class PaymentsService {
         !Array.isArray(payment.payload) &&
         (payment.payload as Record<string, unknown>).gateway === 'razorpay');
     if (!isSeller && !currentIsRazorpay) {
-      const pendingRazorpay = await this.prisma.payment.findFirst({
+      const pendingRazorpay = await this.db.findFirst('payment', {
         where: {
           order_id: order.id,
           id: { not: payment.id },
@@ -187,7 +187,7 @@ export class PaymentsService {
     const payload = this.mergedPayload(payment.payload, verification?.payloadPatch);
     if (payload) paymentUpdate.payload = payload;
 
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const updated = await this.db.transaction(async (tx: any) => {
       await tx.payment.update({
         where: { id: payment.id },
         data: paymentUpdate,
@@ -210,7 +210,7 @@ export class PaymentsService {
 
   async list(orderId: string, user: AuthenticatedUser) {
     await this.orders.getById(orderId, user);
-    return this.prisma.payment.findMany({
+    return this.db.findMany('payment', {
       where: { order_id: orderId },
       orderBy: { created_at: 'desc' },
     });
@@ -231,7 +231,7 @@ export class PaymentsService {
       invalid: 'Invalid webhook signature',
     });
 
-    const payment = await this.prisma.payment.findUnique({ where: { reference: dto.reference } });
+    const payment = await this.db.findOne('payment', { where: { reference: dto.reference } });
     if (!payment) throw new NotFoundException('Payment not found');
 
     const status =
@@ -263,7 +263,7 @@ export class PaymentsService {
         headers,
       });
     } catch (e: any) {
-      await this.prisma.webhookEventLog.create({
+      await this.db.create('webhookEventLog', {
         data: {
           provider: slug,
           event_id: `rejected-${payloadHash}`,
@@ -278,64 +278,64 @@ export class PaymentsService {
     }
     const eventId = event?.eventId || payloadHash;
     try {
-      await this.prisma.webhookEventLog.create({ data: { provider: slug, event_id: eventId, payload_hash: payloadHash, event_type: event?.event, status: 'received' } });
+      await this.db.create('webhookEventLog', { data: { provider: slug, event_id: eventId, payload_hash: payloadHash, event_type: event?.event, status: 'received' } });
     } catch (e: any) {
       if (e?.code === 'P2002') return { received: true }; // duplicate webhook
       throw e;
     }
 
     if (!event) {
-      await this.prisma.webhookEventLog.update({ where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date() } }).catch(() => undefined);
+      await this.db.updateOne('webhookEventLog', { where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date() } }).catch(() => undefined);
       return { received: true };
     }
-    await this.prisma.webhookEventLog.update({ where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { event_type: event.event, status: 'processing' } }).catch(() => undefined);
+    await this.db.updateOne('webhookEventLog', { where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { event_type: event.event, status: 'processing' } }).catch(() => undefined);
 
     // Refund webhook events: update Refund record + sync payment status (idempotent).
     if (event.refund) {
       const providerRefundId = event.refund.providerRefundId;
       if (providerRefundId) {
-        const refund = await this.prisma.refund.findFirst({ where: { provider_refund_id: providerRefundId } });
+        const refund = await this.db.findFirst('refund', { where: { provider_refund_id: providerRefundId } });
         if (refund) {
           const nextStatus = event.refund.status === 'processed' ? RefundStatus.succeeded : event.refund.status === 'failed' ? RefundStatus.failed : RefundStatus.processing;
           if (refund.status !== nextStatus) {
-            await this.prisma.refund.update({
+            await this.db.updateOne('refund', {
               where: { id: refund.id },
               data: { status: nextStatus, processed_at: nextStatus === RefundStatus.succeeded || nextStatus === RefundStatus.failed ? new Date() : null, metadata: { ...(refund.metadata as any || {}), last_webhook_event: event.event, last_webhook_at: new Date().toISOString() } as any },
             });
             await this.syncRefundPaymentStatus(refund.payment_id);
           }
-          await this.prisma.webhookEventLog.update({ where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'processed', processed_at: new Date() } }).catch(() => undefined);
+          await this.db.updateOne('webhookEventLog', { where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'processed', processed_at: new Date() } }).catch(() => undefined);
           return { received: true };
         }
       }
       // No matching refund record - ignore to avoid corrupting payment state.
-      await this.prisma.webhookEventLog.update({ where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date() } }).catch(() => undefined);
+      await this.db.updateOne('webhookEventLog', { where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date() } }).catch(() => undefined);
       return { received: true };
     }
 
     // Provider dispute/chargeback events create or update dispute records when
     // enabled. They never automatically cancel fulfilled orders or issue refunds.
     if (event.dispute) {
-      const cfg = await this.prisma.appSetting.findUnique({ where: { key: 'dispute_provider_integration_enabled' } }).catch(() => null);
+      const cfg = await this.db.findOne('appSetting', { where: { key: 'dispute_provider_integration_enabled' } }).catch(() => null);
       if (cfg?.value === 'false') {
-        await this.prisma.webhookEventLog.update({ where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date(), error: 'provider_disputes_disabled' } }).catch(() => undefined);
+        await this.db.updateOne('webhookEventLog', { where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date(), error: 'provider_disputes_disabled' } }).catch(() => undefined);
         return { received: true };
       }
 
       let payment: Payment | null = null;
-      if (event.reference) payment = await this.prisma.payment.findUnique({ where: { reference: event.reference } });
+      if (event.reference) payment = await this.db.findOne('payment', { where: { reference: event.reference } });
       if (!payment && adapter.findWebhookPayment) payment = await adapter.findWebhookPayment(event);
       if (!payment && event.dispute.providerPaymentId) {
-        payment = await this.prisma.payment.findFirst({ where: { payload: { path: ['razorpay_payment_id'], equals: event.dispute.providerPaymentId } } });
+        payment = await this.db.findFirst('payment', { where: { payload: { path: ['razorpay_payment_id'], equals: event.dispute.providerPaymentId } } });
       }
       if (!payment) {
-        await this.prisma.webhookEventLog.update({ where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date(), error: 'payment_not_found' } }).catch(() => undefined);
+        await this.db.updateOne('webhookEventLog', { where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date(), error: 'payment_not_found' } }).catch(() => undefined);
         return { received: true };
       }
 
       const providerDisputeId = event.dispute.providerDisputeId;
       const existing = providerDisputeId
-        ? await this.prisma.dispute.findFirst({ where: { provider_dispute_id: providerDisputeId, provider: payment.provider } })
+        ? await this.db.findFirst('dispute', { where: { provider_dispute_id: providerDisputeId, provider: payment.provider } })
         : null;
       const disputeStatus = (event.dispute.status ?? 'open') as DisputeStatus;
       const terminal = ['won', 'lost', 'closed', 'recovered'].includes(disputeStatus);
@@ -354,33 +354,33 @@ export class PaymentsService {
       const existingMetadata = (existing?.metadata as any || {});
       const metadata = { ...existingMetadata, provider_event: event.event, provider_dispute: event.dispute.metadata ?? existingMetadata.provider_dispute ?? null, provider_last_webhook_at: new Date().toISOString() } as any;
       if (existing) {
-        await this.prisma.dispute.update({ where: { id: existing.id }, data: { ...disputeData, metadata } });
+        await this.db.updateOne('dispute', { where: { id: existing.id }, data: { ...disputeData, metadata } });
       } else {
-        await this.prisma.dispute.create({ data: { ...disputeData, metadata, opened_by_id: null } });
+        await this.db.create('dispute', { data: { ...disputeData, metadata, opened_by_id: null } });
       }
-      await this.prisma.webhookEventLog.update({ where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'processed', processed_at: new Date() } }).catch(() => undefined);
+      await this.db.updateOne('webhookEventLog', { where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'processed', processed_at: new Date() } }).catch(() => undefined);
       return { received: true };
     }
 
     if (event.status === null) {
-      await this.prisma.webhookEventLog.update({ where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date() } }).catch(() => undefined);
+      await this.db.updateOne('webhookEventLog', { where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date() } }).catch(() => undefined);
       return { received: true };
     }
 
     let payment: Payment | null = null;
     if (event.reference) {
-      payment = await this.prisma.payment.findUnique({ where: { reference: event.reference } });
+      payment = await this.db.findOne('payment', { where: { reference: event.reference } });
     }
     if (!payment && adapter.findWebhookPayment) {
       payment = await adapter.findWebhookPayment(event);
     }
     if (!payment) {
-      await this.prisma.webhookEventLog.update({ where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date(), error: 'payment_not_found' } }).catch(() => undefined);
+      await this.db.updateOne('webhookEventLog', { where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date(), error: 'payment_not_found' } }).catch(() => undefined);
       throw new NotFoundException('Payment not found for webhook event');
     }
 
     const result = await this.applyPaymentEvent(payment, event.status, event.event, event.payloadPatch);
-    await this.prisma.webhookEventLog.update({ where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'processed', processed_at: new Date() } }).catch(() => undefined);
+    await this.db.updateOne('webhookEventLog', { where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'processed', processed_at: new Date() } }).catch(() => undefined);
     return result;
   }
 
@@ -406,9 +406,9 @@ export class PaymentsService {
   }
 
   private async syncRefundPaymentStatus(paymentId: string) {
-    const payment = await this.prisma.payment.findUnique({ where: { id: paymentId }, select: { id: true, order_id: true, amount: true, status: true } });
+    const payment = await this.db.findOne('payment', { where: { id: paymentId }, select: { id: true, order_id: true, amount: true, status: true } });
     if (!payment) return;
-    const agg = await this.prisma.refund.aggregate({
+    const agg = await this.db.aggregate('refund', {
       where: { payment_id: paymentId, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } },
       _sum: { amount: true },
     });
@@ -423,8 +423,8 @@ export class PaymentsService {
       nextStatus = PaymentStatus.partially_refunded;
     }
     if (nextStatus !== payment.status) {
-      await this.prisma.payment.update({ where: { id: paymentId }, data: { status: nextStatus } });
-      await this.prisma.order.update({ where: { id: payment.order_id }, data: { payment_status: nextStatus } });
+      await this.db.updateOne('payment', { where: { id: paymentId }, data: { status: nextStatus } });
+      await this.db.updateOne('order', { where: { id: payment.order_id }, data: { payment_status: nextStatus } });
     }
   }
 
@@ -433,16 +433,16 @@ export class PaymentsService {
     const data: Prisma.PaymentUpdateInput = { status };
     const merged = this.mergedPayload(payment.payload, { ...(payloadPatch ?? {}), last_event: event, last_event_at: new Date().toISOString() });
     if (merged) data.payload = merged;
-    const updatedPayment = await this.prisma.payment.update({ where: { id: payment.id }, data });
+    const updatedPayment = await this.db.updateOne('payment', { where: { id: payment.id }, data });
     if (status === PaymentStatus.paid) {
-      const order = await this.prisma.order.update({
+      const order = await this.db.updateOne('order', {
         where: { id: payment.order_id },
         data: { payment_status: PaymentStatus.paid, payment_reference: payment.reference, status: 'confirmed' },
         include: orderInclude,
       });
       if (order.status === 'confirmed') this.orders.broadcastOrder(order, `Payment confirmed for ${order.order_number}`);
     } else {
-      await this.prisma.order.update({ where: { id: payment.order_id }, data: { payment_status: status } }).catch(() => undefined);
+      await this.db.updateOne('order', { where: { id: payment.order_id }, data: { payment_status: status } }).catch(() => undefined);
     }
     return { received: true as const, payment: updatedPayment };
   }
@@ -452,18 +452,18 @@ export class PaymentsService {
       ...(query.status ? { status: query.status } : {}),
       ...(query.provider ? { provider: query.provider } : {}),
     };
-    const [rows, total] = await this.prisma.$transaction([
-      this.prisma.payment.findMany({
+    const [rows, total] = await this.db.transaction([
+      this.db.findMany('payment', {
         where,
         include: { order: { select: { id: true, order_number: true, buyer: { select: { id: true, name: true, email: true } } } } },
         orderBy: { created_at: 'desc' },
         skip: (query.page - 1) * query.limit,
         take: query.limit,
       }),
-      this.prisma.payment.count({ where }),
+      this.db.count('payment', { where }),
     ]);
-    const ids = rows.map((r) => r.id);
-    const refundGroups = ids.length ? await this.prisma.refund.groupBy({
+    const ids = rows.map((r: any) => r.id);
+    const refundGroups = ids.length ? await this.db.groupBy('refund', {
       by: ['payment_id', 'status'],
       where: { payment_id: { in: ids }, status: { in: [RefundStatus.succeeded, RefundStatus.recorded, RefundStatus.requested, RefundStatus.approved, RefundStatus.processing] } },
       _sum: { amount: true },
@@ -480,7 +480,7 @@ export class PaymentsService {
   }
 
   async adminMarkRefunded(id: string, actorId: string, body: { amount?: number; reason?: string } = {}) {
-    return this.prisma.$transaction(async (tx) => {
+    return this.db.transaction(async (tx: any) => {
       if (typeof (tx as any).$queryRaw === 'function') {
         await (tx as any).$queryRaw(Prisma.sql`SELECT id FROM "payments" WHERE id = ${id} FOR UPDATE`);
       }
@@ -522,7 +522,7 @@ export class PaymentsService {
 
   private async notifyCriticalReconciliationMismatch(mismatch: { id?: string; order_id?: string | null; payment_id?: string | null; type?: string }) {
     if (!this.notifications) return;
-    const admins = await this.prisma.user.findMany({
+    const admins = await this.db.findMany('user', {
       where: { OR: [{ role: { in: [Role.admin, Role.finance, Role.support] } }, { roles: { hasSome: [Role.admin, Role.finance, Role.support] } }] },
       select: { id: true },
     }).catch(() => []);
@@ -538,20 +538,20 @@ export class PaymentsService {
 
   async adminReconciliationSummary() {
     const [paymentsByStatus, refundedPayments, partiallyRefundedPayments, refundRecords, openDisputes, paidOrdersRefunded, refundAmountAgg, requestedRefunds, openMismatches, failedRefunds, processingRefunds] = await Promise.all([
-      this.prisma.payment.groupBy({ by: ['status'], _count: { _all: true }, _sum: { amount: true } }),
-      this.prisma.payment.count({ where: { status: PaymentStatus.refunded } }),
-      this.prisma.payment.count({ where: { status: PaymentStatus.partially_refunded } }),
-      this.prisma.refund.count(),
-      this.prisma.dispute.count({ where: { status: { in: ['open', 'needs_evidence', 'under_review'] as any } } }),
-      this.prisma.order.count({ where: { payment_status: PaymentStatus.refunded } }),
-      this.prisma.refund.aggregate({ where: { status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } }, _sum: { amount: true } }),
-      this.prisma.refund.count({ where: { status: RefundStatus.requested } }),
-      this.prisma.reconciliationMismatch.count({ where: { status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.manual_review, ReconciliationMismatchStatus.suggested] } } }),
-      this.prisma.refund.count({ where: { status: RefundStatus.failed } }),
-      this.prisma.refund.count({ where: { status: RefundStatus.processing } }),
+      this.db.groupBy('payment', { by: ['status'], _count: { _all: true }, _sum: { amount: true } }),
+      this.db.count('payment', { where: { status: PaymentStatus.refunded } }),
+      this.db.count('payment', { where: { status: PaymentStatus.partially_refunded } }),
+      this.db.count('refund', ),
+      this.db.count('dispute', { where: { status: { in: ['open', 'needs_evidence', 'under_review'] as any } } }),
+      this.db.count('order', { where: { payment_status: PaymentStatus.refunded } }),
+      this.db.aggregate('refund', { where: { status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } }, _sum: { amount: true } }),
+      this.db.count('refund', { where: { status: RefundStatus.requested } }),
+      this.db.count('reconciliationMismatch', { where: { status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.manual_review, ReconciliationMismatchStatus.suggested] } } }),
+      this.db.count('refund', { where: { status: RefundStatus.failed } }),
+      this.db.count('refund', { where: { status: RefundStatus.processing } }),
     ]);
     return {
-      paymentsByStatus: paymentsByStatus.map((r) => ({ status: r.status, count: r._count._all, total: r._sum.amount })),
+      paymentsByStatus: paymentsByStatus.map((r: any) => ({ status: r.status, count: r._count._all, total: r._sum.amount })),
       refundedPayments,
       partiallyRefundedPayments,
       refundRecords,
@@ -568,7 +568,7 @@ export class PaymentsService {
   async adminReconciliationRun(actorId: string, source: 'manual' | 'scheduler' = 'manual') {
     const summary = await this.adminReconciliationSummary();
     // Basic mismatch detection (DB-first foundation). Provider auto-sync is next slice.
-    const paidPayments = await this.prisma.payment.findMany({
+    const paidPayments = await this.db.findMany('payment', {
       where: { status: { in: [PaymentStatus.paid, PaymentStatus.partially_refunded, PaymentStatus.refunded] } },
       include: { order: { select: { id: true, payment_status: true, status: true } } },
       take: 500,
@@ -581,17 +581,17 @@ export class PaymentsService {
         issues.push({ type: 'db_paid_gateway_or_order_failed', severity: 'critical', details: { payment_status: p.status, order_payment_status: p.order.payment_status } });
       }
       if (p.status === PaymentStatus.refunded) {
-        const succeeded = await this.prisma.refund.count({ where: { payment_id: p.id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } } });
+        const succeeded = await this.db.count('refund', { where: { payment_id: p.id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } } });
         if (succeeded === 0) issues.push({ type: 'refunded_without_refund_record', severity: 'high', details: { payment_id: p.id } });
       }
       if (p.status === PaymentStatus.paid) {
-        const succeeded = await this.prisma.refund.count({ where: { payment_id: p.id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } } });
+        const succeeded = await this.db.count('refund', { where: { payment_id: p.id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } } });
         if (succeeded > 0) issues.push({ type: 'payment_paid_but_has_succeeded_refunds', severity: 'medium', details: { payment_id: p.id, succeeded_refunds: succeeded } });
       }
       for (const issue of issues) {
-        const existing = await this.prisma.reconciliationMismatch.findFirst({ where: { payment_id: p.id, type: issue.type, status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.manual_review, ReconciliationMismatchStatus.suggested] } } });
+        const existing = await this.db.findFirst('reconciliationMismatch', { where: { payment_id: p.id, type: issue.type, status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.manual_review, ReconciliationMismatchStatus.suggested] } } });
         if (!existing) {
-          const mismatch = await this.prisma.reconciliationMismatch.create({ data: { order_id: p.order_id, payment_id: p.id, type: issue.type, severity: issue.severity, status: ReconciliationMismatchStatus.open, source_of_truth: 'db', details: issue.details as any } });
+          const mismatch = await this.db.create('reconciliationMismatch', { data: { order_id: p.order_id, payment_id: p.id, type: issue.type, severity: issue.severity, status: ReconciliationMismatchStatus.open, source_of_truth: 'db', details: issue.details as any } });
           created++;
           if (issue.severity === 'critical') {
             criticalMismatchesCreated++;
@@ -601,38 +601,38 @@ export class PaymentsService {
       }
     }
     // Priority mismatch: DB/order says paid but latest gateway payment failed
-    const failedPayments = await this.prisma.payment.findMany({ where: { status: PaymentStatus.failed }, include: { order: { select: { id: true, payment_status: true } } }, take: 500 });
+    const failedPayments = await this.db.findMany('payment', { where: { status: PaymentStatus.failed }, include: { order: { select: { id: true, payment_status: true } } }, take: 500 });
     for (const p of failedPayments) {
       if ([PaymentStatus.paid, PaymentStatus.partially_refunded].includes(p.order.payment_status as any)) {
         const type = 'db_paid_gateway_failed';
-        const existing = await this.prisma.reconciliationMismatch.findFirst({ where: { payment_id: p.id, type, status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.manual_review, ReconciliationMismatchStatus.suggested] } } });
+        const existing = await this.db.findFirst('reconciliationMismatch', { where: { payment_id: p.id, type, status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.manual_review, ReconciliationMismatchStatus.suggested] } } });
         if (!existing) {
-          const mismatch = await this.prisma.reconciliationMismatch.create({ data: { order_id: p.order_id, payment_id: p.id, type, severity: 'critical', status: ReconciliationMismatchStatus.open, source_of_truth: 'db', details: { payment_status: p.status, order_payment_status: p.order.payment_status } as any } });
+          const mismatch = await this.db.create('reconciliationMismatch', { data: { order_id: p.order_id, payment_id: p.id, type, severity: 'critical', status: ReconciliationMismatchStatus.open, source_of_truth: 'db', details: { payment_status: p.status, order_payment_status: p.order.payment_status } as any } });
           created++;
           criticalMismatchesCreated++;
           await this.notifyCriticalReconciliationMismatch({ id: mismatch.id, order_id: p.order_id, payment_id: p.id, type });
         }
       }
     }
-    const mismatchCount = await this.prisma.reconciliationMismatch.count({ where: { status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.manual_review, ReconciliationMismatchStatus.suggested] } } });
+    const mismatchCount = await this.db.count('reconciliationMismatch', { where: { status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.manual_review, ReconciliationMismatchStatus.suggested] } } });
     return { ran_at: new Date().toISOString(), actor_id: actorId, mode: source, summary, mismatches_created: created, critical_mismatches_created: criticalMismatchesCreated, open_mismatches: mismatchCount };
   }
 
   async adminListMismatches(query: { page: number; limit: number; status?: ReconciliationMismatchStatus }) {
     const where: Prisma.ReconciliationMismatchWhereInput = { ...(query.status ? { status: query.status } : {}) };
-    const [data, total] = await this.prisma.$transaction([
-      this.prisma.reconciliationMismatch.findMany({ where, orderBy: { created_at: 'desc' }, skip: (query.page - 1) * query.limit, take: query.limit }),
-      this.prisma.reconciliationMismatch.count({ where }),
+    const [data, total] = await this.db.transaction([
+      this.db.findMany('reconciliationMismatch', { where, orderBy: { created_at: 'desc' }, skip: (query.page - 1) * query.limit, take: query.limit }),
+      this.db.count('reconciliationMismatch', { where }),
     ]);
     return paginate(data, total, query.page, query.limit);
   }
 
   async adminResolveMismatch(id: string, actorId: string, body: { status: ReconciliationMismatchStatus; resolution_note?: string; notes?: string; action_note?: string; assigned_to_id?: string; flag?: string; is_hold?: boolean }) {
-    const existing = await this.prisma.reconciliationMismatch.findUnique({ where: { id } });
+    const existing = await this.db.findOne('reconciliationMismatch', { where: { id } });
     if (!existing) throw new NotFoundException('Mismatch not found');
     const terminal = ['resolved', 'auto_fixed', 'ignored', 'rejected'].includes(body.status as any);
     const isHold = body.status === ('hold' as any) ? true : body.is_hold ?? (existing as any).is_hold ?? false;
-    return this.prisma.reconciliationMismatch.update({
+    return this.db.updateOne('reconciliationMismatch', {
       where: { id },
       data: {
         status: body.status,
@@ -649,16 +649,16 @@ export class PaymentsService {
   }
 
   async adminSuggestMismatchFix(id: string) {
-    const m = await this.prisma.reconciliationMismatch.findUnique({ where: { id } });
+    const m = await this.db.findOne('reconciliationMismatch', { where: { id } });
     if (!m) throw new NotFoundException('Mismatch not found');
     if (m.type === 'db_paid_gateway_failed' || m.type === 'db_paid_gateway_or_order_failed') {
       return { mismatch_id: id, suggestion: 'manual_review', safe_auto_fix: false, severity: 'critical', recommended_actions: ['verify_provider_status', 'hold_fulfillment', 'manual_reconcile_with_approval_log'], note: 'Critical: DB/order indicates paid while gateway/order indicates failed. Do not auto-fix. Verify provider status, hold fulfillment-sensitive actions, then reconcile/refund/cancel with approval log.' };
     }
     if (m.type === 'refunded_without_refund_record') {
       if (m.payment_id) {
-        const existingRecorded = await this.prisma.refund.count({ where: { payment_id: m.payment_id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } } });
+        const existingRecorded = await this.db.count('refund', { where: { payment_id: m.payment_id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } } });
         if (existingRecorded > 0) return { mismatch_id: id, suggestion: 'resolve_stale', safe_auto_fix: true, recommended_actions: ['resolve_stale'], note: 'Refund record now exists; mismatch is stale and can be resolved safely.' };
-        const existingCounted = await this.prisma.refund.count({ where: { payment_id: m.payment_id, status: { in: [RefundStatus.requested, RefundStatus.approved, RefundStatus.processing, RefundStatus.succeeded, RefundStatus.recorded] } } });
+        const existingCounted = await this.db.count('refund', { where: { payment_id: m.payment_id, status: { in: [RefundStatus.requested, RefundStatus.approved, RefundStatus.processing, RefundStatus.succeeded, RefundStatus.recorded] } } });
         if (existingCounted > 0) return { mismatch_id: id, suggestion: 'manual_review', safe_auto_fix: false, recommended_actions: ['inspect_pending_or_processing_refunds', 'avoid_duplicate_refund'], note: 'Pending/approved/processing refunds already reserve refundable amount; auto-creating another recorded refund would risk over-refund.' };
       }
       return { mismatch_id: id, suggestion: 'create_recorded_refund', safe_auto_fix: true, recommended_actions: ['create_recorded_refund', 'sync_payment_status'], note: 'Payment marked refunded but no succeeded/recorded refund record exists. Safe to create a recorded refund record and sync status.' };
@@ -670,17 +670,17 @@ export class PaymentsService {
   }
 
   async adminAutoFixMismatch(id: string, actorId: string) {
-    const m = await this.prisma.reconciliationMismatch.findUnique({ where: { id } });
+    const m = await this.db.findOne('reconciliationMismatch', { where: { id } });
     if (!m) throw new NotFoundException('Mismatch not found');
     const suggestion = await this.adminSuggestMismatchFix(id);
     if (!suggestion.safe_auto_fix) throw new BadRequestException('Mismatch is not safe for auto-fix; manual review required');
 
     if (suggestion.suggestion === 'create_recorded_refund' && m.payment_id) {
-      const payment = await this.prisma.payment.findUnique({ where: { id: m.payment_id } });
+      const payment = await this.db.findOne('payment', { where: { id: m.payment_id } });
       if (!payment) throw new NotFoundException('Payment not found');
-      const existingRecorded = await this.prisma.refund.count({ where: { payment_id: payment.id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } } });
+      const existingRecorded = await this.db.count('refund', { where: { payment_id: payment.id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } } });
       if (existingRecorded === 0) {
-        const countedAgg = await this.prisma.refund.aggregate({
+        const countedAgg = await this.db.aggregate('refund', {
           where: { payment_id: payment.id, status: { in: [RefundStatus.requested, RefundStatus.approved, RefundStatus.processing, RefundStatus.succeeded, RefundStatus.recorded] } },
           _sum: { amount: true },
         });
@@ -688,7 +688,7 @@ export class PaymentsService {
         const paymentAmount = Number(payment.amount);
         const remaining = Math.max(0, paymentAmount - counted);
         if (remaining > 0.0001 && counted <= 0.0001) {
-          await this.prisma.refund.create({
+          await this.db.create('refund', {
             data: {
               order_id: payment.order_id,
               payment_id: payment.id,
@@ -709,20 +709,20 @@ export class PaymentsService {
           throw new BadRequestException('Cannot auto-fix recorded refund because counted refunds already reserve payment; manual review required');
         }
       }
-      await this.prisma.reconciliationMismatch.update({ where: { id }, data: { status: ReconciliationMismatchStatus.auto_fixed, resolved_by_id: actorId, resolved_at: new Date(), resolution_note: 'Auto-fixed: created recorded refund record and synced payment status.' } });
+      await this.db.updateOne('reconciliationMismatch', { where: { id }, data: { status: ReconciliationMismatchStatus.auto_fixed, resolved_by_id: actorId, resolved_at: new Date(), resolution_note: 'Auto-fixed: created recorded refund record and synced payment status.' } });
       return { ok: true, action: 'create_recorded_refund' };
     }
 
     if (suggestion.suggestion === 'sync_payment_status' && m.payment_id) {
-      const payment = await this.prisma.payment.findUnique({ where: { id: m.payment_id } });
+      const payment = await this.db.findOne('payment', { where: { id: m.payment_id } });
       if (!payment) throw new NotFoundException('Payment not found');
       await this.syncRefundPaymentStatus(payment.id);
-      await this.prisma.reconciliationMismatch.update({ where: { id }, data: { status: ReconciliationMismatchStatus.auto_fixed, resolved_by_id: actorId, resolved_at: new Date(), resolution_note: 'Auto-fixed: synced payment status from succeeded refund records.' } });
+      await this.db.updateOne('reconciliationMismatch', { where: { id }, data: { status: ReconciliationMismatchStatus.auto_fixed, resolved_by_id: actorId, resolved_at: new Date(), resolution_note: 'Auto-fixed: synced payment status from succeeded refund records.' } });
       return { ok: true, action: 'sync_payment_status' };
     }
 
     if (suggestion.suggestion === 'resolve_stale') {
-      await this.prisma.reconciliationMismatch.update({ where: { id }, data: { status: ReconciliationMismatchStatus.auto_fixed, resolved_by_id: actorId, resolved_at: new Date(), resolution_note: 'Auto-fixed: mismatch condition no longer present (stale).' } });
+      await this.db.updateOne('reconciliationMismatch', { where: { id }, data: { status: ReconciliationMismatchStatus.auto_fixed, resolved_by_id: actorId, resolved_at: new Date(), resolution_note: 'Auto-fixed: mismatch condition no longer present (stale).' } });
       return { ok: true, action: 'resolve_stale' };
     }
 
@@ -731,7 +731,7 @@ export class PaymentsService {
 
   async adminAutoFixSafeMismatches(actorId: string, limit = 50) {
     const take = Math.min(200, Math.max(1, Number(limit) || 50));
-    const candidates = await this.prisma.reconciliationMismatch.findMany({
+    const candidates = await this.db.findMany('reconciliationMismatch', {
       where: { status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.suggested] } },
       orderBy: { created_at: 'asc' },
       take,
@@ -752,15 +752,15 @@ export class PaymentsService {
 
   async adminListWebhookEvents(query: { page: number; limit: number; provider?: string }) {
     const where: Prisma.WebhookEventLogWhereInput = { ...(query.provider ? { provider: query.provider } : {}) };
-    const [data, total] = await this.prisma.$transaction([
-      this.prisma.webhookEventLog.findMany({ where, orderBy: { created_at: 'desc' }, skip: (query.page - 1) * query.limit, take: query.limit }),
-      this.prisma.webhookEventLog.count({ where }),
+    const [data, total] = await this.db.transaction([
+      this.db.findMany('webhookEventLog', { where, orderBy: { created_at: 'desc' }, skip: (query.page - 1) * query.limit, take: query.limit }),
+      this.db.count('webhookEventLog', { where }),
     ]);
     return paginate(data, total, query.page, query.limit);
   }
 
   async adminReconciliationExport(format: 'csv' | 'json' | 'ai' | 'excel' | 'excel_html' | 'xlsx' = 'csv') {
-    const rows = await this.prisma.payment.findMany({
+    const rows = await this.db.findMany('payment', {
       include: { order: { select: { id: true, order_number: true, payment_status: true, status: true } }, refunds: { select: { id: true, amount: true, status: true, mode: true } } },
       orderBy: { created_at: 'desc' },
       take: 1000,

@@ -8,14 +8,23 @@ function build() {
     reconciliationMismatch: { findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn(), count: jest.fn(), create: jest.fn() },
     payment: { findUnique: jest.fn() },
     refund: { count: jest.fn(), create: jest.fn(), aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }) },
-    $transaction: jest.fn((fn: any) => fn(tx)),
+  };
+  const db: any = {
+    findOne: jest.fn((m: string, a: any) => prisma[m].findUnique(a)),
+    findMany: jest.fn((m: string, a: any) => prisma[m].findMany(a)),
+    count: jest.fn((m: string, a: any) => prisma[m].count(a)),
+    create: jest.fn((m: string, a: any) => prisma[m].create(a)),
+    updateOne: jest.fn((m: string, a: any) => prisma[m].update(a)),
+    updateMany: jest.fn((m: string, a: any) => prisma[m].updateMany(a)),
+    aggregate: jest.fn((m: string, a: any) => prisma[m].aggregate(a)),
+    transaction: jest.fn(async (arg: any) => (typeof arg === 'function' ? arg(tx) : Promise.all(arg))),
   };
   const orders: any = { broadcastOrder: jest.fn() };
   const config: any = { getOrThrow: jest.fn(() => ''), get: jest.fn(() => '') };
   const gateways: any = {};
-  const svc = new PaymentsService(prisma, orders, config, gateways);
+  const svc = new PaymentsService(db as any, orders, config, gateways);
   (svc as any).syncRefundPaymentStatus = jest.fn().mockResolvedValue(undefined);
-  return { svc, prisma };
+  return { svc, prisma, db, tx };
 }
 
 describe('PaymentsService reconciliation suggest/auto-fix', () => {

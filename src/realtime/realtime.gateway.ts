@@ -12,7 +12,7 @@ import {
 import { Server, Socket } from 'socket.io';
 import { AuthenticatedUser, isAdmin } from '../common/types/authenticated-user';
 import { AuthService } from '../auth/auth.service';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 import { ROUTES } from '../common/constants/routes';
 import { RealtimeService } from './realtime.service';
 
@@ -36,7 +36,7 @@ export class RealtimeGateway
   constructor(
     private readonly realtime: RealtimeService,
     private readonly auth: AuthService,
-    private readonly prisma: PrismaService,
+    private readonly db: DbService,
   ) {}
 
   afterInit(server: Server): void {
@@ -124,7 +124,7 @@ export class RealtimeGateway
   }
 
   private async canAccessOrder(orderId: string, user: AuthenticatedUser): Promise<boolean> {
-    const order = await this.prisma.order.findUnique({
+    const order = await this.db.findOne('order', {
       where: { id: orderId },
       select: { buyer_id: true, marketplace: { select: { owner_id: true } } },
     });

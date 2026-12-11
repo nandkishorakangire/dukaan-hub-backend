@@ -26,7 +26,7 @@ import { FirebaseAdminProviderService } from './providers/firebase-admin.provide
 import { PasswordProviderService } from './providers/password.provider';
 import { PhoneOtpProviderService } from './providers/phone-otp.provider';
 import { SocialProviderName, SocialProviderService } from './providers/social.provider';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 import { PublicUser } from '../users/user.select';
 import { UsersService } from '../users/users.service';
 import { LoginDto } from './dto/login.dto';
@@ -90,7 +90,7 @@ const SOCIAL_CHALLENGE_TTL_SECONDS = 10 * 60;
 @Injectable()
 export class AuthService {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly db: DbService,
     private readonly users: UsersService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
@@ -186,7 +186,7 @@ export class AuthService {
       throw new UnauthorizedException('Invalid refresh token');
     }
 
-    const record = await this.prisma.refreshToken.findUnique({
+    const record = await this.db.findOne('refreshToken', {
       where: { token_hash: this.hashToken(refreshToken) },
     });
     if (!record || record.revoked_at || record.expires_at.getTime() <= Date.now()) {
@@ -201,7 +201,7 @@ export class AuthService {
     if ((user as any).is_disabled) throw new UnauthorizedException('Account is disabled');
 
     // Rotate atomically: only one caller may claim a given refresh token.
-    const claimed = await this.prisma.refreshToken.updateMany({
+    const claimed = await this.db.updateMany('refreshToken', {
       where: { id: record.id, revoked_at: null },
       data: { revoked_at: new Date() },
     });
@@ -213,7 +213,7 @@ export class AuthService {
   }
 
   async logout(refreshToken: string): Promise<{ success: true }> {
-    await this.prisma.refreshToken.updateMany({
+    await this.db.updateMany('refreshToken', {
       where: { token_hash: this.hashToken(refreshToken), revoked_at: null },
       data: { revoked_at: new Date() },
     });
@@ -262,7 +262,7 @@ export class AuthService {
     const firebaseClient = !dto.force_sms && this.phoneOtp.firebaseClientEnabled();
 
     // Only the freshest code should work; clear anything still pending.
-    await this.prisma.otpCode.deleteMany({
+    await this.db.deleteMany('otpCode', {
       where: { phone, purpose, consumed_at: null },
     });
 
@@ -275,7 +275,7 @@ export class AuthService {
           'We could not send a code right now. Please try again shortly.',
         );
       }
-      await this.prisma.otpCode.create({
+      await this.db.create('otpCode', {
         data: {
           phone,
           purpose,
@@ -386,8 +386,8 @@ export class AuthService {
       );
     }
 
-    await this.prisma.otpCode.deleteMany({ where: { phone: target, purpose, consumed_at: null } });
-    await this.prisma.otpCode.create({
+    await this.db.deleteMany('otpCode', { where: { phone: target, purpose, consumed_at: null } });
+    await this.db.create('otpCode', {
       data: {
         phone: target,
         purpose,
@@ -449,10 +449,10 @@ export class AuthService {
       code = this.newOtpCode();
       const expiresAt = new Date(Date.now() + expiresIn * 1000);
 
-      await this.prisma.otpCode.deleteMany({
+      await this.db.deleteMany('otpCode', {
         where: { phone: email, purpose: 'reset', consumed_at: null },
       });
-      await this.prisma.otpCode.create({
+      await this.db.create('otpCode', {
         data: {
           phone: email,
           purpose: 'reset',
@@ -462,11 +462,11 @@ export class AuthService {
       });
 
       resetToken = randomBytes(32).toString('hex');
-      await this.prisma.passwordResetToken.updateMany({
+      await this.db.updateMany('passwordResetToken', {
         where: { user_id: user.id, used_at: null },
         data: { used_at: new Date() },
       });
-      await this.prisma.passwordResetToken.create({
+      await this.db.create('passwordResetToken', {
         data: {
           user_id: user.id,
           token_hash: this.hashToken(resetToken),
@@ -495,13 +495,13 @@ export class AuthService {
     let userId: string;
 
     if (dto.token) {
-      const record = await this.prisma.passwordResetToken.findUnique({
+      const record = await this.db.findOne('passwordResetToken', {
         where: { token_hash: this.hashToken(dto.token) },
       });
       if (!record || record.used_at || record.expires_at.getTime() <= Date.now()) {
         throw new BadRequestException('This reset link has expired. Request a new one.');
       }
-      const claimed = await this.prisma.passwordResetToken.updateMany({
+      const claimed = await this.db.updateMany('passwordResetToken', {
         where: { id: record.id, used_at: null, expires_at: { gt: new Date() } },
         data: { used_at: new Date() },
       });
@@ -520,7 +520,7 @@ export class AuthService {
       userId = user.id;
     }
 
-    const account = await this.prisma.user.findUnique({
+    const account = await this.db.findOne('user', {
       where: { id: userId },
       select: { email: true, firebase_uid: true },
     });
@@ -533,7 +533,7 @@ export class AuthService {
     await this.users.setPasswordHash(userId, passwordHash);
 
     // Sign out every existing session so the old password cannot be replayed.
-    await this.prisma.refreshToken.updateMany({
+    await this.db.updateMany('refreshToken', {
       where: { user_id: userId, revoked_at: null },
       data: { revoked_at: new Date() },
     });
@@ -550,12 +550,12 @@ export class AuthService {
     const now = new Date();
     const nonce = createHash('sha256').update(randomBytes(32)).digest('hex');
     const nonceHash = createHash('sha256').update(nonce).digest('hex');
-    await this.prisma.socialAuthChallenge.deleteMany({
+    await this.db.deleteMany('socialAuthChallenge', {
       where: {
         OR: [{ expires_at: { lte: now } }, { consumed_at: { not: null } }],
       },
     });
-    const challenge = await this.prisma.socialAuthChallenge.create({
+    const challenge = await this.db.create('socialAuthChallenge', {
       data: {
         provider: dto.provider,
         nonce_hash: nonceHash,
@@ -576,7 +576,7 @@ export class AuthService {
   ): Promise<string> {
     const label = this.social.label(provider);
     if (!challengeId) throw new BadRequestException(`A ${label} sign-in challenge is required`);
-    const challenge = await this.prisma.socialAuthChallenge.findFirst({
+    const challenge = await this.db.findFirst('socialAuthChallenge', {
       where: { id: challengeId, provider, consumed_at: null, expires_at: { gt: new Date() } },
       select: { nonce_hash: true },
     });
@@ -590,7 +590,7 @@ export class AuthService {
     provider: SocialProviderName,
   ): Promise<void> {
     const label = this.social.label(provider);
-    const claimed = await this.prisma.socialAuthChallenge.updateMany({
+    const claimed = await this.db.updateMany('socialAuthChallenge', {
       where: { id: challengeId, provider, consumed_at: null, expires_at: { gt: new Date() } },
       data: { consumed_at: new Date() },
     });
@@ -660,6 +660,7 @@ export class AuthService {
       }
     }
 
+    if (!user) throw new UnauthorizedException('Unable to resolve social account');
     const publicUser = await this.users.getById(user.id);
     return {
       user: publicUser,
@@ -675,7 +676,7 @@ export class AuthService {
 
   private async consumeOtp(target: string, purpose: OtpPurpose, code: string): Promise<void> {
     const now = new Date();
-    const record = await this.prisma.otpCode.findFirst({
+    const record = await this.db.findFirst('otpCode', {
       where: { phone: target, purpose, consumed_at: null, expires_at: { gt: now } },
       orderBy: { created_at: 'desc' },
     });
@@ -690,7 +691,7 @@ export class AuthService {
 
     if (this.safeEqual(record.code_hash, this.hashOtp(target, purpose, code))) {
       // Conditional claim: a concurrent verifier cannot consume the same code.
-      const claimed = await this.prisma.otpCode.updateMany({
+      const claimed = await this.db.updateMany('otpCode', {
         where: { id: record.id, consumed_at: null, expires_at: { gt: now } },
         data: { consumed_at: now, attempts: { increment: 1 } },
       });
@@ -700,7 +701,7 @@ export class AuthService {
       return;
     }
 
-    const attempted = await this.prisma.otpCode.updateMany({
+    const attempted = await this.db.updateMany('otpCode', {
       where: { id: record.id, consumed_at: null },
       data: { attempts: { increment: 1 } },
     });
@@ -813,7 +814,7 @@ export class AuthService {
     );
 
     const decoded = this.jwt.decode(refreshToken) as { exp: number };
-    await this.prisma.refreshToken.create({
+    await this.db.create('refreshToken', {
       data: {
         user_id: user.id,
         token_hash: this.hashToken(refreshToken),

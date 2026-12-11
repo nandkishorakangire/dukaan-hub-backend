@@ -50,6 +50,29 @@ export function Icon({ name, size = 18 }: { name: string; size?: number }) {
           <path d="M3 12h3l2-5 3 10 3-7 2 2h5" />
         </svg>
       );
+    case 'jobs':
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="8" />
+          <path d="M12 8v4l2.5 2.5" />
+          <path d="M7 3 5 5M17 3l2 2" />
+        </svg>
+      );
+    case 'storage':
+      return (
+        <svg {...common}>
+          <path d="M4 7v10c0 2 3.6 3 8 3s8-1 8-3V7" />
+          <path d="M4 7c0 2 3.6 3 8 3s8-1 8-3S16.4 4 12 4 4 5 4 7Z" />
+          <path d="M4 12c0 2 3.6 3 8 3s8-1 8-3" />
+        </svg>
+      );
+    case 'settings':
+      return (
+        <svg {...common}>
+          <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 1-2.1-.27l-.13-.1a2 2 0 0 0-2.83 0l-.31.31a2 2 0 0 0 0 2.83l.1.13a2 2 0 0 1 .27 2.1l-.09.15a2 2 0 0 1-1.74 1H2a2 2 0 0 0-2 2v.44a2 2 0 0 0 2 2h.18a2 2 0 0 1 1.74 1l.09.15a2 2 0 0 1-.27 2.1l-.1.13a2 2 0 0 0 0 2.83l.31.31a2 2 0 0 0 2.83 0l.13-.1a2 2 0 0 1 2.1-.27l.15.09a2 2 0 0 1 1 1.74V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 1 2.1.27l.13.1a2 2 0 0 0 2.83 0l.31-.31a2 2 0 0 0 0-2.83l-.1-.13a2 2 0 0 1-.27-2.1l.09-.15a2 2 0 0 1 1.74-1H22a2 2 0 0 0 2-2v-.44a2 2 0 0 0-2-2h-.18a2 2 0 0 1-1.74-1l-.09-.15a2 2 0 0 1 .27-2.1l.1-.13a2 2 0 0 0 0-2.83l-.31-.31a2 2 0 0 0-2.83 0l-.13.1a2 2 0 0 1-2.1.27l-.15-.09a2 2 0 0 1-1-1.74V4a2 2 0 0 0-2-2Z" />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+      );
     case 'alert':
       return (
         <svg {...common}>
@@ -91,6 +114,21 @@ export function Icon({ name, size = 18 }: { name: string; size?: number }) {
         <svg {...common}>
           <path d="M14 4h6v6M20 4l-9 9" />
           <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+        </svg>
+      );
+    case 'logout':
+      return (
+        <svg {...common}>
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+          <path d="M16 17l5-5-5-5" />
+          <path d="M21 12H9" />
+        </svg>
+      );
+    case 'user':
+      return (
+        <svg {...common}>
+          <path d="M20 21a8 8 0 0 0-16 0" />
+          <circle cx="12" cy="7" r="4" />
         </svg>
       );
     case 'test':

@@ -3,8 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import MonitorNav from '../components/MonitorNav';
 import { Icon, Panel } from '../components/ui';
-import { getAccessToken, monitorFetch } from '../lib/monitor-auth';
-
+import { monitorFetch } from '../lib/monitor-auth';
 
 interface ShellInfo {
   id: string;
@@ -44,7 +43,6 @@ interface ExecResponse {
 }
 
 export default function ShellPage() {
-  const [token, setToken] = useState('');
   const [env, setEnv] = useState<ShellEnvResponse | null>(null);
   const [shell, setShell] = useState('');
   const [command, setCommand] = useState('');
@@ -54,15 +52,6 @@ export default function ShellPage() {
   const [error, setError] = useState<string | null>(null);
   const [loadingEnv, setLoadingEnv] = useState(false);
   const [running, setRunning] = useState(false);
-
-  useEffect(() => { const saved = getAccessToken(); if (saved) setToken(saved); }, []);
-
-  useEffect(() => { if (!token) { const saved = getAccessToken(); if (saved) setToken(saved); } }, [token]);
-
-  const headers = useCallback(() => ({
-    Authorization: `Bearer ${token}`,
-    'Content-Type': 'application/json',
-  }), [token]);
 
   const loadEnv = useCallback(async () => {
     setLoadingEnv(true);
@@ -81,7 +70,9 @@ export default function ShellPage() {
     } finally {
       setLoadingEnv(false);
     }
-  }, [headers, shell, cwd]);
+  }, [shell, cwd]);
+
+  useEffect(() => { void loadEnv(); }, [loadEnv]);
 
   async function run() {
     if (!command.trim()) { setError('Command is required.'); return; }
@@ -107,54 +98,34 @@ export default function ShellPage() {
           <span className="brand-mark"><Icon name="terminal" size={22} /></span>
           <div>
             <h1>DukaanHub <span>Shell</span></h1>
-            <p>Admin-only server shell access (env-gated, audited)</p>
+            <p>System-admin shell access (env-gated, audited)</p>
           </div>
         </div>
         <div className="topbar-right">
           <span className={`live-pill tone-${env?.enabled ? 'warn' : 'neutral'}`}>
             <span className="live-dot" />
-            {env ? (env.enabled ? 'Shell enabled' : 'Shell disabled') : 'Not loaded'}
+            {env ? (env.enabled ? 'Shell enabled' : 'Shell disabled') : 'Loading...'}
           </span>
-          <div className="updated">
-            <span>{env ? `${env.platform} ${env.arch}` : 'Load env to see available shells.'}</span>
-          </div>
+          <button type="button" className="refresh-btn" onClick={() => void loadEnv()} disabled={loadingEnv}>
+            <Icon name="refresh" size={16} /><span>{loadingEnv ? 'Loading...' : 'Refresh env'}</span>
+          </button>
         </div>
       </header>
 
       <MonitorNav active="shell" />
 
-      {error ? (
-        <div className="banner banner-error">
-          <Icon name="alert" size={18} />
-          <span><strong>Shell error:</strong> {error}</span>
-        </div>
-      ) : null}
+      {error ? <div className="banner banner-error"><Icon name="alert" size={18} /><span><strong>Shell error:</strong> {error}</span></div> : null}
 
       <div className="banner banner-warn">
         <Icon name="alert" size={18} />
-        <span>
-          <strong>High risk:</strong> commands run on the server with the app process privileges. This endpoint is admin-only and audited, and requires <code>MONITOR_SHELL_ENABLED=true</code>.
-        </span>
+        <span><strong>High risk:</strong> commands run on the server with app process privileges. Access requires monitor login (system-admin role) and <code>MONITOR_SHELL_ENABLED=true</code>.</span>
       </div>
 
-      <Panel title="Admin access" subtitle="Bearer token is stored locally in this browser for convenience">
-        <div className="panel-body" style={{ display: 'grid', gap: 10 }}>
-          <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Admin bearer token" autoComplete="off" aria-label="Admin bearer token" />
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="ghost-btn" onClick={() => void loadEnv()} disabled={loadingEnv || !token}>
-              <Icon name="refresh" size={16} />
-              <span>{loadingEnv ? 'Loading...' : 'Load shells/env'}</span>
-            </button>
-          </div>
-          {env ? <p className="muted">Mode: <code>{env.mode || 'full'}</code> | Default shell: <code>{env.defaultShell}</code> | Max output: {env.limits.maxOutputKb} KB | Max timeout: {env.limits.timeoutMs} ms{env.allowedCommandPrefixes?.length ? ` | Allowed prefixes: ${env.allowedCommandPrefixes.join(', ')}` : ''}</p> : null}
-        </div>
-      </Panel>
-
       <Panel title="Run command" subtitle="Select a shell/CLI environment and execute a command">
-        <div className="panel-body" style={{ display: 'grid', gap: 10 }}>
-          <div style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
-            <label style={{ display: 'grid', gap: 6 }}>
-              <span className="muted">Shell / CLI</span>
+        <div className="panel-body" style={{ display: 'grid', gap: 12 }}>
+          <div className="form-grid">
+            <label className="form-field">
+              <span>Shell / CLI</span>
               <select value={shell} onChange={(e) => setShell(e.target.value)} aria-label="Shell">
                 <option value="">Select shell...</option>
                 {(env?.shells ?? []).map((s) => (
@@ -164,27 +135,29 @@ export default function ShellPage() {
                 ))}
               </select>
             </label>
-            <label style={{ display: 'grid', gap: 6 }}>
-              <span className="muted">Working directory</span>
+            <label className="form-field">
+              <span>Working directory</span>
               <input value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder={env?.cwd || 'Server cwd'} aria-label="Working directory" />
             </label>
-            <label style={{ display: 'grid', gap: 6 }}>
-              <span className="muted">Timeout (ms)</span>
+            <label className="form-field">
+              <span>Timeout (ms)</span>
               <input type="number" min={1000} max={env?.limits.timeoutMs ?? 600000} value={timeoutMs} onChange={(e) => setTimeoutMs(Number(e.target.value) || 120000)} aria-label="Timeout ms" />
             </label>
           </div>
 
-          <label style={{ display: 'grid', gap: 6 }}>
-            <span className="muted">Command</span>
-            <textarea value={command} onChange={(e) => setCommand(e.target.value)} rows={6} placeholder={shell === 'node' ? "console.log(process.version)" : shell === 'python' ? "print('hello')" : "echo hello"} aria-label="Command" style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }} />
+          <label className="form-field">
+            <span>Command</span>
+            <textarea value={command} onChange={(e) => setCommand(e.target.value)} rows={6} placeholder={shell === 'node' ? "console.log(process.version)" : shell === 'python' ? "print('hello')" : "echo hello"} aria-label="Command" className="mono" />
           </label>
 
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <button type="button" onClick={() => void run()} disabled={running || !token || !shell || !command.trim()}>
-              {running ? 'Running...' : 'Run command'}
+          <div className="form-actions">
+            <button type="button" className="btn-primary" onClick={() => void run()} disabled={running || !shell || !command.trim()}>
+              <Icon name="play" size={14} /><span>{running ? 'Running...' : 'Run command'}</span>
             </button>
             <span className="muted">Use PowerShell/cmd/bash/sh/zsh/WSL/node/python as available on the server.</span>
           </div>
+
+          {env ? <p className="muted" style={{ margin: 0 }}>Mode: <code>{env.mode || 'full'}</code> · Default: <code>{env.defaultShell}</code> · Max output: {env.limits.maxOutputKb} KB · Max timeout: {env.limits.timeoutMs} ms{env.allowedCommandPrefixes?.length ? ` · Allowed prefixes: ${env.allowedCommandPrefixes.join(', ')}` : ''}</p> : null}
         </div>
       </Panel>
 
@@ -203,10 +176,10 @@ export default function ShellPage() {
       ) : null}
 
       {result ? (
-        <Panel title="Result" subtitle={`${result.shell} � exit ${result.exitCode ?? 'null'} � ${result.durationMs} ms`}>
+        <Panel title="Result" subtitle={`${result.shell} · exit ${result.exitCode ?? 'null'} · ${result.durationMs} ms`}>
           <div className="panel-body" style={{ display: 'grid', gap: 12 }}>
-            <div className="kv-list">
-              <div className="kv"><span>Status</span><strong className={result.ok ? 'status-text passed' : 'status-text failed'}>{result.ok ? 'ok' : 'failed'}</strong></div>
+            <div className="kv-grid kv-list">
+              <div className="kv"><span>Status</span><strong className={result.ok ? 'badge-good' : 'badge-bad'}>{result.ok ? 'ok' : 'failed'}</strong></div>
               <div className="kv"><span>Exit code</span><strong>{String(result.exitCode)}</strong></div>
               <div className="kv"><span>Signal</span><strong>{result.signal || '-'}</strong></div>
               <div className="kv"><span>Timed out</span><strong>{String(result.timedOut)}</strong></div>
@@ -214,11 +187,11 @@ export default function ShellPage() {
               <div className="kv"><span>stdout / stderr bytes</span><strong>{result.stdoutBytes} / {result.stderrBytes}</strong></div>
             </div>
             <div>
-              <div className="stat-label" style={{ marginBottom: 8 }}>stdout</div>
+              <div className="section-title">stdout</div>
               <pre className="metrics-output" style={{ minHeight: 120 }}>{result.stdout || '(empty)'}</pre>
             </div>
             <div>
-              <div className="stat-label" style={{ marginBottom: 8 }}>stderr</div>
+              <div className="section-title">stderr</div>
               <pre className="metrics-output" style={{ minHeight: 80 }}>{result.stderr || '(empty)'}</pre>
             </div>
           </div>
@@ -226,8 +199,8 @@ export default function ShellPage() {
       ) : null}
 
       <footer className="footer">
-        <span>DukaanHub server shell � admin-only, env-gated, audited</span>
-        <span>Endpoints: <code>GET /api/v1/monitor/shell/env</code> � <code>POST /api/v1/monitor/shell/exec</code></span>
+        <span>DukaanHub server shell · system-admin only, env-gated, audited</span>
+        <span>Endpoints: <code>GET /api/v1/monitor/shell/env</code> · <code>POST /api/v1/monitor/shell/exec</code></span>
       </footer>
     </main>
   );

@@ -8,7 +8,6 @@ const TABS = [
   { key: 'settings', label: 'Server Settings', href: '/settings/', icon: 'server' },
   { key: 'utilities', label: 'Utilities', href: '/utilities/', icon: 'pulse' },
   { key: 'shell', label: 'Shell', href: '/shell/', icon: 'terminal' },
-  { key: 'users', label: 'Users', href: '/users/', icon: 'check' },
   { key: 'routes', label: 'API Routes', href: '/routes/', icon: 'requests' },
 ] as const;
 

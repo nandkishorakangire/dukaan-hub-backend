@@ -7,7 +7,7 @@ import type { VerificationPurpose } from '../auth/verification-token';
 import { EmailSenderProviderService } from '../auth/providers/email-sender.provider';
 import type { PhoneOtpDelivery } from '../auth/providers/phone-otp.provider';
 import { PhoneOtpProviderService } from '../auth/providers/phone-otp.provider';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 
 type NotifPrefs = { in_app_enabled?: boolean; email_enabled?: boolean; push_enabled?: boolean; routing?: Record<string, { in_app?: boolean; email?: boolean; push?: boolean }> };
 
@@ -30,7 +30,7 @@ export class NotificationsService {
   constructor(
     private readonly emailSender: EmailSenderProviderService,
     private readonly phoneOtp: PhoneOtpProviderService,
-    private readonly prisma: PrismaService,
+    private readonly db: DbService,
     private readonly config: ConfigService,
   ) {}
 
@@ -47,7 +47,7 @@ export class NotificationsService {
   }
 
   async getPreferences(userId: string) {
-    const row = await (this.prisma as any).notificationPreference.findUnique({ where: { user_id: userId } }).catch(() => null);
+    const row = await this.db.findOne('notificationPreference', { where: { user_id: userId } }).catch(() => null);
     return {
       user_id: userId,
       in_app_enabled: row?.in_app_enabled ?? true,
@@ -63,7 +63,7 @@ export class NotificationsService {
     if (prefs.email_enabled !== undefined) data.email_enabled = !!prefs.email_enabled;
     if (prefs.push_enabled !== undefined) data.push_enabled = !!prefs.push_enabled;
     if (prefs.routing !== undefined) data.routing = prefs.routing;
-    const row = await (this.prisma as any).notificationPreference.upsert({
+    const row = await this.db.upsert('notificationPreference', {
       where: { user_id: userId },
       create: { user_id: userId, in_app_enabled: data.in_app_enabled ?? true, email_enabled: data.email_enabled ?? false, push_enabled: data.push_enabled ?? false, routing: data.routing ?? {} },
       update: data,
@@ -105,7 +105,7 @@ export class NotificationsService {
 
   private async sendNotificationEmail(userId: string, title: string, body?: string) {
     try {
-      const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
+      const user = await this.db.findOne('user', { where: { id: userId }, select: { email: true } });
       if (!user?.email) return false;
       await this.emailSender.send({ to: user.email, subject: `[DukaanHub] ${title}`, text: body || title });
       return true;
@@ -120,7 +120,7 @@ export class NotificationsService {
     if (!token) throw new BadRequestException('token is required');
     const platform = ['ios','android','web'].includes(dto.platform) ? dto.platform : 'web';
     const provider = dto.provider || (token.startsWith('ExponentPushToken[') || token.startsWith('ExpoPushToken[') ? 'expo' : 'fcm');
-    const row = await (this.prisma as any).pushDeviceToken.upsert({
+    const row = await this.db.upsert('pushDeviceToken', {
       where: { user_id_token: { user_id: userId, token } },
       create: { user_id: userId, token, platform, provider, device_id: dto.device_id, enabled: true, last_seen_at: new Date() },
       update: { platform, provider, device_id: dto.device_id, enabled: true, last_seen_at: new Date() },
@@ -145,16 +145,16 @@ export class NotificationsService {
   }
 
   async unregisterPushToken(userId: string, token: string) {
-    await (this.prisma as any).pushDeviceToken.updateMany({ where: { user_id: userId, token }, data: { enabled: false } });
+    await this.db.updateMany('pushDeviceToken', { where: { user_id: userId, token }, data: { enabled: false } });
     return { ok: true };
   }
 
   async listPushTokens(userId: string) {
-    return (this.prisma as any).pushDeviceToken.findMany({ where: { user_id: userId, enabled: true }, orderBy: { last_seen_at: 'desc' } });
+    return this.db.findMany('pushDeviceToken', { where: { user_id: userId, enabled: true }, orderBy: { last_seen_at: 'desc' } });
   }
 
   private async sendPushNotification(userId: string, title: string, body?: string, data?: any) {
-    const tokens = await (this.prisma as any).pushDeviceToken.findMany({ where: { user_id: userId, enabled: true } }).catch(() => []);
+    const tokens = await this.db.findMany('pushDeviceToken', { where: { user_id: userId, enabled: true } }).catch(() => []);
     if (!tokens.length) { this.logger.debug(`Push skipped for ${userId}: no enabled tokens`); return false; }
     let anySent = false;
     for (const t of tokens) {
@@ -170,7 +170,7 @@ export class NotificationsService {
   }
 
   private async disablePushToken(id: string, reason?: string) {
-    await (this.prisma as any).pushDeviceToken.updateMany({ where: { id }, data: { enabled: false } }).catch(() => {});
+    await this.db.updateMany('pushDeviceToken', { where: { id }, data: { enabled: false } }).catch(() => {});
     this.logger.warn(`Disabled push token ${id}${reason ? ': ' + reason : ''}`);
   }
 
@@ -338,36 +338,36 @@ export class NotificationsService {
   }
 
   async createNotification(input: { user_id: string; type: string; title: string; body?: string; data?: any }) {
-    return (this.prisma as any).notification.create({ data: { ...input } }).catch(() => null);
+    return this.db.create('notification', { data: { ...input } }).catch(() => null);
   }
 
   async createManyNotifications(inputs: Array<{ user_id: string; type: string; title: string; body?: string; data?: any }>) {
     if (!inputs.length) return { count: 0 };
-    return (this.prisma as any).notification.createMany({ data: inputs }).catch(() => ({ count: 0 }));
+    return this.db.createMany('notification', { data: inputs }).catch(() => ({ count: 0 }));
   }
 
   async listForUser(userId: string, query: { page: number; limit: number; unreadOnly?: boolean }) {
     const where: any = { user_id: userId, ...(query.unreadOnly ? { read_at: null } : {}) };
     const [data, total, unreadCount] = await Promise.all([
-      (this.prisma as any).notification.findMany({ where, orderBy: { created_at: 'desc' }, skip: (query.page - 1) * query.limit, take: query.limit }),
-      (this.prisma as any).notification.count({ where }),
-      (this.prisma as any).notification.count({ where: { user_id: userId, read_at: null } }),
+      this.db.findMany('notification', { where, orderBy: { created_at: 'desc' }, skip: (query.page - 1) * query.limit, take: query.limit }),
+      this.db.count('notification', { where }),
+      this.db.count('notification', { where: { user_id: userId, read_at: null } }),
     ]);
     return { data, meta: { page: query.page, limit: query.limit, total, totalPages: Math.ceil(total / query.limit) }, unreadCount };
   }
 
   async unreadCount(userId: string) {
-    const count = await (this.prisma as any).notification.count({ where: { user_id: userId, read_at: null } });
+    const count = await this.db.count('notification', { where: { user_id: userId, read_at: null } });
     return { count };
   }
 
   async markRead(userId: string, id: string) {
-    await (this.prisma as any).notification.updateMany({ where: { id, user_id: userId, read_at: null }, data: { read_at: new Date() } });
+    await this.db.updateMany('notification', { where: { id, user_id: userId, read_at: null }, data: { read_at: new Date() } });
     return { ok: true };
   }
 
   async markAllRead(userId: string) {
-    const r = await (this.prisma as any).notification.updateMany({ where: { user_id: userId, read_at: null }, data: { read_at: new Date() } });
+    const r = await this.db.updateMany('notification', { where: { user_id: userId, read_at: null }, data: { read_at: new Date() } });
     return { ok: true, count: r.count };
   }
 }

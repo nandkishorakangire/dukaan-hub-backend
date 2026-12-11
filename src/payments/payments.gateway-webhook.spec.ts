@@ -7,13 +7,22 @@ function build() {
     refund: { findFirst: jest.fn(), update: jest.fn() },
     payment: { findUnique: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
     order: { update: jest.fn() },
-    $transaction: jest.fn((fn: any) => fn(tx)),
+  };
+  const db: any = {
+    findOne: jest.fn((m: string, a: any) => prisma[m].findUnique(a)),
+    findFirst: jest.fn((m: string, a: any) => prisma[m].findFirst(a)),
+    findMany: jest.fn((m: string, a: any) => prisma[m].findMany(a)),
+    create: jest.fn((m: string, a: any) => prisma[m].create(a)),
+    updateOne: jest.fn((m: string, a: any) => prisma[m].update(a)),
+    updateMany: jest.fn((m: string, a: any) => prisma[m].updateMany(a)),
+    count: jest.fn((m: string, a: any) => prisma[m].count(a)),
+    transaction: jest.fn(async (arg: any) => (typeof arg === 'function' ? arg(tx) : Promise.all(arg))),
   };
   const orders: any = { findOrder: jest.fn(), broadcastOrder: jest.fn(), getById: jest.fn() };
   const config: any = { getOrThrow: jest.fn(() => ''), get: jest.fn(() => '') };
   const gateways: any = { webhook: jest.fn(), get: jest.fn(), find: jest.fn() };
-  const svc = new PaymentsService(prisma, orders, config, gateways);
-  return { svc, prisma, gateways, tx };
+  const svc = new PaymentsService(db as any, orders, config, gateways);
+  return { svc, prisma, db, gateways, tx };
 }
 
 describe('PaymentsService gateway webhook dedupe/idempotency', () => {

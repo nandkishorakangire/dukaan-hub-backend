@@ -2,7 +2,7 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { Prisma, Role } from '@prisma/client';
 import { currentRequestId } from '../common/request-context';
 import { AuthenticatedUser, hasRole, isAdmin, isFullAdmin } from '../common/types/authenticated-user';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 import { SettingsService } from '../settings/settings.service';
 
 type AuditScope = 'all' | 'finance' | 'support' | 'seller_own' | 'none';
@@ -62,7 +62,7 @@ function scopeCondition(scope: AuditScope, userId: string, requestedEntityType?:
 
 @Injectable()
 export class AuditService {
-  constructor(private readonly prisma: PrismaService, private readonly settings: SettingsService) {}
+  constructor(private readonly db: DbService, private readonly settings: SettingsService) {}
 
   async log(input: {
     actorId?: string | null;
@@ -75,7 +75,7 @@ export class AuditService {
     entityId?: string | null;
     details?: Prisma.InputJsonValue;
   }) {
-    return this.prisma.auditLog.create({
+    return this.db.create('auditLog', {
       data: {
         actor_id: input.actorId ?? null,
         actor_name: input.actorName ?? null,
@@ -92,14 +92,14 @@ export class AuditService {
 
 
   private async sellerOwnWhere(userId: string): Promise<Prisma.AuditLogWhereInput> {
-    const marketplaces = await this.prisma.marketplace.findMany({ where: { owner_id: userId }, select: { id: true } });
-    const marketplaceIds = marketplaces.map((m) => m.id);
+    const marketplaces = await this.db.findMany('marketplace', { where: { owner_id: userId }, select: { id: true } });
+    const marketplaceIds = marketplaces.map((m: any) => m.id);
     if (marketplaceIds.length === 0) return { actor_id: userId };
     const [orders, payments, refunds, disputes] = await Promise.all([
-      this.prisma.order.findMany({ where: { marketplace_id: { in: marketplaceIds } }, select: { id: true, buyer_id: true } }),
-      this.prisma.payment.findMany({ where: { order: { marketplace_id: { in: marketplaceIds } } }, select: { id: true } }),
-      this.prisma.refund.findMany({ where: { order: { marketplace_id: { in: marketplaceIds } } }, select: { id: true } }),
-      this.prisma.dispute.findMany({ where: { order: { marketplace_id: { in: marketplaceIds } } }, select: { id: true } }),
+      this.db.findMany('order', { where: { marketplace_id: { in: marketplaceIds } }, select: { id: true, buyer_id: true } }),
+      this.db.findMany('payment', { where: { order: { marketplace_id: { in: marketplaceIds } } }, select: { id: true } }),
+      this.db.findMany('refund', { where: { order: { marketplace_id: { in: marketplaceIds } } }, select: { id: true } }),
+      this.db.findMany('dispute', { where: { order: { marketplace_id: { in: marketplaceIds } } }, select: { id: true } }),
     ]);
     const ors: Prisma.AuditLogWhereInput[] = [{ actor_id: userId }];
     if (orders.length) ors.push({ entity_type: 'order', entity_id: { in: orders.map((x) => x.id) } });
@@ -153,14 +153,14 @@ export class AuditService {
           ? { AND: [where, await this.sellerOwnWhere(user.id)] }
           : where;
 
-    const [data, total] = await this.prisma.$transaction([
-      this.prisma.auditLog.findMany({
+    const [data, total] = await this.db.transaction<any[]>([
+      this.db.findMany('auditLog', {
         where: scopedWhere,
         orderBy: { created_at: 'desc' },
         skip: (query.page - 1) * query.limit,
         take: query.limit,
       }),
-      this.prisma.auditLog.count({ where: scopedWhere }),
+      this.db.count('auditLog', { where: scopedWhere }),
     ]);
     return { data, meta: { page: query.page, limit: query.limit, total, totalPages: Math.ceil(total / query.limit) }, scope };
   }
@@ -175,9 +175,9 @@ export class AuditService {
     const scopeWhere = scope === 'finance' || scope === 'support' ? scopeCondition(scope, user.id) : null;
     const scopeFilter = scopeWhere ? { AND: [scopeWhere] } : {};
     const [total, hot, archiveEligible] = await Promise.all([
-      this.prisma.auditLog.count({ where: scopeFilter }),
-      this.prisma.auditLog.count({ where: { AND: [scopeFilter, { created_at: { gte: hotCutoff } }] } }),
-      this.prisma.auditLog.count({ where: { AND: [scopeFilter, { created_at: { lt: archiveCutoff } }] } }),
+      this.db.count('auditLog', { where: scopeFilter }),
+      this.db.count('auditLog', { where: { AND: [scopeFilter, { created_at: { gte: hotCutoff } }] } }),
+      this.db.count('auditLog', { where: { AND: [scopeFilter, { created_at: { lt: archiveCutoff } }] } }),
     ]);
     return { total, hot_last_90_days: hot, older_than_90_days: total - hot, archive_eligible_older_than_7_years: archiveEligible, policy: { hot_days: 90, archive_years: 7, append_only: true } };
   }
@@ -204,7 +204,7 @@ export class AuditService {
           ? { AND: [where, await this.sellerOwnWhere(user.id)] }
           : where;
 
-    const rows = await this.prisma.auditLog.findMany({ where: scopedWhere, orderBy: { created_at: 'desc' }, take: 5000 });
+    const rows = await this.db.findMany('auditLog', { where: scopedWhere, orderBy: { created_at: 'desc' }, take: 5000 });
     if (query.format === 'json') return { format: 'json', rows };
     const header = ['id', 'created_at', 'actor_id', 'actor_name', 'actor_type', 'source', 'action', 'entity_type', 'entity_id', 'details'];
     const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -219,7 +219,7 @@ export class AuditService {
     if (scope === 'none' || scope === 'seller_own') throw new ForbiddenException('Audit access denied');
     const cutoff = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
     const scopeWhere = scope === 'finance' || scope === 'support' ? scopeCondition(scope, user.id) : null;
-    const rows = await this.prisma.auditLog.findMany({
+    const rows = await this.db.findMany('auditLog', {
       where: scopeWhere ? { AND: [scopeWhere, { created_at: { lt: cutoff } }] } : { created_at: { lt: cutoff } },
       orderBy: { created_at: 'desc' },
       take: 10000,

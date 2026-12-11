@@ -8,7 +8,7 @@ import { paginate, PaginatedResult } from '../common/dto/pagination.dto';
 import { uniqueSlug } from '../common/utils/slug';
 import { resolveVideoOrientations } from '../common/utils/video-orientation';
 import { AuthenticatedUser, isAdmin, isFullAdmin } from '../common/types/authenticated-user';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 import { UploadsService } from '../uploads/uploads.service';
 import {
   CreateMarketplaceDto,
@@ -51,7 +51,7 @@ function withDistance<T extends { latitude?: number | null; longitude?: number |
 @Injectable()
 export class MarketplacesService {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly db: DbService,
     private readonly uploads: UploadsService,
   ) {}
 
@@ -78,7 +78,7 @@ export class MarketplacesService {
     const distanceSort = query.sort === 'distance' && hasCoords;
 
     if (distanceSort) {
-      const data = await this.prisma.marketplace.findMany({ where });
+      const data = await this.db.findMany('marketplace', { where });
       const rows = withDistance(data as any[], { lat: query.lat, lng: query.lng, radiusKm: query.radiusKm })
         .filter((m: any) => (query.radiusKm ? m.distance_km !== null && m.distance_km <= query.radiusKm : true))
         .sort((a: any, b: any) => {
@@ -108,14 +108,14 @@ export class MarketplacesService {
             ? { name: 'asc' }
             : { trend_score: 'desc' };
 
-    const [data, total] = await this.prisma.$transaction([
-      this.prisma.marketplace.findMany({
+    const [data, total] = await this.db.transaction<any[]>([
+      this.db.findMany('marketplace', {
         where,
         orderBy: [orderBy, { created_at: 'desc' }],
         skip: (query.page - 1) * query.limit,
         take: query.limit,
       }),
-      this.prisma.marketplace.count({ where }),
+      this.db.count('marketplace', { where }),
     ]);
 
     const assetMap = await this.uploads.resolvePreferredPublicUrlMap(data.flatMap((m: any) => [m.logo_asset_id, m.banner_asset_id, m.payment_qr_asset_id]));
@@ -131,7 +131,7 @@ export class MarketplacesService {
 
   async trending(limit = 10, coords?: MarketplaceCoords) {
     const take = Math.min(Math.max(limit, 1), 50);
-    const data = await this.prisma.marketplace.findMany({
+    const data = await this.db.findMany('marketplace', {
       where: { is_published: true },
       orderBy: [{ trend_score: 'desc' }, { rating: 'desc' }],
       take: coords?.lat !== undefined && coords?.lng !== undefined ? 200 : take,
@@ -150,7 +150,7 @@ export class MarketplacesService {
   }
 
   async getById(id: string) {
-    const marketplace = await this.prisma.marketplace.findUnique({
+    const marketplace = await this.db.findOne('marketplace', {
       where: { id },
       include: { owner: { select: { id: true, name: true, avatar_url: true } } },
     });
@@ -164,13 +164,13 @@ export class MarketplacesService {
   }
 
   async getBySlug(slug: string) {
-    const marketplace = await this.prisma.marketplace.findUnique({ where: { slug } });
+    const marketplace = await this.db.findOne('marketplace', { where: { slug } });
     if (!marketplace) throw new NotFoundException('Marketplace not found');
     return marketplace;
   }
 
   async mine(ownerId: string) {
-    const data = await this.prisma.marketplace.findMany({
+    const data = await this.db.findMany('marketplace', {
       where: { owner_id: ownerId },
       orderBy: { created_at: 'desc' },
     });
@@ -185,7 +185,7 @@ export class MarketplacesService {
 
   async create(ownerId: string, dto: CreateMarketplaceDto) {
     const slug = await uniqueSlug(dto.slug ?? dto.name, async (candidate) => {
-      const existing = await this.prisma.marketplace.findUnique({
+      const existing = await this.db.findOne('marketplace', {
         where: { slug: candidate },
         select: { id: true },
       });
@@ -199,7 +199,7 @@ export class MarketplacesService {
     const videos = dto.video_asset_ids ? await Promise.all(dto.video_asset_ids.map((assetId) => this.uploads.resolvePublicAssetUrl(assetId, ownerId))) : (dto.videos ?? []);
     const orientations = await resolveVideoOrientations(videos, dto.video_orientations);
 
-    const marketplace = await this.prisma.marketplace.create({
+    const marketplace = await this.db.create('marketplace', {
       data: {
         owner_id: ownerId,
         name: dto.name.trim(),
@@ -230,12 +230,12 @@ export class MarketplacesService {
     });
 
     // Creating a storefront adds the seller role alongside the buyer role.
-    const owner = await this.prisma.user.findUnique({
+    const owner = await this.db.findOne('user', {
       where: { id: ownerId },
       select: { role: true, roles: true },
     });
     if (owner && !owner.roles.includes(Role.seller)) {
-      await this.prisma.user.update({
+      await this.db.updateOne('user', {
         where: { id: ownerId },
         data: {
           roles: [...owner.roles, Role.seller],
@@ -253,7 +253,7 @@ export class MarketplacesService {
     let slug = marketplace.slug;
     if (dto.slug && dto.slug !== marketplace.slug) {
       slug = await uniqueSlug(dto.slug, async (candidate) => {
-        const existing = await this.prisma.marketplace.findUnique({
+        const existing = await this.db.findOne('marketplace', {
           where: { slug: candidate },
           select: { id: true },
         });
@@ -278,7 +278,7 @@ export class MarketplacesService {
       videoOrientations = resolved.map((orientation) => orientation ?? '');
     }
 
-    return this.prisma.marketplace.update({
+    return this.db.updateOne('marketplace', {
       where: { id },
       data: {
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
@@ -316,7 +316,7 @@ export class MarketplacesService {
 
   async remove(id: string, user: AuthenticatedUser) {
     await this.assertOwned(id, user);
-    await this.prisma.marketplace.delete({ where: { id } });
+    await this.db.deleteOne('marketplace', { where: { id } });
     return { success: true };
   }
 
@@ -336,15 +336,15 @@ export class MarketplacesService {
           }
         : {}),
     };
-    const [data, total] = await this.prisma.$transaction([
-      this.prisma.marketplace.findMany({
+    const [data, total] = await this.db.transaction<any[]>([
+      this.db.findMany('marketplace', {
         where,
         include: { owner: { select: { id: true, name: true, email: true } } },
         orderBy: [{ created_at: 'desc' }],
         skip: (query.page - 1) * query.limit,
         take: query.limit,
       }),
-      this.prisma.marketplace.count({ where }),
+      this.db.count('marketplace', { where }),
     ]);
     const assetMap = await this.uploads.resolvePreferredPublicUrlMap(data.flatMap((m: any) => [m.logo_asset_id, m.banner_asset_id, m.payment_qr_asset_id]));
     const resolved = data.map((m: any) => ({
@@ -358,7 +358,7 @@ export class MarketplacesService {
 
   /** Loads a marketplace and verifies that the caller owns it (admins bypass). */
   async assertOwned(id: string, user: AuthenticatedUser) {
-    const marketplace = await this.prisma.marketplace.findUnique({ where: { id } });
+    const marketplace = await this.db.findOne('marketplace', { where: { id } });
     if (!marketplace) throw new NotFoundException('Marketplace not found');
     if (marketplace.owner_id !== user.id && !isAdmin(user)) {
       throw new ForbiddenException('You do not have access to this marketplace');

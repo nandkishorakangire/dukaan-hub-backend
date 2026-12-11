@@ -2,7 +2,7 @@ import { AdMediaType, Role } from '@prisma/client';
 
 import type { AuthenticatedUser } from '../common/types/authenticated-user';
 import { MarketplacesService } from '../marketplaces/marketplaces.service';
-import { PrismaService } from '../prisma/prisma.service';
+import { PrismaService } from '../db/prisma.service';
 import { AdTrackingService } from '../video-analytics/ad-tracking.service';
 import { AdsService } from './ads.service';
 import type { ListAdsQueryDto } from './dto/ad.dto';
@@ -41,12 +41,24 @@ describe('AdsService', () => {
       findUnique: jest.fn().mockResolvedValue(current),
       findMany: jest.fn().mockResolvedValue([current]),
       count: jest.fn().mockResolvedValue(1),
+      create: jest.fn(),
+      update: jest.fn(),
+      delete: jest.fn(),
     };
     const prisma = {
       ad,
       // Prisma passes already-started promises, not callbacks.
       $transaction: jest.fn((operations: unknown[]) => Promise.all(operations)),
-    } as unknown as PrismaService;
+    } as any;
+    const db: any = {
+      findOne: jest.fn((m: string, a: any) => (prisma as any)[m].findUnique(a)),
+      findMany: jest.fn((m: string, a: any) => (prisma as any)[m].findMany(a)),
+      count: jest.fn((m: string, a: any) => (prisma as any)[m].count(a)),
+      create: jest.fn((m: string, a: any) => (prisma as any)[m].create(a)),
+      updateOne: jest.fn((m: string, a: any) => (prisma as any)[m].update(a)),
+      deleteOne: jest.fn((m: string, a: any) => (prisma as any)[m].delete(a)),
+      transaction: jest.fn((operations: unknown[]) => Promise.all(operations as any)),
+    };
     const tracking = {
       issue: jest.fn().mockReturnValue('tracking-token'),
     } as unknown as AdTrackingService;
@@ -58,11 +70,13 @@ describe('AdsService', () => {
       ),
     } as any;
     return {
-      service: new AdsService(prisma, marketplaces, tracking, uploads),
+      service: new AdsService(db, marketplaces, tracking, uploads),
       findMany: ad.findMany,
       findUnique: ad.findUnique,
       tracking,
       assertOwned: marketplaces.assertOwned,
+      db,
+      prisma,
     };
   };
 

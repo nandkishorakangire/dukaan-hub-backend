@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { createHash, randomUUID } from 'node:crypto';
 import * as bcrypt from 'bcryptjs';
-import { MonitorPrismaService } from './monitor-prisma.service';
+import { MonitorAuthRepository } from './monitor-auth.repository';
 import { MonitorAuthUser, MonitorRole } from './monitor-auth.types';
 
 type SafeUser = { id: string; email: string; name: string; role: MonitorRole; is_active: boolean; last_login_at: Date | null; created_at: Date; updated_at: Date };
@@ -15,7 +15,7 @@ export class MonitorAuthService implements OnModuleInit {
   private readonly logger = new Logger(MonitorAuthService.name);
 
   constructor(
-    private readonly prisma: MonitorPrismaService,
+    private readonly repo: MonitorAuthRepository,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
   ) {}
@@ -44,13 +44,13 @@ export class MonitorAuthService implements OnModuleInit {
     const password = this.config.get<string>('monitorAuth.bootstrapSystemAdminPassword') || '';
     const name = (this.config.get<string>('monitorAuth.bootstrapSystemAdminName') || 'System Admin').trim();
     if (!email || !password) return;
-    const existing = await this.prisma.monitorUser.findUnique({ where: { email } });
+    const existing = await this.repo.findUserByEmail(email);
     if (existing) {
       this.logger.log(`Monitor bootstrap user already exists: ${email}`);
       return;
     }
     const password_hash = await bcrypt.hash(password, 12);
-    await this.prisma.monitorUser.create({ data: { email, name, password_hash, role: 'system_admin', is_active: true } });
+    await this.repo.createUser({ email, name, password_hash, role: 'system_admin', is_active: true });
     this.logger.warn(`Bootstrapped monitor system_admin: ${email}`);
   }
 
@@ -59,12 +59,12 @@ export class MonitorAuthService implements OnModuleInit {
     const password = String(input.password || '');
     if (!email || !password) throw new BadRequestException('email and password are required');
 
-    const user = await this.prisma.monitorUser.findUnique({ where: { email } });
+    const user = await this.repo.findUserByEmail(email);
     if (!user || !user.is_active) throw new UnauthorizedException('Invalid credentials');
     const ok = await bcrypt.compare(password, user.password_hash);
     if (!ok) throw new UnauthorizedException('Invalid credentials');
 
-    await this.prisma.monitorUser.update({ where: { id: user.id }, data: { last_login_at: new Date() } });
+    await this.repo.updateLastLogin(user.id);
     const tokens = await this.issueTokens(user.id, user.email, user.name, user.role as MonitorRole, input.ip, input.userAgent);
     return { user: this.safeUser({ ...user, last_login_at: new Date() }), ...tokens };
   }
@@ -75,17 +75,17 @@ export class MonitorAuthService implements OnModuleInit {
     const accessToken = await this.jwt.signAsync(payload as any, { secret: this.jwtSecret(), expiresIn: this.accessExpiresIn() as any });
     const refreshToken = randomUUID() + '.' + randomUUID();
     const expiresAt = new Date(Date.now() + this.refreshDays() * 24 * 60 * 60 * 1000);
-    await this.prisma.monitorSession.create({ data: { id: sessionId, user_id: userId, refresh_hash: sha256(refreshToken), expires_at: expiresAt, ip, user_agent: userAgent?.slice(0, 500) } });
+    await this.repo.createSession({ id: sessionId, user_id: userId, refresh_hash: sha256(refreshToken), expires_at: expiresAt, ip, user_agent: userAgent?.slice(0, 500) });
     return { accessToken, refreshToken, expiresIn: this.accessExpiresIn(), sessionId };
   }
 
   async verifyAccessToken(token: string): Promise<MonitorAuthUser> {
     try {
       const payload = await this.jwt.verifyAsync(token, { secret: this.jwtSecret() });
-      const user = await this.prisma.monitorUser.findUnique({ where: { id: payload.sub } });
+      const user = await this.repo.findUserById(payload.sub);
       if (!user || !user.is_active) throw new UnauthorizedException('Monitor user is inactive');
       if (payload.sessionId) {
-        const session = await this.prisma.monitorSession.findUnique({ where: { id: payload.sessionId } });
+        const session = await this.repo.findSessionById(payload.sessionId);
         if (!session || session.revoked_at || session.expires_at < new Date() || session.user_id !== user.id) {
           throw new UnauthorizedException('Monitor session is invalid');
         }
@@ -101,27 +101,27 @@ export class MonitorAuthService implements OnModuleInit {
     const refreshToken = String(input.refreshToken || '');
     if (!refreshToken) throw new BadRequestException('refreshToken is required');
     const hash = sha256(refreshToken);
-    const session = await this.prisma.monitorSession.findFirst({ where: { refresh_hash: hash }, include: { user: true } });
+    const session = await this.repo.findSessionByRefreshHash(hash);
     if (!session || session.revoked_at || session.expires_at < new Date()) throw new UnauthorizedException('Invalid refresh token');
     if (!session.user.is_active) throw new UnauthorizedException('Monitor user is inactive');
-    await this.prisma.monitorSession.update({ where: { id: session.id }, data: { revoked_at: new Date() } });
+    await this.repo.revokeSessionById(session.id);
     return this.issueTokens(session.user.id, session.user.email, session.user.name, session.user.role as MonitorRole, input.ip, input.userAgent);
   }
 
   async logout(sessionId: string) {
-    await this.prisma.monitorSession.updateMany({ where: { id: sessionId, revoked_at: null }, data: { revoked_at: new Date() } });
+    await this.repo.revokeSession(sessionId);
     return { ok: true };
   }
 
   async me(userId: string) {
-    const user = await this.prisma.monitorUser.findUnique({ where: { id: userId } });
+    const user = await this.repo.findUserById(userId);
     if (!user) throw new UnauthorizedException('Monitor user not found');
     return this.safeUser(user);
   }
 
   async listUsers() {
-    const users = await this.prisma.monitorUser.findMany({ orderBy: { created_at: 'desc' } });
-    return users.map((u) => this.safeUser(u));
+    const users = await this.repo.listUsers();
+    return users.map((u: any) => this.safeUser(u));
   }
 
   async createUser(actor: MonitorAuthUser, input: { email?: string; name?: string; password?: string; role?: MonitorRole }) {
@@ -131,18 +131,30 @@ export class MonitorAuthService implements OnModuleInit {
     const password = String(input.password || '');
     const role = (input.role === 'system_admin' ? 'system_admin' : 'admin') as MonitorRole;
     if (!email || !name || password.length < 8) throw new BadRequestException('email, name, and password (min 8 chars) are required');
-    const exists = await this.prisma.monitorUser.findUnique({ where: { email } });
+    const exists = await this.repo.findUserByEmail(email);
     if (exists) throw new ConflictException('Monitor user already exists');
     const password_hash = await bcrypt.hash(password, 12);
-    const user = await this.prisma.monitorUser.create({ data: { email, name, password_hash, role, is_active: true } });
+    const user = await this.repo.createUser({ email, name, password_hash, role, is_active: true });
     return this.safeUser(user);
   }
 
   async updateUser(actor: MonitorAuthUser, id: string, input: { name?: string; role?: MonitorRole; isActive?: boolean; password?: string }) {
     this.assertSystemAdmin(actor);
-    const user = await this.prisma.monitorUser.findUnique({ where: { id } });
+    const user = await this.repo.findUserById(id);
     if (!user) throw new BadRequestException('Monitor user not found');
     if (user.id === actor.sub && input.isActive === false) throw new BadRequestException('You cannot disable your own account');
+    if (user.id === actor.sub && input.role === 'admin') throw new BadRequestException('You cannot demote your own system_admin account');
+
+    const nextRole = (input.role === 'admin' || input.role === 'system_admin') ? input.role : user.role;
+    const nextActive = typeof input.isActive === 'boolean' ? input.isActive : user.is_active;
+    const removesSystemAdmin = user.role === 'system_admin' && (nextRole !== 'system_admin' || nextActive === false);
+    if (removesSystemAdmin) {
+      const otherActiveSystemAdmins = await this.repo.countOtherActiveSystemAdmins(user.id);
+      if (otherActiveSystemAdmins === 0) {
+        throw new BadRequestException('Cannot demote/disable the last active system_admin');
+      }
+    }
+
     const data: any = {};
     if (typeof input.name === 'string' && input.name.trim()) data.name = input.name.trim();
     if (input.role === 'admin' || input.role === 'system_admin') data.role = input.role;
@@ -151,9 +163,9 @@ export class MonitorAuthService implements OnModuleInit {
       if (input.password.length < 8) throw new BadRequestException('password must be at least 8 chars');
       data.password_hash = await bcrypt.hash(input.password, 12);
     }
-    const updated = await this.prisma.monitorUser.update({ where: { id }, data });
+    const updated = await this.repo.updateUser(id, data);
     if (data.is_active === false || data.password_hash) {
-      await this.prisma.monitorSession.updateMany({ where: { user_id: id, revoked_at: null }, data: { revoked_at: new Date() } });
+      await this.repo.revokeUserSessions(id);
     }
     return this.safeUser(updated);
   }

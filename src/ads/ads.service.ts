@@ -9,7 +9,7 @@ import { MarketplacesService } from '../marketplaces/marketplaces.service';
 import { paginate, PaginatedResult } from '../common/dto/pagination.dto';
 import { AuthenticatedUser, isAdmin, isFullAdmin } from '../common/types/authenticated-user';
 import { probeVideoOrientation } from '../common/utils/video-orientation';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 import { UploadsService } from '../uploads/uploads.service';
 import { AdTrackingService } from '../video-analytics/ad-tracking.service';
 import {
@@ -45,7 +45,7 @@ function resolveMediaList(mediaUrls: string[] | undefined, fallback: string[] = 
 @Injectable()
 export class AdsService {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly db: DbService,
     private readonly marketplaces: MarketplacesService,
     private readonly tracking: AdTrackingService,
     private readonly uploads: UploadsService,
@@ -153,7 +153,7 @@ export class AdsService {
     // Both status types wait for one play click, then run their list in order.
     const autoPlay = isStatusMedia(mediaType) ? false : (dto.auto_play ?? true);
 
-    const ad = await this.prisma.ad.create({
+    const ad = await this.db.create('ad', {
       data: {
         marketplace_id: dto.marketplace_id ?? null,
         title: dto.title.trim(),
@@ -228,7 +228,7 @@ export class AdsService {
           ? true
           : undefined;
 
-    const updated = await this.prisma.ad.update({
+    const updated = await this.db.updateOne('ad', {
       where: { id },
       data: {
         ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
@@ -274,7 +274,7 @@ export class AdsService {
   async remove(id: string, user: AuthenticatedUser): Promise<{ success: true }> {
     const ad = await this.getById(id);
     await this.assertCanManage(ad, user);
-    await this.prisma.ad.delete({ where: { id } });
+    await this.db.deleteOne('ad', { where: { id } });
     return { success: true };
   }
 
@@ -282,15 +282,15 @@ export class AdsService {
     where: Prisma.AdWhereInput,
     query: ListAdsQueryDto,
   ): Promise<PaginatedResult<AdWithTracking>> {
-    const [data, total] = await this.prisma.$transaction([
-      this.prisma.ad.findMany({
+    const [data, total] = await this.db.transaction<any[]>([
+      this.db.findMany('ad', {
         where,
         include: adInclude,
         orderBy: [{ sort_order: 'asc' }, { created_at: 'desc' }],
         skip: (query.page - 1) * query.limit,
         take: query.limit,
       }),
-      this.prisma.ad.count({ where }),
+      this.db.count('ad', { where }),
     ]);
 
     const resolved = await Promise.all(data.map(async (ad: any) => this.withTrackingToken({
@@ -326,7 +326,7 @@ export class AdsService {
   }
 
   private async findAdOrThrow(id: string): Promise<AdWithMarketplace> {
-    const ad = await this.prisma.ad.findUnique({ where: { id }, include: adInclude });
+    const ad = await this.db.findOne('ad', { where: { id }, include: adInclude });
     if (!ad) throw new NotFoundException('Ad not found');
     return ad;
   }
@@ -354,14 +354,14 @@ export class AdsService {
       ],
     };
 
-    const [data, total] = await (this.prisma as any).$transaction([
-      (this.prisma as any).preAppAd.findMany({
+    const [data, total] = await this.db.transaction<any[]>([
+      this.db.findMany('preAppAd', {
         where,
         orderBy: [{ sort_order: 'asc' }, { created_at: 'desc' }],
         skip: (query.page - 1) * query.limit,
         take: query.limit,
       }),
-      (this.prisma as any).preAppAd.count({ where }),
+      this.db.count('preAppAd', { where }),
     ]);
     return paginate(data, total, query.page, query.limit);
   }
@@ -371,14 +371,14 @@ export class AdsService {
     const where: any = {
       ...(query.active !== undefined ? { is_active: query.active } : {}),
     };
-    const [data, total] = await (this.prisma as any).$transaction([
-      (this.prisma as any).preAppAd.findMany({
+    const [data, total] = await this.db.transaction<any[]>([
+      this.db.findMany('preAppAd', {
         where,
         orderBy: [{ sort_order: 'asc' }, { created_at: 'desc' }],
         skip: (query.page - 1) * query.limit,
         take: query.limit,
       }),
-      (this.prisma as any).preAppAd.count({ where }),
+      this.db.count('preAppAd', { where }),
     ]);
     return paginate(data, total, query.page, query.limit);
   }
@@ -386,7 +386,7 @@ export class AdsService {
   async createPreAppAd(user: AuthenticatedUser, dto: CreatePreAppAdDto): Promise<any> {
     if (!isFullAdmin(user)) throw new ForbiddenException('Only admins can create pre-app ads');
     this.assertDateRange(dto.starts_at, dto.ends_at);
-    return (this.prisma as any).preAppAd.create({
+    return this.db.create('preAppAd', {
       data: {
         title: dto.title?.trim() || null,
         media_url: dto.media_url,
@@ -406,10 +406,10 @@ export class AdsService {
 
   async updatePreAppAd(id: string, user: AuthenticatedUser, dto: UpdatePreAppAdDto): Promise<any> {
     if (!isFullAdmin(user)) throw new ForbiddenException('Only admins can update pre-app ads');
-    const existing = await (this.prisma as any).preAppAd.findUnique({ where: { id } });
+    const existing = await this.db.findOne('preAppAd', { where: { id } });
     if (!existing) throw new NotFoundException('Pre-app ad not found');
     this.assertDateRange(dto.starts_at ?? existing.starts_at?.toISOString(), dto.ends_at ?? existing.ends_at?.toISOString());
-    return (this.prisma as any).preAppAd.update({
+    return this.db.updateOne('preAppAd', {
       where: { id },
       data: {
         ...(dto.title !== undefined ? { title: dto.title?.trim() || null } : {}),
@@ -430,9 +430,9 @@ export class AdsService {
 
   async removePreAppAd(id: string, user: AuthenticatedUser): Promise<{ success: true }> {
     if (!isFullAdmin(user)) throw new ForbiddenException('Only admins can delete pre-app ads');
-    const existing = await (this.prisma as any).preAppAd.findUnique({ where: { id } });
+    const existing = await this.db.findOne('preAppAd', { where: { id } });
     if (!existing) throw new NotFoundException('Pre-app ad not found');
-    await (this.prisma as any).preAppAd.delete({ where: { id } });
+    await this.db.deleteOne('preAppAd', { where: { id } });
     return { success: true };
   }
 

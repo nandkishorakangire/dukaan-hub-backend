@@ -12,9 +12,18 @@ export interface SidebarItem {
   active?: boolean;
 }
 
+export interface SidebarAction {
+  key: string;
+  label: string;
+  icon: string;
+  onClick: () => void;
+}
+
 export interface SidebarView {
   items: SidebarItem[];
   footer?: SidebarItem;
+  footerItems?: SidebarItem[];
+  footerAction?: SidebarAction;
   caption?: string;
   brand?: string;
   subtitle?: string;
@@ -128,7 +137,23 @@ export default function DashboardSidebar({
         {current.items.map(renderLink)}
       </nav>
 
-      {current.footer ? <div className="sidebar-foot">{renderLink(current.footer)}</div> : null}
+      {(current.footer || current.footerItems?.length || current.footerAction) ? (
+        <div className="sidebar-foot">
+          {current.footer ? renderLink(current.footer) : null}
+          {current.footerItems?.map(renderLink)}
+          {current.footerAction ? (
+            <button
+              type="button"
+              className="sidebar-link sidebar-action"
+              onClick={current.footerAction.onClick}
+              title={isRail ? current.footerAction.label : undefined}
+            >
+              <Icon name={current.footerAction.icon} size={18} />
+              <span className="sidebar-label">{current.footerAction.label}</span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </aside>
   );
 }

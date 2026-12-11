@@ -3,7 +3,7 @@ jest.mock('web-push', () => ({ setVapidDetails: jest.fn(), sendNotification: jes
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { PaymentStatus, RefundStatus, Role } from '@prisma/client';
 import { RefundsService } from './refunds.service';
-import { PrismaService } from '../prisma/prisma.service';
+import { PrismaService } from '../db/prisma.service';
 
 function build() {
   const tx = {
@@ -14,12 +14,22 @@ function build() {
   const prisma = {
     refund: { findMany: jest.fn(), count: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
     order: { findUnique: jest.fn(), update: jest.fn() },
-    $transaction: jest.fn(async (fn: any) => fn(tx)),
+    payment: { findUnique: jest.fn(), update: jest.fn() },
+    user: { findMany: jest.fn().mockResolvedValue([]) },
   } as any;
+  const db: any = {
+    findOne: jest.fn((m: string, a: any) => (prisma as any)[m].findUnique(a)),
+    findMany: jest.fn((m: string, a: any) => (prisma as any)[m].findMany(a)),
+    count: jest.fn((m: string, a: any) => (prisma as any)[m].count(a)),
+    create: jest.fn((m: string, a: any) => (prisma as any)[m].create(a)),
+    updateOne: jest.fn((m: string, a: any) => (prisma as any)[m].update(a)),
+    updateMany: jest.fn((m: string, a: any) => (prisma as any)[m].updateMany(a)),
+    transaction: jest.fn(async (arg: any) => (typeof arg === 'function' ? arg(tx) : Promise.all(arg))),
+  };
   const settings = { list: jest.fn().mockResolvedValue({}) } as any;
   const gateways = { get: jest.fn() } as any;
   const notifications = { createNotification: jest.fn().mockResolvedValue(null), createManyNotifications: jest.fn().mockResolvedValue({ count: 0 }), dispatch: jest.fn().mockResolvedValue({}), dispatchMany: jest.fn().mockResolvedValue({ count: 0 }) } as any;
-  return { service: new RefundsService(prisma as PrismaService, settings, gateways, notifications), prisma, tx, settings, gateways, notifications };
+  return { service: new RefundsService(db as any, settings, gateways, notifications), prisma, tx, db, settings, gateways, notifications };
 }
 
 const admin = { id: 'admin1', name: 'Admin', email: 'a@a.com', role: Role.admin, roles: [Role.admin] } as any;

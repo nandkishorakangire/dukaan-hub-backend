@@ -4,9 +4,9 @@ import { ConfigService } from '@nestjs/config';
 import { Public } from '../common/decorators/public.decorator';
 import { MonitorAuthGuard } from '../monitor-auth/monitor-auth.guard';
 import { StorageService } from '../storage/storage.service';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 import { RequestStatsService } from './request-stats.service';
-import { AdminPersonalPrismaService } from '../admin-personal/admin-personal-prisma.service';
+import { AdminPersonalDbContext } from '../admin-personal/admin-personal-db-context';
 import { AdminPersonalService } from '../admin-personal/admin-personal.service';
 
 @ApiTags('monitor')
@@ -16,11 +16,11 @@ import { AdminPersonalService } from '../admin-personal/admin-personal.service';
 @Controller('monitor')
 export class MonitorController {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly db: DbService,
     private readonly stats: RequestStatsService,
     private readonly storage: StorageService,
     private readonly config: ConfigService,
-    private readonly adminPersonalDb: AdminPersonalPrismaService,
+    private readonly adminPersonalDb: AdminPersonalDbContext,
     private readonly adminPersonalService: AdminPersonalService,
   ) {}
 
@@ -28,7 +28,7 @@ export class MonitorController {
   async status() {
     let database: 'up' | 'down' = 'down';
     try {
-      await this.prisma.$queryRaw`SELECT 1`;
+      await this.db.$queryRaw`SELECT 1`;
       database = 'up';
     } catch {
       database = 'down';
@@ -56,7 +56,7 @@ export class MonitorController {
   @Get('health')
   async healthCheck() {
     try {
-      await this.prisma.$queryRaw`SELECT 1`;
+      await this.db.$queryRaw`SELECT 1`;
       return { status: 'ok', database: 'up' };
     } catch {
       return { status: 'degraded', database: 'down' };
@@ -113,16 +113,16 @@ export class MonitorController {
 
     try {
       const pingStart = Date.now();
-      await this.prisma.$queryRaw`SELECT 1`;
+      await this.db.$queryRaw`SELECT 1`;
       latency_ms = Date.now() - pingStart;
       status = 'up';
 
       const [versionRows, dbRows, sizeRows, migrationRows, tableRows] = await Promise.all([
-        this.prisma.$queryRawUnsafe<any[]>(`SELECT version() as version, current_database() as database, current_schema() as schema, current_user as db_user, now() as server_time, current_setting('TimeZone') as timezone`),
-        this.prisma.$queryRawUnsafe<any[]>(`SELECT inet_server_addr()::text as server_addr, inet_server_port() as server_port`),
-        this.prisma.$queryRawUnsafe<any[]>(`SELECT pg_database_size(current_database())::bigint as bytes, pg_size_pretty(pg_database_size(current_database())) as pretty`),
-        this.prisma.$queryRawUnsafe<any[]>(`SELECT COUNT(*)::int as applied_count, MAX(finished_at) as last_applied_at, MAX(migration_name) as last_migration FROM _prisma_migrations WHERE finished_at IS NOT NULL`).catch(() => []),
-        this.prisma.$queryRawUnsafe<any[]>(`SELECT relname as name, n_live_tup::bigint as rows_estimate FROM pg_stat_user_tables ORDER BY n_live_tup DESC LIMIT 12`).catch(() => []),
+        this.db.$queryRawUnsafe<any[]>(`SELECT version() as version, current_database() as database, current_schema() as schema, current_user as db_user, now() as server_time, current_setting('TimeZone') as timezone`),
+        this.db.$queryRawUnsafe<any[]>(`SELECT inet_server_addr()::text as server_addr, inet_server_port() as server_port`),
+        this.db.$queryRawUnsafe<any[]>(`SELECT pg_database_size(current_database())::bigint as bytes, pg_size_pretty(pg_database_size(current_database())) as pretty`),
+        this.db.$queryRawUnsafe<any[]>(`SELECT COUNT(*)::int as applied_count, MAX(finished_at) as last_applied_at, MAX(migration_name) as last_migration FROM _prisma_migrations WHERE finished_at IS NOT NULL`).catch(() => []),
+        this.db.$queryRawUnsafe<any[]>(`SELECT relname as name, n_live_tup::bigint as rows_estimate FROM pg_stat_user_tables ORDER BY n_live_tup DESC LIMIT 12`).catch(() => []),
       ]);
 
       const v = versionRows?.[0] || {};
@@ -200,13 +200,13 @@ export class MonitorController {
     let mediaAssets: any = { status: 'unknown' };
     try {
       const [total, active, deleted, quarantined, missingUrl, byVisibility, byKind] = await Promise.all([
-        this.prisma.mediaAsset.count(),
-        this.prisma.mediaAsset.count({ where: { status: 'active' } }),
-        this.prisma.mediaAsset.count({ where: { status: 'deleted' } }),
-        this.prisma.mediaAsset.count({ where: { status: 'quarantined' } }),
-        this.prisma.mediaAsset.count({ where: { status: 'active', url: null } }),
-        this.prisma.mediaAsset.groupBy({ by: ['visibility'], _count: { _all: true } }).catch(() => []),
-        this.prisma.mediaAsset.groupBy({ by: ['kind'], _count: { _all: true } }).catch(() => []),
+        this.db.count('mediaAsset', ),
+        this.db.count('mediaAsset', { where: { status: 'active' } }),
+        this.db.count('mediaAsset', { where: { status: 'deleted' } }),
+        this.db.count('mediaAsset', { where: { status: 'quarantined' } }),
+        this.db.count('mediaAsset', { where: { status: 'active', url: null } }),
+        this.db.groupBy('mediaAsset', { by: ['visibility'], _count: { _all: true } }).catch(() => []),
+        this.db.groupBy('mediaAsset', { by: ['kind'], _count: { _all: true } }).catch(() => []),
       ]);
       const alerts: string[] = [];
       if (quarantined > 0) alerts.push(`quarantined_assets:${quarantined}`);

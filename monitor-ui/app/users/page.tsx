@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import MonitorNav from '../components/MonitorNav';
 import { formatClock, Icon, Panel, StatCard } from '../components/ui';
 import { clearSession, getStoredUser, monitorJson, type MonitorUser } from '../lib/monitor-auth';
 
@@ -86,8 +85,6 @@ export default function MonitorUsersPage() {
         </div>
       </header>
 
-      <MonitorNav active="users" />
-
       {error ? <div className="banner banner-error"><Icon name="alert" size={18} /><span><strong>Auth error:</strong> {error}</span></div> : null}
       {message ? <div className="banner banner-info"><Icon name="check" size={18} /><span>{message}</span></div> : null}
 
@@ -104,7 +101,7 @@ export default function MonitorUsersPage() {
             <div className="kv"><span>Name</span><strong>{me?.name || '-'}</strong></div>
             <div className="kv"><span>Email</span><strong>{me?.email || '-'}</strong></div>
             <div className="kv"><span>Role</span><strong>{me?.role || '-'}</strong></div>
-            <div className="kv"><span>User ID</span><strong style={{ fontSize: 12 }}>{me?.id || '-'}</strong></div>
+            <div className="kv"><span>User ID</span><strong className="mono">{me?.id || '-'}</strong></div>
             <div className="kv"><span>Active</span><strong>{me ? String(me.is_active) : '-'}</strong></div>
             <div className="kv"><span>Last login</span><strong>{me?.last_login_at ? formatClock(me.last_login_at) : '-'}</strong></div>
             <div className="kv"><span>Created</span><strong>{me?.created_at ? formatClock(me.created_at) : '-'}</strong></div>
@@ -128,42 +125,54 @@ export default function MonitorUsersPage() {
         <>
           <Panel title="Create monitor user" subtitle="System admin only">
             <div className="panel-body">
-              <form onSubmit={createUser} style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
-                <label style={{ display: 'grid', gap: 6 }}><span className="muted">Name</span><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></label>
-                <label style={{ display: 'grid', gap: 6 }}><span className="muted">Email</span><input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required /></label>
-                <label style={{ display: 'grid', gap: 6 }}><span className="muted">Password</span><input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} minLength={8} required /></label>
-                <label style={{ display: 'grid', gap: 6 }}><span className="muted">Role</span>
-                  <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as FormState['role'] })}>
-                    <option value="admin">admin</option>
-                    <option value="system_admin">system_admin</option>
-                  </select>
-                </label>
-                <div style={{ display: 'flex', alignItems: 'end' }}><button type="submit">Create user</button></div>
+              <form onSubmit={createUser} style={{ display: 'grid', gap: 12 }}>
+                <div className="form-grid">
+                  <label className="form-field"><span>Name</span><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></label>
+                  <label className="form-field"><span>Email</span><input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required /></label>
+                  <label className="form-field"><span>Password</span><input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} minLength={8} required /></label>
+                  <label className="form-field"><span>Role</span>
+                    <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as FormState['role'] })}>
+                      <option value="admin">admin</option>
+                      <option value="system_admin">system_admin</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="form-actions">
+                  <button type="submit" className="btn-primary"><Icon name="check" size={14} /><span>Create user</span></button>
+                </div>
               </form>
             </div>
           </Panel>
 
           <Panel title="Monitor users" subtitle="All users in separate monitor auth database">
-            <div className="panel-body table-wrap">
+            <div className="panel-body">
               {users.length ? (
-                <table className="req-table">
-                  <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Active</th><th>Last login</th><th>Actions</th></tr></thead>
-                  <tbody>
-                    {users.map((u) => (
-                      <tr key={u.id}>
-                        <td>{u.name}</td>
-                        <td className="muted">{u.email}</td>
-                        <td><span className={`code ${u.role === 'system_admin' ? 'code-2xx' : 'code-3xx'}`}>{u.role}</span></td>
-                        <td><span className={`status-badge ${u.is_active ? 'passed' : 'failed'}`}>{u.is_active ? 'active' : 'disabled'}</span></td>
-                        <td className="muted">{u.last_login_at ? formatClock(u.last_login_at) : '-'}</td>
-                        <td style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                          <button type="button" className="ghost-btn" onClick={() => void toggleActive(u)}>{u.is_active ? 'Disable' : 'Enable'}</button>
-                          <button type="button" className="ghost-btn" onClick={() => void changeRole(u, u.role === 'system_admin' ? 'admin' : 'system_admin')}>Make {u.role === 'system_admin' ? 'admin' : 'system_admin'}</button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <div className="table-wrap" style={{ padding: 0 }}>
+                  <table className="req-table">
+                    <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Active</th><th>Last login</th><th>Actions</th></tr></thead>
+                    <tbody>
+                      {users.map((u) => (
+                        <tr key={u.id}>
+                          <td>{u.name}</td>
+                          <td className="muted">{u.email}</td>
+                          <td><span className={`code ${u.role === 'system_admin' ? 'code-2xx' : 'code-3xx'}`}>{u.role}</span></td>
+                          <td><span className={`status-badge ${u.is_active ? 'passed' : 'failed'}`}>{u.is_active ? 'active' : 'disabled'}</span></td>
+                          <td className="muted">{u.last_login_at ? formatClock(u.last_login_at) : '-'}</td>
+                          <td>
+                            <div className="panel-action-row">
+                              {me?.id !== u.id ? (
+                                <button type="button" className="ghost-btn" onClick={() => void toggleActive(u)}>{u.is_active ? 'Disable' : 'Enable'}</button>
+                              ) : null}
+                              {me?.id !== u.id ? (
+                                <button type="button" className="ghost-btn" onClick={() => void changeRole(u, u.role === 'system_admin' ? 'admin' : 'system_admin')}>Make {u.role === 'system_admin' ? 'admin' : 'system_admin'}</button>
+                              ) : <span className="muted">Current account</span>}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               ) : <p className="empty">No users loaded.</p>}
             </div>
           </Panel>
@@ -171,7 +180,7 @@ export default function MonitorUsersPage() {
       ) : null}
 
       <footer className="footer">
-        <span>DukaanHub monitor users � strict auth, separate monitor DB</span>
+        <span>DukaanHub monitor users · strict auth, separate monitor DB</span>
         <span>Endpoints: <code>/api/v1/monitor/auth/*</code></span>
       </footer>
     </main>

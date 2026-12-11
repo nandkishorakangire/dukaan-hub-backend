@@ -9,7 +9,7 @@ import { PaymentProvider, PaymentStatus } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { isAdmin } from '../../common/types/authenticated-user';
 import { OrdersService } from '../../orders/orders.service';
-import { PrismaService } from '../../prisma/prisma.service';
+import { DbService } from '../../db/db.service';
 import type {
   PayLaterEligibility,
   PaymentGatewayAdapter,
@@ -23,7 +23,7 @@ export class PayLaterPaymentGateway implements PaymentGatewayAdapter {
   readonly providers = [PaymentProvider.pay_later] as const;
 
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly db: DbService,
     private readonly orders: OrdersService,
     private readonly config: ConfigService,
   ) {}
@@ -35,7 +35,7 @@ export class PayLaterPaymentGateway implements PaymentGatewayAdapter {
     const start = new Date(now.getFullYear(), now.getMonth(), 1);
     const resetsAt = new Date(now.getFullYear(), now.getMonth() + 1, 1);
 
-    const used = await this.prisma.order.count({
+    const used = await this.db.count('order', {
       where: {
         buyer_id: buyerId,
         pay_later_due_at: { not: null },
@@ -72,7 +72,7 @@ export class PayLaterPaymentGateway implements PaymentGatewayAdapter {
     const dueAt = new Date(now.getFullYear(), now.getMonth() + 1, 1);
     const reference = `PAYLATER-${randomUUID()}`;
 
-    const payment = await this.prisma.$transaction(async (tx) => {
+    const payment = await this.db.transaction(async (tx: any) => {
       const created = await tx.payment.create({
         data: {
           order_id: order.id,

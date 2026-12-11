@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { SavedPaymentMethodKind } from '@prisma/client';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 import { CreateSavedPaymentMethodDto } from './dto/saved-payment-method.dto';
 import { NET_BANKING_OPTIONS, WALLET_OPTIONS } from './payment-method-options';
 
@@ -51,17 +51,17 @@ function assertNotExpired(month: number, year: number): void {
 
 @Injectable()
 export class PaymentMethodsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly db: DbService) {}
 
   list(userId: string) {
-    return this.prisma.savedPaymentMethod.findMany({
+    return this.db.findMany('savedPaymentMethod', {
       where: { user_id: userId },
       orderBy: [{ is_default: 'desc' }, { created_at: 'desc' }],
     });
   }
 
   async create(userId: string, dto: CreateSavedPaymentMethodDto) {
-    const count = await this.prisma.savedPaymentMethod.count({ where: { user_id: userId } });
+    const count = await this.db.count('savedPaymentMethod', { where: { user_id: userId } });
     if (count >= MAX_SAVED_METHODS) {
       throw new BadRequestException(`You can save up to ${MAX_SAVED_METHODS} payment methods`);
     }
@@ -69,7 +69,7 @@ export class PaymentMethodsService {
     const data = this.buildInstrument(dto);
     const makeDefault = dto.make_default ?? count === 0;
 
-    const duplicate = await this.prisma.savedPaymentMethod.findFirst({
+    const duplicate = await this.db.findFirst('savedPaymentMethod', {
       where: { user_id: userId, kind: dto.kind, detail: data.detail },
       select: { id: true },
     });
@@ -77,7 +77,7 @@ export class PaymentMethodsService {
       throw new BadRequestException('This payment method is already saved');
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    return this.db.transaction(async (tx: any) => {
       if (makeDefault) {
         await tx.savedPaymentMethod.updateMany({
           where: { user_id: userId, is_default: true },
@@ -94,7 +94,7 @@ export class PaymentMethodsService {
   async remove(userId: string, id: string) {
     const instrument = await this.getOwned(userId, id);
 
-    await this.prisma.$transaction(async (tx) => {
+    await this.db.transaction(async (tx: any) => {
       await tx.savedPaymentMethod.delete({ where: { id } });
 
       if (instrument.is_default) {
@@ -115,7 +115,7 @@ export class PaymentMethodsService {
   async setDefault(userId: string, id: string) {
     await this.getOwned(userId, id);
 
-    return this.prisma.$transaction(async (tx) => {
+    return this.db.transaction(async (tx: any) => {
       await tx.savedPaymentMethod.updateMany({
         where: { user_id: userId, is_default: true, NOT: { id } },
         data: { is_default: false },
@@ -206,7 +206,7 @@ export class PaymentMethodsService {
   }
 
   private async getOwned(userId: string, id: string) {
-    const instrument = await this.prisma.savedPaymentMethod.findFirst({
+    const instrument = await this.db.findFirst('savedPaymentMethod', {
       where: { id, user_id: userId },
     });
     if (!instrument) throw new NotFoundException('Saved payment method not found');

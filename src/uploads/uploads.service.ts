@@ -11,7 +11,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { MediaKind, MediaVisibility } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 import { StorageService, StoredFile } from '../storage/storage.service';
 
 const MIME_EXTENSIONS: Record<string, string> = {
@@ -113,7 +113,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly config: ConfigService,
     private readonly storage: StorageService,
-    private readonly prisma: PrismaService,
+    private readonly db: DbService,
     private readonly audit: AuditService,
   ) {}
 
@@ -174,7 +174,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
       visibility,
     });
 
-    const asset = await this.prisma.mediaAsset.create({
+    const asset = await this.db.create('mediaAsset', {
       data: {
         owner_id: meta?.creatorId as string,
         filename: stored.filename,
@@ -206,7 +206,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async getAuthorizedAsset(id: string, userId?: string, role?: string) {
-    const asset = await this.prisma.mediaAsset.findUnique({ where: { id } });
+    const asset = await this.db.findOne('mediaAsset', { where: { id } });
     if (!asset || asset.status !== 'active') throw new NotFoundException('Media asset not found');
     const isOwner = !!userId && asset.owner_id === userId;
     const isAdmin = role === 'admin';
@@ -270,9 +270,9 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     const where: any = { owner_id: userId, status: 'active' };
     if (query?.kind && ['image', 'video', 'document'].includes(query.kind)) where.kind = query.kind;
     if (query?.visibility && ['public', 'private'].includes(query.visibility)) where.visibility = query.visibility;
-    const [total, items] = await this.prisma.$transaction([
-      this.prisma.mediaAsset.count({ where }),
-      this.prisma.mediaAsset.findMany({ where, orderBy: { created_at: 'desc' }, skip: (page - 1) * pageSize, take: pageSize }),
+    const [total, items] = await this.db.transaction<any[]>([
+      this.db.count('mediaAsset', { where }),
+      this.db.findMany('mediaAsset', { where, orderBy: { created_at: 'desc' }, skip: (page - 1) * pageSize, take: pageSize }),
     ]);
     return { items, total, page, pageSize };
   }
@@ -280,7 +280,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
   async resolveAssetsForUser(ids: string[], userId?: string, role?: string) {
     const uniqueIds = Array.from(new Set((ids || []).filter(Boolean))).slice(0, 100);
     if (uniqueIds.length === 0) return { items: [] };
-    const assets = await this.prisma.mediaAsset.findMany({ where: { id: { in: uniqueIds }, status: 'active' } });
+    const assets = await this.db.findMany('mediaAsset', { where: { id: { in: uniqueIds }, status: 'active' } });
     const isAdmin = role === 'admin';
     const items = [];
     for (const asset of assets) {
@@ -296,7 +296,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async resolvePublicAssetUrl(assetId: string, userId?: string, role?: string): Promise<string> {
-    const asset = await this.prisma.mediaAsset.findUnique({ where: { id: assetId } });
+    const asset = await this.db.findOne('mediaAsset', { where: { id: assetId } });
     if (!asset || asset.status !== 'active') throw new NotFoundException('Media asset not found');
     const isOwner = !!userId && asset.owner_id === userId;
     const isAdmin = role === 'admin';
@@ -310,7 +310,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
   async resolvePreferredPublicUrl(assetId?: string | null, fallbackUrl?: string | null): Promise<string | null | undefined> {
     if (!assetId) return fallbackUrl;
     try {
-      const asset = await this.prisma.mediaAsset.findUnique({ where: { id: assetId } });
+      const asset = await this.db.findOne('mediaAsset', { where: { id: assetId } });
       if (!asset || asset.status !== 'active' || asset.visibility !== 'public') return fallbackUrl;
       return asset.url || (await this.storage.getAccessUrl(asset.storage_driver as any, asset.storage_key, 'public')) || fallbackUrl || asset.path;
     } catch {
@@ -322,7 +322,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     const ids = Array.from(new Set(assetIds.filter((v): v is string => typeof v === 'string' && !!v)));
     const out = new Map<string, string>();
     if (ids.length === 0) return out;
-    const assets = await this.prisma.mediaAsset.findMany({ where: { id: { in: ids }, status: 'active', visibility: 'public' } });
+    const assets = await this.db.findMany('mediaAsset', { where: { id: { in: ids }, status: 'active', visibility: 'public' } });
     for (const asset of assets) {
       const url = asset.url || (await this.storage.getAccessUrl(asset.storage_driver as any, asset.storage_key, 'public')) || asset.path;
       if (url) out.set(asset.id, url);
@@ -331,13 +331,13 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async deleteAssetForUser(id: string, userId?: string, role?: string) {
-    const asset = await this.prisma.mediaAsset.findUnique({ where: { id } });
+    const asset = await this.db.findOne('mediaAsset', { where: { id } });
     if (!asset || asset.status !== 'active') throw new NotFoundException('Media asset not found');
     const isOwner = !!userId && asset.owner_id === userId;
     const isAdmin = role === 'admin';
     if (!isOwner && !isAdmin) throw new ForbiddenException('You do not have access to this media asset');
 
-    const updated = await this.prisma.mediaAsset.update({
+    const updated = await this.db.updateOne('mediaAsset', {
       where: { id },
       data: { status: 'deleted', url: null },
     });
@@ -407,7 +407,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     const ref = this.extractManagedStorageRef(params.url);
     if (!ref) return { created: false, skipped: true, reason: 'unmanaged_url' as const, id: undefined as string | undefined };
 
-    const existing = await this.prisma.mediaAsset.findFirst({
+    const existing = await this.db.findFirst('mediaAsset', {
       where: { storage_driver: ref.driver, storage_key: ref.key, status: { not: 'deleted' } },
       select: { id: true },
     });
@@ -419,7 +419,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     const mime = Object.entries(MIME_EXTENSIONS).find(([, e]) => e === ext)?.[0]
       || (params.kind === 'image' ? 'image/jpeg' : params.kind === 'video' ? 'video/mp4' : 'application/octet-stream');
 
-    const asset = await this.prisma.mediaAsset.create({
+    const asset = await this.db.create('mediaAsset', {
       data: {
         owner_id: params.ownerId,
         filename,
@@ -452,7 +452,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
       const ref = this.extractManagedStorageRef(url);
       if (!ref) { stats.skipped++; return null; }
       if (dryRun) {
-        const exists = await this.prisma.mediaAsset.findFirst({ where: { storage_driver: ref.driver, storage_key: ref.key, status: { not: 'deleted' } }, select: { id: true } });
+        const exists = await this.db.findFirst('mediaAsset', { where: { storage_driver: ref.driver, storage_key: ref.key, status: { not: 'deleted' } }, select: { id: true } });
         if (exists) { stats.existing++; return exists.id; }
         stats.created++; if (stats.samples.length < 20) stats.samples.push({ url, ...meta, ref }); return null;
       }
@@ -468,13 +468,13 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
       }
     };
 
-    const users = await this.prisma.user.findMany({ where: { avatar_url: { not: null } }, select: { id: true, avatar_url: true, avatar_asset_id: true } as any, take: limit });
+    const users = await this.db.findMany('user', { where: { avatar_url: { not: null } }, select: { id: true, avatar_url: true, avatar_asset_id: true } as any, take: limit });
     for (const u of users as any[]) {
       const assetId = await record(u.avatar_url, { ownerId: u.id, kind: 'image', visibility: 'public', label: 'user.avatar_url' });
-      if (!dryRun && assetId && !u.avatar_asset_id) await this.prisma.user.update({ where: { id: u.id }, data: { avatar_asset_id: assetId } as any }).catch(() => undefined);
+      if (!dryRun && assetId && !u.avatar_asset_id) await this.db.updateOne('user', { where: { id: u.id }, data: { avatar_asset_id: assetId } as any }).catch(() => undefined);
     }
 
-    const marketplaces = await this.prisma.marketplace.findMany({ select: { id: true, owner_id: true, logo_url: true, logo_asset_id: true, banner_url: true, banner_asset_id: true, payment_qr_url: true, payment_qr_asset_id: true, images: true, videos: true } as any, take: limit });
+    const marketplaces = await this.db.findMany('marketplace', { select: { id: true, owner_id: true, logo_url: true, logo_asset_id: true, banner_url: true, banner_asset_id: true, payment_qr_url: true, payment_qr_asset_id: true, images: true, videos: true } as any, take: limit });
     for (const m of marketplaces as any[]) {
       const logoAssetId = await record(m.logo_url, { ownerId: m.owner_id, kind: 'image', visibility: 'public', label: 'marketplace.logo_url' });
       const bannerAssetId = await record(m.banner_url, { ownerId: m.owner_id, kind: 'image', visibility: 'public', label: 'marketplace.banner_url' });
@@ -486,32 +486,32 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
         if (logoAssetId && !m.logo_asset_id) data.logo_asset_id = logoAssetId;
         if (bannerAssetId && !m.banner_asset_id) data.banner_asset_id = bannerAssetId;
         if (paymentQrAssetId && !m.payment_qr_asset_id) data.payment_qr_asset_id = paymentQrAssetId;
-        if (Object.keys(data).length) await this.prisma.marketplace.update({ where: { id: m.id }, data }).catch(() => undefined);
+        if (Object.keys(data).length) await this.db.updateOne('marketplace', { where: { id: m.id }, data }).catch(() => undefined);
       }
     }
 
-    const products = await this.prisma.product.findMany({ where: { image_url: { not: null } }, select: { id: true, image_url: true, image_asset_id: true, marketplace: { select: { owner_id: true } } } as any, take: limit });
+    const products = await this.db.findMany('product', { where: { image_url: { not: null } }, select: { id: true, image_url: true, image_asset_id: true, marketplace: { select: { owner_id: true } } } as any, take: limit });
     for (const p of products as any[]) {
       const assetId = await record(p.image_url, { ownerId: p.marketplace?.owner_id, kind: 'image', visibility: 'public', label: 'product.image_url' });
-      if (!dryRun && assetId && !p.image_asset_id) await this.prisma.product.update({ where: { id: p.id }, data: { image_asset_id: assetId } as any }).catch(() => undefined);
+      if (!dryRun && assetId && !p.image_asset_id) await this.db.updateOne('product', { where: { id: p.id }, data: { image_asset_id: assetId } as any }).catch(() => undefined);
     }
 
-    const categories = await this.prisma.category.findMany({ where: { image: { not: null } } as any, select: { id: true, image: true, image_asset_id: true } as any, take: limit });
+    const categories = await this.db.findMany('category', { where: { image: { not: null } } as any, select: { id: true, image: true, image_asset_id: true } as any, take: limit });
     for (const c of categories as any[]) {
       const assetId = await record(c.image, { kind: 'image', visibility: 'public', label: 'category.image' });
-      if (!dryRun && assetId && !c.image_asset_id) await this.prisma.category.update({ where: { id: c.id }, data: { image_asset_id: assetId } as any }).catch(() => undefined);
+      if (!dryRun && assetId && !c.image_asset_id) await this.db.updateOne('category', { where: { id: c.id }, data: { image_asset_id: assetId } as any }).catch(() => undefined);
     }
 
-    const ads = await this.prisma.ad.findMany({ select: { id: true, marketplace: { select: { owner_id: true } }, media_urls: true, poster_url: true, poster_asset_id: true, thumbnail_urls: true, media_type: true } as any, take: limit });
+    const ads = await this.db.findMany('ad', { select: { id: true, marketplace: { select: { owner_id: true } }, media_urls: true, poster_url: true, poster_asset_id: true, thumbnail_urls: true, media_type: true } as any, take: limit });
     for (const ad of ads as any[]) {
       const kind: MediaKind = String(ad.media_type).includes('video') ? 'video' : 'image';
       for (const url of ad.media_urls || []) await record(url, { ownerId: ad.marketplace?.owner_id, kind, visibility: 'public', label: 'ad.media_urls' });
       const posterAssetId = await record(ad.poster_url, { ownerId: ad.marketplace?.owner_id, kind: 'image', visibility: 'public', label: 'ad.poster_url' });
       for (const url of ad.thumbnail_urls || []) await record(url, { ownerId: ad.marketplace?.owner_id, kind: 'image', visibility: 'public', label: 'ad.thumbnail_urls' });
-      if (!dryRun && posterAssetId && !ad.poster_asset_id) await this.prisma.ad.update({ where: { id: ad.id }, data: { poster_asset_id: posterAssetId } as any }).catch(() => undefined);
+      if (!dryRun && posterAssetId && !ad.poster_asset_id) await this.db.updateOne('ad', { where: { id: ad.id }, data: { poster_asset_id: posterAssetId } as any }).catch(() => undefined);
     }
 
-    const pages = await this.prisma.marketplacePage.findMany({ select: { id: true, marketplace: { select: { owner_id: true } }, images: true }, take: limit });
+    const pages = await this.db.findMany('marketplacePage', { select: { id: true, marketplace: { select: { owner_id: true } }, images: true }, take: limit });
     for (const page of pages) for (const url of page.images || []) await record(url, { ownerId: page.marketplace?.owner_id, kind: 'image', visibility: 'public', label: 'page.images' });
 
     return stats;
@@ -522,7 +522,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     const quarantineMissing = options?.quarantineMissing === true;
     const limit = Math.min(Math.max(options?.limit ?? 200, 1), 2000);
 
-    const deletedAssets = await this.prisma.mediaAsset.findMany({
+    const deletedAssets = await this.db.findMany('mediaAsset', {
       where: { status: 'deleted' },
       select: { id: true, storage_driver: true, storage_key: true },
       take: limit,
@@ -557,7 +557,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (quarantineMissing) {
-      const activeAssets = await this.prisma.mediaAsset.findMany({
+      const activeAssets = await this.db.findMany('mediaAsset', {
         where: { status: 'active' },
         select: { id: true, storage_driver: true, storage_key: true },
         take: limit,
@@ -568,7 +568,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
           const exists = await this.storage.objectExists(asset.storage_driver as any, asset.storage_key);
           if (!exists) {
             if (!dryRun) {
-              await this.prisma.mediaAsset.update({ where: { id: asset.id }, data: { status: 'quarantined' } });
+              await this.db.updateOne('mediaAsset', { where: { id: asset.id }, data: { status: 'quarantined' } });
             }
             result.quarantined++;
             result.quarantinedIds.push(asset.id);
@@ -596,9 +596,9 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
 
   async quarantineAssetForAdmin(id: string, actorId: string, actorRole: string, reason?: string) {
     if (actorRole !== 'admin') throw new ForbiddenException('Admin access required');
-    const asset = await this.prisma.mediaAsset.findUnique({ where: { id } });
+    const asset = await this.db.findOne('mediaAsset', { where: { id } });
     if (!asset) throw new NotFoundException('Media asset not found');
-    const updated = await this.prisma.mediaAsset.update({
+    const updated = await this.db.updateOne('mediaAsset', {
       where: { id },
       data: { status: 'quarantined', metadata: { ...(asset.metadata as any || {}), quarantine_reason: reason ?? null, quarantined_at: new Date().toISOString(), quarantined_by: actorId } as any },
     });
@@ -610,19 +610,19 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     if (actorRole !== 'admin') throw new ForbiddenException('Admin access required');
     const page = Math.max(1, Number(query?.page) || 1);
     const pageSize = Math.min(100, Math.max(1, Number(query?.pageSize) || 20));
-    const [items, total] = await this.prisma.$transaction([
-      this.prisma.mediaAsset.findMany({ where: { status: 'quarantined' }, orderBy: { updated_at: 'desc' }, skip: (page - 1) * pageSize, take: pageSize }),
-      this.prisma.mediaAsset.count({ where: { status: 'quarantined' } }),
+    const [items, total] = await this.db.transaction<any[]>([
+      this.db.findMany('mediaAsset', { where: { status: 'quarantined' }, orderBy: { updated_at: 'desc' }, skip: (page - 1) * pageSize, take: pageSize }),
+      this.db.count('mediaAsset', { where: { status: 'quarantined' } }),
     ]);
     return { items, page, pageSize, total };
   }
 
   async restoreAssetForAdmin(id: string, actorId: string, actorRole: string) {
     if (actorRole !== 'admin') throw new ForbiddenException('Admin access required');
-    const asset = await this.prisma.mediaAsset.findUnique({ where: { id } });
+    const asset = await this.db.findOne('mediaAsset', { where: { id } });
     if (!asset) throw new NotFoundException('Media asset not found');
     const exists = await this.storage.objectExists(asset.storage_driver as any, asset.storage_key).catch(() => false);
-    const updated = await this.prisma.mediaAsset.update({
+    const updated = await this.db.updateOne('mediaAsset', {
       where: { id },
       data: { status: 'active', metadata: { ...(asset.metadata as any || {}), restored_at: new Date().toISOString(), restored_by: actorId, restored_object_exists: exists } as any },
     });

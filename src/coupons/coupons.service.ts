@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 import { calculateCouponDiscount } from '../orders/order-pricing';
 import { CreateCouponDto, ListCouponsQueryDto, UpdateCouponDto } from './dto/coupon.dto';
 
@@ -29,12 +29,12 @@ function serializeCoupon(coupon: any) {
 
 @Injectable()
 export class CouponsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly db: DbService) {}
 
   /** Currently running coupons, optionally priced against a checkout subtotal. */
   async list(query: ListCouponsQueryDto) {
     const now = new Date();
-    const coupons = await this.prisma.coupon.findMany({
+    const coupons = await this.db.findMany('coupon', {
       where: {
         is_active: true,
         AND: [
@@ -73,20 +73,20 @@ export class CouponsService {
   }
 
   async listAll() {
-    const coupons = await this.prisma.coupon.findMany({
+    const coupons = await this.db.findMany('coupon', {
       orderBy: [{ created_at: 'desc' }],
     });
     return coupons.map(serializeCoupon);
   }
 
   async getById(id: string) {
-    const coupon = await this.prisma.coupon.findUnique({ where: { id } });
+    const coupon = await this.db.findOne('coupon', { where: { id } });
     if (!coupon) throw new NotFoundException('Coupon not found');
     return serializeCoupon(coupon);
   }
 
   async create(dto: CreateCouponDto) {
-    const coupon = await this.prisma.coupon.create({
+    const coupon = await this.db.create('coupon', {
       data: {
         code: dto.code.trim().toUpperCase(),
         title: dto.title.trim(),
@@ -117,13 +117,13 @@ export class CouponsService {
     if (dto.starts_at !== undefined) data.starts_at = dto.starts_at ? new Date(dto.starts_at) : null;
     if (dto.ends_at !== undefined) data.ends_at = dto.ends_at ? new Date(dto.ends_at) : null;
 
-    const coupon = await this.prisma.coupon.update({ where: { id }, data });
+    const coupon = await this.db.updateOne('coupon', { where: { id }, data });
     return serializeCoupon(coupon);
   }
 
   async remove(id: string) {
     await this.getById(id);
-    await this.prisma.coupon.delete({ where: { id } });
+    await this.db.deleteOne('coupon', { where: { id } });
     return { deleted: true };
   }
 }

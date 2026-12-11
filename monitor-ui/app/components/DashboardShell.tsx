@@ -5,12 +5,13 @@ import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import DashboardSidebar, { type SidebarItem, type SidebarView } from './DashboardSidebar';
 import { Icon } from './ui';
-import { getAccessToken } from '../lib/monitor-auth';
+import { clearSession, getAccessToken, monitorJson } from '../lib/monitor-auth';
 
-/** Root dashboard nav — only Monitor and Automated Testing. */
+/** Root dashboard nav - only Monitor and Automated Testing. */
 const ROOT_VIEW: SidebarView = {
   items: [
     { key: 'monitor', label: 'Monitor', href: '/', icon: 'activity' },
+    { key: 'users', label: 'Users', href: '/users/', icon: 'user' },
     {
       key: 'testing',
       label: 'Automated Testing',
@@ -44,7 +45,7 @@ export default function DashboardShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? '/';
   const router = useRouter();
   const current = pathname.replace(/^\/monitor/, '').replace(/\/+$/, '') || '/';
-  const isAutomated = current === '/automated-testing';
+  const isAutomated = current === '/automated-testing' || current.startsWith('/automated-testing/');
   const isLogin = current === '/login';
 
   const [view, setView] = useState<'root' | 'secondary'>(isAutomated ? 'secondary' : 'root');
@@ -78,15 +79,23 @@ export default function DashboardShell({ children }: { children: ReactNode }) {
     setMobileOpen(false);
   }, [pathname]);
 
+  async function logout() {
+    try { await monitorJson('/monitor/auth/logout', { method: 'POST' }); } catch {}
+    clearSession();
+    router.replace('/login/');
+  }
+
   const rootView: SidebarView = {
     ...ROOT_VIEW,
     items: ROOT_VIEW.items.map((item) => ({
       ...item,
       active:
         item.key === 'monitor'
-          ? current === '/'
+          ? (current !== '/automated-testing' && current !== '/profile' && current !== '/users')
           : current === item.href.replace(/^\/monitor/, '').replace(/\/+$/, ''),
     })),
+    footer: { key: 'profile', label: 'Profile', href: '/profile/', icon: 'user', active: current === '/profile' },
+    footerAction: { key: 'logout', label: 'Logout', icon: 'logout', onClick: () => { void logout(); } },
   };
 
   const handleItemClick = (item: SidebarItem) => {
@@ -110,7 +119,11 @@ export default function DashboardShell({ children }: { children: ReactNode }) {
       <DashboardSidebar
         view={view}
         root={rootView}
-        secondary={AUTOMATED_VIEW}
+        secondary={{
+          ...AUTOMATED_VIEW,
+          footerItems: [{ key: 'profile', label: 'Profile', href: '/profile/', icon: 'user', active: current === '/profile' }],
+          footerAction: { key: 'logout', label: 'Logout', icon: 'logout', onClick: () => { void logout(); } },
+        }}
         storageKey="dukaanhub-monitor-sidebar-collapsed"
         mobileOpen={mobileOpen}
         isMobile={isMobile}

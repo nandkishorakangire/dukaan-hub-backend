@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException,
 import { DisputeStatus, Prisma, Role } from '@prisma/client';
 import { paginate } from '../common/dto/pagination.dto';
 import { AuthenticatedUser, isAdmin } from '../common/types/authenticated-user';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 import { SettingsService } from '../settings/settings.service';
 import { UploadsService } from '../uploads/uploads.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -11,7 +11,7 @@ import { AddDisputeEvidenceDto, CreateDisputeDto, UpdateDisputeDto } from './dto
 @Injectable()
 export class DisputesService {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly db: DbService,
     private readonly settings: SettingsService,
     private readonly uploads: UploadsService,
     @Optional() private readonly notifications?: NotificationsService,
@@ -22,8 +22,8 @@ export class DisputesService {
     if (actor && !isAdmin(actor)) {
       where.order = { marketplace: { owner_id: actor.id } } as any;
     }
-    const [data, total] = await this.prisma.$transaction([
-      this.prisma.dispute.findMany({
+    const [data, total] = await this.db.transaction<any[]>([
+      this.db.findMany('dispute', {
         where,
         include: {
           order: { select: { id: true, order_number: true, buyer: { select: { id: true, name: true, email: true } }, marketplace: { select: { id: true, name: true, owner_id: true } } } },
@@ -33,20 +33,20 @@ export class DisputesService {
         skip: (query.page - 1) * query.limit,
         take: query.limit,
       }),
-      this.prisma.dispute.count({ where }),
+      this.db.count('dispute', { where }),
     ]);
     return paginate(data, total, query.page, query.limit);
   }
 
   async getById(id: string, actor?: AuthenticatedUser) {
-    const dispute = await this.prisma.dispute.findUnique({ where: { id }, include: { order: { include: { marketplace: { select: { owner_id: true } } } }, payment: true } });
+    const dispute = await this.db.findOne('dispute', { where: { id }, include: { order: { include: { marketplace: { select: { owner_id: true } } } }, payment: true } });
     if (!dispute) throw new NotFoundException('Dispute not found');
     if (actor && !isAdmin(actor) && (dispute.order as any)?.marketplace?.owner_id !== actor.id) throw new ForbiddenException('Access denied');
     return dispute;
   }
 
   async create(dto: CreateDisputeDto, actorId: string) {
-    return this.prisma.dispute.create({
+    return this.db.create('dispute', {
       data: {
         order_id: dto.order_id,
         payment_id: dto.payment_id,
@@ -62,7 +62,7 @@ export class DisputesService {
   }
 
   async update(id: string, dto: UpdateDisputeDto, actorId: string) {
-    const existing = await this.prisma.dispute.findUnique({ where: { id } });
+    const existing = await this.db.findOne('dispute', { where: { id } });
     if (!existing) throw new NotFoundException('Dispute not found');
     const data: Prisma.DisputeUpdateInput = {};
     const existingMetadata = (existing.metadata as any || {});
@@ -93,7 +93,7 @@ export class DisputesService {
       // Policy: lost dispute must not auto-cancel fulfilled customer order or auto-refund.
       data.metadata = { ...existingMetadata, ...metadataPatch, lost_dispute_handled_at: new Date().toISOString(), lost_dispute_policy: 'no_auto_cancel_no_auto_refund' } as any;
     }
-    return this.prisma.dispute.update({ where: { id }, data });
+    return this.db.updateOne('dispute', { where: { id }, data });
   }
 
   async listOverdue(query: { page: number; limit: number }) {
@@ -103,9 +103,9 @@ export class DisputesService {
       evidence_due_at: { lt: new Date() },
       status: { in: [DisputeStatus.open, DisputeStatus.needs_evidence, DisputeStatus.under_review] },
     };
-    const [data, total] = await this.prisma.$transaction([
-      this.prisma.dispute.findMany({ where, include: { order: { select: { id: true, order_number: true } }, payment: { select: { id: true, reference: true } } }, orderBy: { evidence_due_at: 'asc' }, skip: (query.page - 1) * query.limit, take: query.limit }),
-      this.prisma.dispute.count({ where }),
+    const [data, total] = await this.db.transaction<any[]>([
+      this.db.findMany('dispute', { where, include: { order: { select: { id: true, order_number: true } }, payment: { select: { id: true, reference: true } } }, orderBy: { evidence_due_at: 'asc' }, skip: (query.page - 1) * query.limit, take: query.limit }),
+      this.db.count('dispute', { where }),
     ]);
     return paginate(data, total, query.page, query.limit);
   }
@@ -115,7 +115,7 @@ export class DisputesService {
     const now = new Date();
     const cfg = await this.settings.list().catch(() => ({} as Record<string, string>));
     if (cfg.dispute_evidence_due_dates_enabled === 'false') return { checked_at: now.toISOString(), overdue: 0, flagged_needs_evidence: 0, reminders_sent: 0, disabled: true };
-    const overdue = await this.prisma.dispute.findMany({
+    const overdue = await this.db.findMany('dispute', {
       where: { evidence_due_at: { lt: now }, status: { in: [DisputeStatus.open, DisputeStatus.needs_evidence, DisputeStatus.under_review] } },
       include: { order: { select: { id: true, marketplace: { select: { owner_id: true } } } } },
     });
@@ -124,7 +124,7 @@ export class DisputesService {
     const remindersEnabled = cfg.dispute_sla_reminders_enabled !== 'false';
     let adminIds: string[] = [];
     if (remindersEnabled && this.notifications && overdue.length) {
-      const admins = await (this.prisma as any).user?.findMany?.({
+      const admins = await this.db.findMany('user', {
         where: { OR: [{ role: { in: [Role.admin, Role.finance, Role.support] } }, { roles: { hasSome: [Role.admin, Role.finance, Role.support] } }] },
         select: { id: true },
       }).catch(() => []) ?? [];
@@ -133,7 +133,7 @@ export class DisputesService {
     for (const d of overdue) {
       let currentMetadata = (d.metadata as any || {});
       if (d.status === DisputeStatus.open) {
-        await this.prisma.dispute.update({ where: { id: d.id }, data: { status: DisputeStatus.needs_evidence } });
+        await this.db.updateOne('dispute', { where: { id: d.id }, data: { status: DisputeStatus.needs_evidence } });
         flagged++;
       }
       if (!remindersEnabled || !this.notifications || !d.evidence_due_at) continue;
@@ -149,13 +149,13 @@ export class DisputesService {
       await this.notifications.dispatchMany([...recipientIds].map((user_id) => ({ user_id, type: 'dispute.sla_reminder', title, body, data: { dispute_id: d.id, evidence_due_at: dueKey } })));
       remindersSent++;
       currentMetadata = { ...currentMetadata, sla_reminder_sent_for_due_at: dueKey, sla_reminder_sent_at: new Date().toISOString() };
-      await this.prisma.dispute.update({ where: { id: d.id }, data: { metadata: currentMetadata as any } }).catch(() => undefined);
+      await this.db.updateOne('dispute', { where: { id: d.id }, data: { metadata: currentMetadata as any } }).catch(() => undefined);
     }
     return { checked_at: now.toISOString(), overdue: overdue.length, flagged_needs_evidence: flagged, reminders_sent: remindersSent };
   }
 
   async addEvidence(id: string, dto: AddDisputeEvidenceDto, actor: AuthenticatedUser) {
-    const dispute = await this.prisma.dispute.findUnique({ where: { id }, include: { order: { include: { marketplace: { select: { owner_id: true } } } } } });
+    const dispute = await this.db.findOne('dispute', { where: { id }, include: { order: { include: { marketplace: { select: { owner_id: true } } } } } });
     if (!dispute) throw new NotFoundException('Dispute not found');
     const cfg = await this.settings.list().catch(() => ({} as Record<string, string>));
     const disputeMetadata = (dispute.metadata as any) || {};
@@ -187,6 +187,6 @@ export class DisputesService {
         : `/api/v1/uploads/assets/${asset.id}/content`;
     }
     evidence.push({ ...dto, url: evidenceUrl, added_by: actor.id, added_by_role: isAdmin(actor) ? 'admin' : 'seller', added_at: new Date().toISOString() });
-    return this.prisma.dispute.update({ where: { id }, data: { metadata: { ...metadata, evidence } as any } });
+    return this.db.updateOne('dispute', { where: { id }, data: { metadata: { ...metadata, evidence } as any } });
   }
 }

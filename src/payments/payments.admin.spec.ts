@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { PaymentProvider, PaymentStatus, RefundStatus } from '@prisma/client';
 import { PaymentsService } from './payments.service';
-import { PrismaService } from '../prisma/prisma.service';
+import { PrismaService } from '../db/prisma.service';
 import { OrdersService } from '../orders/orders.service';
 import { PaymentGatewayService } from './providers/payment-gateway.service';
 
@@ -23,18 +23,26 @@ function buildService() {
     refund: { count: jest.fn(), groupBy: jest.fn(), aggregate: jest.fn() },
     dispute: { count: jest.fn() },
     reconciliationMismatch: { findUnique: jest.fn(), update: jest.fn(), findFirst: jest.fn(), create: jest.fn(), findMany: jest.fn(), count: jest.fn() },
-    $transaction: jest.fn(async (arg: any) => {
-      if (typeof arg === 'function') return arg(tx);
-      return Promise.all(arg);
-    }),
   } as any;
+  const db: any = {
+    findOne: jest.fn((m: string, a: any) => prisma[m].findUnique(a)),
+    findFirst: jest.fn((m: string, a: any) => prisma[m].findFirst(a)),
+    findMany: jest.fn((m: string, a: any) => prisma[m].findMany(a)),
+    count: jest.fn((m: string, a: any) => prisma[m].count(a)),
+    create: jest.fn((m: string, a: any) => prisma[m].create(a)),
+    updateOne: jest.fn((m: string, a: any) => prisma[m].update(a)),
+    updateMany: jest.fn((m: string, a: any) => prisma[m].updateMany(a)),
+    groupBy: jest.fn((m: string, a: any) => prisma[m].groupBy(a)),
+    aggregate: jest.fn((m: string, a: any) => prisma[m].aggregate(a)),
+    transaction: jest.fn(async (arg: any) => (typeof arg === 'function' ? arg(tx) : Promise.all(arg))),
+  };
   const service = new PaymentsService(
-    prisma as PrismaService,
+    db as any,
     {} as OrdersService,
     { getOrThrow: jest.fn() } as any,
     {} as PaymentGatewayService,
   );
-  return { service, prisma, tx };
+  return { service, prisma, db, tx };
 }
 
 describe('PaymentsService.adminList', () => {
@@ -51,9 +59,9 @@ describe('PaymentsService.adminList', () => {
       provider: PaymentProvider.razorpay,
     });
 
-    expect(result.meta.total).toBe(1);
-    expect(result.data[0].refunded_amount).toBe(20);
-    expect(result.data[0].refundable_remaining).toBe(80);
+    expect((result as any).meta.total).toBe(1);
+    expect((result as any).data[0].refunded_amount).toBe(20);
+    expect((result as any).data[0].refundable_remaining).toBe(80);
   });
 });
 

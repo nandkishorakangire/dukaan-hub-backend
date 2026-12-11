@@ -4,14 +4,14 @@ import { MarketplacesService } from '../marketplaces/marketplaces.service';
 import { paginate, PaginatedResult } from '../common/dto/pagination.dto';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { uniqueSlug } from '../common/utils/slug';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 import { UploadsService } from '../uploads/uploads.service';
 import { CreatePageDto, ListPagesQueryDto, UpdatePageDto } from './dto/page.dto';
 
 @Injectable()
 export class PagesService {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly db: DbService,
     private readonly marketplaces: MarketplacesService,
     private readonly uploads: UploadsService,
   ) {}
@@ -30,14 +30,14 @@ export class PagesService {
           : {}),
     };
 
-    const [data, total] = await this.prisma.$transaction([
-      this.prisma.marketplacePage.findMany({
+    const [data, total] = await this.db.transaction<any[]>([
+      this.db.findMany('marketplacePage', {
         where,
         orderBy: [{ is_published: 'desc' }, { created_at: 'desc' }],
         skip: (query.page - 1) * query.limit,
         take: query.limit,
       }),
-      this.prisma.marketplacePage.count({ where }),
+      this.db.count('marketplacePage', { where }),
     ]);
 
     return paginate(data, total, query.page, query.limit);
@@ -54,7 +54,7 @@ export class PagesService {
   }
 
   async getPublishedBySlug(marketplaceId: string, slug: string): Promise<MarketplacePage> {
-    const page = await this.prisma.marketplacePage.findFirst({
+    const page = await this.db.findFirst('marketplacePage', {
       where: { marketplace_id: marketplaceId, slug, is_published: true },
     });
     if (!page) throw new NotFoundException('Page not found');
@@ -62,7 +62,7 @@ export class PagesService {
   }
 
   async getById(id: string): Promise<MarketplacePage> {
-    const page = await this.prisma.marketplacePage.findUnique({ where: { id } });
+    const page = await this.db.findOne('marketplacePage', { where: { id } });
     if (!page) throw new NotFoundException('Page not found');
     return page;
   }
@@ -88,7 +88,7 @@ export class PagesService {
       ? await Promise.all(dto.image_asset_ids.map((assetId) => this.uploads.resolvePublicAssetUrl(assetId, user.id, user.role)))
       : (dto.images ?? []);
 
-    return this.prisma.marketplacePage.create({
+    return this.db.create('marketplacePage', {
       data: {
         marketplace_id: marketplaceId,
         title: dto.title.trim(),
@@ -119,7 +119,7 @@ export class PagesService {
       ? await Promise.all(dto.image_asset_ids.map((assetId) => this.uploads.resolvePublicAssetUrl(assetId, user.id, user.role)))
       : dto.images;
 
-    return this.prisma.marketplacePage.update({
+    return this.db.updateOne('marketplacePage', {
       where: { id },
       data: {
         ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
@@ -134,7 +134,7 @@ export class PagesService {
   async remove(id: string, user: AuthenticatedUser): Promise<{ success: true }> {
     const page = await this.getById(id);
     await this.marketplaces.assertOwned(page.marketplace_id, user);
-    await this.prisma.marketplacePage.delete({ where: { id } });
+    await this.db.deleteOne('marketplacePage', { where: { id } });
     return { success: true };
   }
 
@@ -143,7 +143,7 @@ export class PagesService {
     candidate: string,
     excludeId?: string,
   ): Promise<boolean> {
-    const existing = await this.prisma.marketplacePage.findFirst({
+    const existing = await this.db.findFirst('marketplacePage', {
       where: {
         marketplace_id: marketplaceId,
         slug: candidate,

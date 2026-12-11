@@ -6,7 +6,7 @@ import { accessSync, constants, existsSync, readFileSync, statfsSync } from 'nod
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { IS_PUBLIC_KEY } from '../common/decorators/public.decorator';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 import { StorageService } from '../storage/storage.service';
 
 export interface HealthCheck {
@@ -75,7 +75,7 @@ function normalizePath(value: string | string[] | undefined): string {
 export class ServerUtilitiesService {
   constructor(
     private readonly config: ConfigService,
-    private readonly prisma: PrismaService,
+    private readonly db: DbService,
     private readonly discovery: DiscoveryService,
     private readonly reflector: Reflector,
     private readonly storage: StorageService,
@@ -201,7 +201,7 @@ export class ServerUtilitiesService {
 
   private async databaseCheck(): Promise<HealthCheck> {
     try {
-      await this.prisma.$queryRaw`SELECT 1`;
+      await this.db.$queryRaw`SELECT 1`;
       return { name: 'Database', state: 'ok', detail: 'SELECT 1 succeeded' };
     } catch (error) {
       return {

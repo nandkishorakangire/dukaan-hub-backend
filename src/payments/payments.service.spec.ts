@@ -2,7 +2,7 @@ import { ForbiddenException } from '@nestjs/common';
 import { PaymentProvider, PaymentStatus } from '@prisma/client';
 import { createHmac } from 'node:crypto';
 import { OrdersService } from '../orders/orders.service';
-import { PrismaService } from '../prisma/prisma.service';
+import { PrismaService } from '../db/prisma.service';
 import { PaymentsService } from './payments.service';
 import { PaymentGatewayService } from './providers/payment-gateway.service';
 
@@ -66,7 +66,15 @@ function buildService() {
     },
     order: { update: jest.fn(), count: jest.fn() },
     savedPaymentMethod: { findFirst: jest.fn() },
-    $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
+  };
+  const db: any = {
+    findOne: jest.fn((m: string, a: any) => (prisma as any)[m].findUnique(a)),
+    findFirst: jest.fn((m: string, a: any) => (prisma as any)[m].findFirst(a)),
+    create: jest.fn((m: string, a: any) => (prisma as any)[m].create(a)),
+    updateOne: jest.fn((m: string, a: any) => (prisma as any)[m].update(a)),
+    updateMany: jest.fn((m: string, a: any) => (prisma as any)[m].updateMany?.(a)),
+    count: jest.fn((m: string, a: any) => (prisma as any)[m].count?.(a)),
+    transaction: jest.fn(async (arg: any) => (typeof arg === 'function' ? arg(tx) : Promise.all(arg))),
   };
   const orders = {
     findOrder: jest.fn().mockResolvedValue(order),
@@ -88,13 +96,13 @@ function buildService() {
   };
 
   const service = new PaymentsService(
-    prisma as unknown as PrismaService,
+    db as any,
     orders as unknown as OrdersService,
     config as never,
     gateways as unknown as PaymentGatewayService,
   );
 
-  return { service, prisma, orders, config, gateways, tx };
+  return { service, prisma, db, orders, config, gateways, tx };
 }
 
 describe('PaymentsService confirm guards', () => {
@@ -139,7 +147,7 @@ describe('PaymentsService confirm guards', () => {
 
 describe('PaymentsService webhook idempotency', () => {
   it('does not re-apply an already-paid webhook', async () => {
-    const { service, prisma, orders } = buildService();
+    const { service, prisma, db, orders } = buildService();
     const dto = { reference: localPayment.reference, status: 'paid' as const };
     const rawBody = Buffer.from(JSON.stringify(dto));
     const signature = createHmac('sha256', 'secret').update(rawBody).digest('hex');
@@ -149,7 +157,7 @@ describe('PaymentsService webhook idempotency', () => {
       received: true,
     });
 
-    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(db.transaction).not.toHaveBeenCalled();
     expect(orders.broadcastOrder).not.toHaveBeenCalled();
   });
 });

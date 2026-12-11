@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { PaymentProvider, PaymentStatus } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
-import { PrismaService } from '../../prisma/prisma.service';
+import { DbService } from '../../db/db.service';
 import { OrderWithRelations } from '../../orders/order.include';
 import type {
   PaymentGatewayAdapter,
@@ -23,12 +23,12 @@ export class LocalPaymentGateway implements PaymentGatewayAdapter {
     PaymentProvider.cod,
   ] as const;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly db: DbService) {}
 
   async createIntent(context: PaymentIntentContext): Promise<PaymentIntentOutcome> {
     const { order, provider, savedMethod } = context;
     const reference = `PAY-${randomUUID()}`;
-    const payment = await this.prisma.payment.create({
+    const payment = await this.db.create('payment', {
       data: {
         order_id: order.id,
         provider,

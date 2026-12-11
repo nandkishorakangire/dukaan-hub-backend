@@ -8,7 +8,7 @@ import { JobsService } from './jobs.service';
 @ApiTags('monitor')
 @Public()
 @UseGuards(MonitorAuthGuard)
-@Controller('api/v1/monitor/jobs')
+@Controller('monitor/jobs')
 export class JobsController {
   constructor(private readonly jobs: JobsService) {}
 

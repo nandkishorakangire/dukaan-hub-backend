@@ -6,7 +6,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { PaymentProvider, PaymentStatus, Prisma, type Payment } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
-import { PrismaService } from '../../prisma/prisma.service';
+import { DbService } from '../../db/db.service';
 import type {
   ConfirmVerification,
   NormalizedPaymentWebhook,
@@ -66,7 +66,7 @@ export class RazorpayPaymentGateway implements PaymentGatewayAdapter {
   readonly webhookSlug = 'razorpay';
 
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly db: DbService,
     private readonly config: ConfigService,
   ) {}
 
@@ -100,7 +100,7 @@ export class RazorpayPaymentGateway implements PaymentGatewayAdapter {
       },
     });
 
-    const payment = await this.prisma.payment.create({
+    const payment = await this.db.create('payment', {
       data: {
         order_id: order.id,
         // Keep the customer-facing rail on the payment. Razorpay is recorded
@@ -257,7 +257,7 @@ export class RazorpayPaymentGateway implements PaymentGatewayAdapter {
     }
     if (!clauses.length) return null;
 
-    return this.prisma.payment.findFirst({
+    return this.db.findFirst('payment', {
       where: {
         provider: { in: [...this.providers] },
         payload: { path: ['gateway'], equals: 'razorpay' },

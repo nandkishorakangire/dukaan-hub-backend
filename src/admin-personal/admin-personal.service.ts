@@ -1,8 +1,9 @@
 import { HttpException, HttpStatus, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { AdminPersonalPrismaService } from './admin-personal-prisma.service';
+import { AdminPersonalDbContext } from './admin-personal-db-context';
 import { JobsService } from '../jobs/jobs.service';
 import { DbGatewayClient } from '../common/db-gateway.client';
+import { DbAdapter } from '../db/db.service';
 
 type UpsertProfileDto = {
   display_name?: string | null;
@@ -31,19 +32,23 @@ export class AdminPersonalService implements OnModuleInit, OnModuleDestroy {
   private nextDailyRunAt: string | null = null;
   private manualRateWindow = new Map<string, { count: number; resetAt: number }>();
   private gateway: DbGatewayClient | null = null;
+  private readonly primaryDb: DbAdapter;
+  private readonly replicaDb: DbAdapter | null;
 
   constructor(
-    private readonly prisma: AdminPersonalPrismaService,
+    private readonly dbContext: AdminPersonalDbContext,
     private readonly config: ConfigService,
     @Optional() private readonly jobs?: JobsService,
   ) {
     const url = String(this.config.get('adminPersonal.dbGatewayUrl') || this.config.get('DB_GATEWAY_URL') || '').trim();
     const token = String(this.config.get('adminPersonal.dbGatewayToken') || this.config.get('DB_GATEWAY_TOKEN') || '').trim();
     if (url) this.gateway = new DbGatewayClient(url, token || undefined);
+    this.primaryDb = dbContext.primaryDb;
+    this.replicaDb = dbContext.replicaDb;
   }
 
   async onModuleInit() {
-    if (!(this.prisma.replicaEnabled && this.prisma.replica)) return;
+    if (!(this.dbContext.replicaEnabled && this.dbContext.replica)) return;
 
     // Register with generalized jobs system (preferred). Fallback to internal timers if jobs service unavailable.
     if (this.jobs) {
@@ -102,8 +107,8 @@ export class AdminPersonalService implements OnModuleInit, OnModuleDestroy {
     this.watcherTimer = null;
   }
 
-  private get primary() { return this.prisma.primary; }
-  private get replica() { return this.prisma.replica; }
+  private get primary() { return this.dbContext.primary; }
+  private get replica() { return this.dbContext.replica; }
   getLastSyncResult() { return this.lastSyncResult; }
 
   private isSqliteBusyError(e: any) {
@@ -147,7 +152,7 @@ export class AdminPersonalService implements OnModuleInit, OnModuleDestroy {
 
   private async withAdvisoryLock<T>(fn: () => Promise<T>): Promise<T | { ok: false; skipped: true; reason: string }> {
     // Multi-instance guard: when primary is Postgres, use advisory lock so only one instance runs scheduled sync.
-    if (this.prisma.primaryProvider !== 'postgresql') return fn();
+    if (this.dbContext.primaryProvider !== 'postgresql') return fn();
     const key1 = 728191;
     const key2 = 42107;
     const locked = await (this.primary as any).$queryRawUnsafe(`SELECT pg_try_advisory_lock($1::int, $2::int) AS locked`, key1, key2).catch(() => [{ locked: true }]);
@@ -210,18 +215,18 @@ export class AdminPersonalService implements OnModuleInit, OnModuleDestroy {
 
   async status() {
     const result: any = {
-      primary: { provider: this.prisma.primaryProvider, ok: false },
-      replica: this.prisma.replicaEnabled ? { provider: this.prisma.replicaProvider, ok: false, enabled: true } : { enabled: false },
-      strategy: this.prisma.replicaEnabled ? 'primary-managed-postgres-with-local-sqlite-replica' : 'single-store',
+      primary: { provider: this.dbContext.primaryProvider, ok: false },
+      replica: this.dbContext.replicaEnabled ? { provider: this.dbContext.replicaProvider, ok: false, enabled: true } : { enabled: false },
+      strategy: this.dbContext.replicaEnabled ? 'primary-managed-postgres-with-local-sqlite-replica' : 'single-store',
       sync: {
-        enabled: !!(this.prisma.replicaEnabled && this.prisma.replica),
+        enabled: !!(this.dbContext.replicaEnabled && this.dbContext.replica),
         intervalMinutes: Number(this.config.get<number>('adminPersonal.syncIntervalMinutes') ?? 1440),
         dailyEnabled: !!this.config.get<boolean>('adminPersonal.syncDailyEnabled'),
         dailyAt: `${this.pad2(this.dailyHour())}:${this.pad2(this.dailyMinute())}`,
         nextDailyRunAt: this.nextDailyRunAt,
         watcherIntervalSeconds: Number(this.config.get<number>('adminPersonal.syncWatcherIntervalSeconds') ?? 0),
         mode: 'two-way-merge-no-delete (last-updated-wins, bootstrap-safe)',
-        lock: this.prisma.primaryProvider === 'postgresql' ? 'postgres-advisory-lock-for-scheduled-runs' : 'in-process-single-flight',
+        lock: this.dbContext.primaryProvider === 'postgresql' ? 'postgres-advisory-lock-for-scheduled-runs' : 'in-process-single-flight',
         manualRateLimitPerMinute: Number(this.config.get<number>('adminPersonal.syncManualRateLimitPerMinute') ?? 6),
         inFlight: !!this.syncInFlight,
         lastResult: this.lastSyncResult,
@@ -255,20 +260,20 @@ export class AdminPersonalService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  private async upsertProfile(db: any, p: any) {
+  private async upsertProfile(db: DbAdapter, p: any) {
     const data = this.profileData(p);
-    await this.withDbRetry(() => db.adminPersonalProfile.upsert({
+    await this.withDbRetry(() => db.upsert('adminPersonalProfile', {
       where: { monitor_user_id: data.monitor_user_id },
       create: data,
       update: { display_name: data.display_name, bio: data.bio, timezone: data.timezone, avatar_url: data.avatar_url, preferences_json: data.preferences_json, updated_at: data.updated_at },
     }), 'upsertProfile');
   }
 
-  private async upsertNote(db: any, n: any) {
+  private async upsertNote(db: DbAdapter, n: any) {
     const data = this.noteData(n);
-    await this.withDbRetry(() => db.adminPersonalProfile.upsert({ where: { monitor_user_id: data.monitor_user_id }, create: { monitor_user_id: data.monitor_user_id }, update: {} }), 'upsertNote.ensureProfile');
-    const profile: any = await this.withDbRetry(() => db.adminPersonalProfile.findUnique({ where: { monitor_user_id: data.monitor_user_id } }), 'upsertNote.findProfile');
-    await this.withDbRetry(() => db.adminPersonalNote.upsert({
+    await this.withDbRetry(() => db.upsert('adminPersonalProfile', { where: { monitor_user_id: data.monitor_user_id }, create: { monitor_user_id: data.monitor_user_id }, update: {} }), 'upsertNote.ensureProfile');
+    const profile: any = await this.withDbRetry(() => db.findOne('adminPersonalProfile', { where: { monitor_user_id: data.monitor_user_id } }), 'upsertNote.findProfile');
+    await this.withDbRetry(() => db.upsert('adminPersonalNote', {
       where: { id: data.id },
       create: { ...data, profile_id: profile?.id ?? data.profile_id },
       update: { monitor_user_id: data.monitor_user_id, profile_id: profile?.id ?? data.profile_id, title: data.title, content: data.content, is_pinned: data.is_pinned, updated_at: data.updated_at },
@@ -283,7 +288,7 @@ export class AdminPersonalService implements OnModuleInit, OnModuleDestroy {
    * - Bootstrap-safe: if one side is empty, the other side seeds it.
    */
   async syncStores(trigger: SyncTrigger = 'manual', attempt = 0) {
-    if (!this.prisma.replicaEnabled || !this.replica) {
+    if (!this.dbContext.replicaEnabled || !this.replica) {
       return { ok: false, skipped: true, reason: 'replica_not_enabled', trigger, at: new Date().toISOString() };
     }
 
@@ -291,11 +296,12 @@ export class AdminPersonalService implements OnModuleInit, OnModuleDestroy {
     await (this.primary as any).$connect().catch(() => undefined);
     await (this.replica as any).$connect();
 
+    const replicaDb = this.replicaDb!;
     const [primaryProfiles, replicaProfiles, primaryNotes, replicaNotes] = await Promise.all([
-      this.primary.adminPersonalProfile.findMany(),
-      this.replica.adminPersonalProfile.findMany(),
-      this.primary.adminPersonalNote.findMany(),
-      this.replica.adminPersonalNote.findMany(),
+      this.primaryDb.findMany('adminPersonalProfile'),
+      replicaDb.findMany('adminPersonalProfile'),
+      this.primaryDb.findMany('adminPersonalNote'),
+      replicaDb.findMany('adminPersonalNote'),
     ]);
 
     let profilesToPrimary = 0; let profilesToReplica = 0; let notesToPrimary = 0; let notesToReplica = 0; let conflicts = 0;
@@ -305,12 +311,12 @@ export class AdminPersonalService implements OnModuleInit, OnModuleDestroy {
     for (const p of replicaProfiles as any[]) rMap.set(p.monitor_user_id, p);
     for (const key of new Set([...pMap.keys(), ...rMap.keys()])) {
       const p = pMap.get(key); const r = rMap.get(key);
-      if (p && !r) { await this.upsertProfile(this.replica, p); profilesToReplica++; continue; }
-      if (!p && r) { await this.upsertProfile(this.primary, r); profilesToPrimary++; continue; }
+      if (p && !r) { await this.upsertProfile(replicaDb, p); profilesToReplica++; continue; }
+      if (!p && r) { await this.upsertProfile(this.primaryDb, r); profilesToPrimary++; continue; }
       if (p && r) {
         const pt = new Date(p.updated_at || 0).getTime(); const rt = new Date(r.updated_at || 0).getTime();
         if (pt === rt) continue; conflicts++; const winner = this.newer(p, r);
-        if (winner === p) { await this.upsertProfile(this.replica, p); profilesToReplica++; } else { await this.upsertProfile(this.primary, r); profilesToPrimary++; }
+        if (winner === p) { await this.upsertProfile(replicaDb, p); profilesToReplica++; } else { await this.upsertProfile(this.primaryDb, r); profilesToPrimary++; }
       }
     }
 
@@ -319,18 +325,18 @@ export class AdminPersonalService implements OnModuleInit, OnModuleDestroy {
     for (const n of replicaNotes as any[]) rnMap.set(n.id, n);
     for (const key of new Set([...pnMap.keys(), ...rnMap.keys()])) {
       const p = pnMap.get(key); const r = rnMap.get(key);
-      if (p && !r) { await this.upsertNote(this.replica, p); notesToReplica++; continue; }
-      if (!p && r) { await this.upsertNote(this.primary, r); notesToPrimary++; continue; }
+      if (p && !r) { await this.upsertNote(replicaDb, p); notesToReplica++; continue; }
+      if (!p && r) { await this.upsertNote(this.primaryDb, r); notesToPrimary++; continue; }
       if (p && r) {
         const pt = new Date(p.updated_at || 0).getTime(); const rt = new Date(r.updated_at || 0).getTime();
         if (pt === rt) continue; conflicts++; const winner = this.newer(p, r);
-        if (winner === p) { await this.upsertNote(this.replica, p); notesToReplica++; } else { await this.upsertNote(this.primary, r); notesToPrimary++; }
+        if (winner === p) { await this.upsertNote(replicaDb, p); notesToReplica++; } else { await this.upsertNote(this.primaryDb, r); notesToPrimary++; }
       }
     }
 
     const result = {
       ok: true, skipped: false, trigger, attempt, mode: 'two-way-merge-no-delete', conflictResolution: 'last-updated-wins', direction: 'bidirectional',
-      primaryProvider: this.prisma.primaryProvider, replicaProvider: this.prisma.replicaProvider,
+      primaryProvider: this.dbContext.primaryProvider, replicaProvider: this.dbContext.replicaProvider,
       primaryCounts: { profiles: primaryProfiles.length, notes: primaryNotes.length },
       replicaCounts: { profiles: replicaProfiles.length, notes: replicaNotes.length },
       profilesToPrimary, profilesToReplica, notesToPrimary, notesToReplica, conflictsResolved: conflicts,
@@ -352,21 +358,21 @@ export class AdminPersonalService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async mirrorProfile(monitorUserId: string) {
-    if (!this.replica) return;
+    if (!this.replicaDb) return;
     try {
-      const profile = await this.primary.adminPersonalProfile.findUnique({ where: { monitor_user_id: monitorUserId } });
+      const profile = await this.primaryDb.findOne('adminPersonalProfile', { where: { monitor_user_id: monitorUserId } });
       if (!profile) return;
-      await this.upsertProfile(this.replica, profile);
+      await this.upsertProfile(this.replicaDb, profile);
     } catch (e: any) { this.logger.warn(`Admin personal replica profile mirror failed (${monitorUserId}): ${e?.message || e}`); }
   }
 
   private async mirrorNote(noteId: string) {
-    if (!this.replica) return;
+    if (!this.replicaDb) return;
     try {
-      const note = await this.primary.adminPersonalNote.findUnique({ where: { id: noteId } });
+      const note = await this.primaryDb.findOne('adminPersonalNote', { where: { id: noteId } });
       if (!note) return; // No-delete sync/mirror policy.
       if (note.monitor_user_id) await this.mirrorProfile(note.monitor_user_id);
-      await this.upsertNote(this.replica, note);
+      await this.upsertNote(this.replicaDb, note);
     } catch (e: any) { this.logger.warn(`Admin personal replica note mirror failed (${noteId}): ${e?.message || e}`); }
   }
 
@@ -394,13 +400,14 @@ export class AdminPersonalService implements OnModuleInit, OnModuleDestroy {
     throw new Error(`Gateway fallback not implemented for ${label}`);
   }
 
-  private async readWithFallback<T>(fn: (db: any) => Promise<T>, label = 'read', monitorUserId?: string): Promise<T> {
-    try { return await this.withDbRetry(() => fn(this.primary), `primary:${label}`); }
+  private async readWithFallback<T>(fn: (db: DbAdapter) => Promise<T>, label = 'read', monitorUserId?: string): Promise<T> {
+    try { return await this.withDbRetry(() => fn(this.primaryDb), `primary:${label}`); }
     catch (e) {
-      if (this.replica) {
+      const replicaDb = this.replicaDb;
+      if (replicaDb) {
         try {
           this.logger.warn(`Admin personal primary read failed, falling back to replica: ${(e as any)?.message || e}`);
-          return await this.withDbRetry(() => fn(this.replica), `replica:${label}`);
+          return await this.withDbRetry(() => fn(replicaDb), `replica:${label}`);
         } catch (e2) {
           if (this.gateway) {
             this.logger.warn(`Admin personal replica read failed, falling back to DB gateway: ${(e2 as any)?.message || e2}`);
@@ -419,7 +426,7 @@ export class AdminPersonalService implements OnModuleInit, OnModuleDestroy {
 
   async getProfile(monitorUserId: string) {
     try {
-      return await this.readWithFallback(async (db) => db.adminPersonalProfile.upsert({
+      return await this.readWithFallback(async (db) => db.upsert('adminPersonalProfile', {
         where: { monitor_user_id: monitorUserId },
         create: { monitor_user_id: monitorUserId },
         update: {},
@@ -432,8 +439,8 @@ export class AdminPersonalService implements OnModuleInit, OnModuleDestroy {
   }
 
   async updateProfile(monitorUserId: string, dto: UpsertProfileDto) {
-    await this.withDbRetry(() => this.primary.adminPersonalProfile.upsert({ where: { monitor_user_id: monitorUserId }, create: { monitor_user_id: monitorUserId }, update: {} }), 'updateProfile.ensure');
-    const profile = await this.withDbRetry(() => this.primary.adminPersonalProfile.update({
+    await this.withDbRetry(() => this.primaryDb.upsert('adminPersonalProfile', { where: { monitor_user_id: monitorUserId }, create: { monitor_user_id: monitorUserId }, update: {} }), 'updateProfile.ensure');
+    const profile = await this.withDbRetry(() => this.primaryDb.updateOne('adminPersonalProfile', {
       where: { monitor_user_id: monitorUserId },
       data: { display_name: dto.display_name ?? undefined, bio: dto.bio ?? undefined, timezone: dto.timezone ?? undefined, avatar_url: dto.avatar_url ?? undefined, preferences_json: dto.preferences_json ?? undefined },
       include: { notes: { orderBy: [{ is_pinned: 'desc' }, { updated_at: 'desc' }], take: 20 } },
@@ -444,7 +451,7 @@ export class AdminPersonalService implements OnModuleInit, OnModuleDestroy {
 
   async listNotes(monitorUserId: string) {
     try {
-      return await this.readWithFallback((db) => db.adminPersonalNote.findMany({ where: { monitor_user_id: monitorUserId }, orderBy: [{ is_pinned: 'desc' }, { updated_at: 'desc' }] }), 'listNotes', monitorUserId);
+      return await this.readWithFallback((db) => db.findMany('adminPersonalNote', { where: { monitor_user_id: monitorUserId }, orderBy: [{ is_pinned: 'desc' }, { updated_at: 'desc' }] }), 'listNotes', monitorUserId);
     } catch (e) {
       if (this.gateway) return await this.gatewayReadFallback('listNotes', monitorUserId) as any;
       throw e;
@@ -452,25 +459,25 @@ export class AdminPersonalService implements OnModuleInit, OnModuleDestroy {
   }
 
   async createNote(monitorUserId: string, dto: UpsertNoteDto) {
-    const profile = await this.withDbRetry(() => this.primary.adminPersonalProfile.upsert({ where: { monitor_user_id: monitorUserId }, create: { monitor_user_id: monitorUserId }, update: {} }), 'createNote.ensureProfile');
-    const note = await this.withDbRetry(() => this.primary.adminPersonalNote.create({ data: { monitor_user_id: monitorUserId, profile_id: profile.id, title: (dto.title || '').trim() || 'Untitled note', content: dto.content ?? null, is_pinned: !!dto.is_pinned } }), 'createNote.create');
+    const profile = await this.withDbRetry(() => this.primaryDb.upsert('adminPersonalProfile', { where: { monitor_user_id: monitorUserId }, create: { monitor_user_id: monitorUserId }, update: {} }), 'createNote.ensureProfile');
+    const note = await this.withDbRetry(() => this.primaryDb.create('adminPersonalNote', { data: { monitor_user_id: monitorUserId, profile_id: profile.id, title: (dto.title || '').trim() || 'Untitled note', content: dto.content ?? null, is_pinned: !!dto.is_pinned } }), 'createNote.create');
     await this.mirrorProfile(monitorUserId);
     await this.mirrorNote(note.id);
     return note;
   }
 
   async updateNote(monitorUserId: string, noteId: string, dto: UpsertNoteDto) {
-    const existing = await this.withDbRetry(() => this.primary.adminPersonalNote.findFirst({ where: { id: noteId, monitor_user_id: monitorUserId } }), 'updateNote.find');
+    const existing = await this.withDbRetry(() => this.primaryDb.findFirst('adminPersonalNote', { where: { id: noteId, monitor_user_id: monitorUserId } }), 'updateNote.find');
     if (!existing) throw new NotFoundException('Personal note not found');
-    const note = await this.withDbRetry(() => this.primary.adminPersonalNote.update({ where: { id: noteId }, data: { title: dto.title !== undefined ? (dto.title.trim() || existing.title) : undefined, content: dto.content !== undefined ? dto.content : undefined, is_pinned: dto.is_pinned !== undefined ? !!dto.is_pinned : undefined } }), 'updateNote.update');
+    const note = await this.withDbRetry(() => this.primaryDb.updateOne('adminPersonalNote', { where: { id: noteId }, data: { title: dto.title !== undefined ? (dto.title.trim() || existing.title) : undefined, content: dto.content !== undefined ? dto.content : undefined, is_pinned: dto.is_pinned !== undefined ? !!dto.is_pinned : undefined } }), 'updateNote.update');
     await this.mirrorNote(note.id);
     return note;
   }
 
   async deleteNote(monitorUserId: string, noteId: string) {
-    const existing = await this.withDbRetry(() => this.primary.adminPersonalNote.findFirst({ where: { id: noteId, monitor_user_id: monitorUserId } }), 'deleteNote.find');
+    const existing = await this.withDbRetry(() => this.primaryDb.findFirst('adminPersonalNote', { where: { id: noteId, monitor_user_id: monitorUserId } }), 'deleteNote.find');
     if (!existing) throw new NotFoundException('Personal note not found');
-    await this.withDbRetry(() => this.primary.adminPersonalNote.delete({ where: { id: noteId } }), 'deleteNote.delete');
+    await this.withDbRetry(() => this.primaryDb.deleteOne('adminPersonalNote', { where: { id: noteId } }), 'deleteNote.delete');
     // No-delete mirror policy: keep replica copy (user requested no replica-only deletions).
     return { success: true };
   }

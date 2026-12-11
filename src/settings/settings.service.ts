@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 
 const ALLOWED_KEYS = new Set([
   'category_icon_mode',
@@ -39,10 +39,10 @@ const ALLOWED_KEYS = new Set([
 
 @Injectable()
 export class SettingsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly db: DbService) {}
 
   async list() {
-    const rows = await this.prisma.appSetting.findMany({ orderBy: { key: 'asc' } });
+    const rows = await this.db.findMany('appSetting', { orderBy: { key: 'asc' } });
     const map: Record<string, string> = {};
     for (const row of rows) {
       if (ALLOWED_KEYS.has(row.key)) map[row.key] = row.value;
@@ -56,8 +56,8 @@ export class SettingsService {
 
   /** Internal read-only view used only by callers that apply their own strict allowlist. */
   async listAll() {
-    const rows = await this.prisma.appSetting.findMany({ orderBy: { key: 'asc' } });
-    return Object.fromEntries(rows.map((row) => [row.key, row.value])) as Record<string, string>;
+    const rows = await this.db.findMany('appSetting', { orderBy: { key: 'asc' } });
+    return Object.fromEntries(rows.map((row: any) => [row.key, row.value])) as Record<string, string>;
   }
 
   async listPublic() {
@@ -76,7 +76,7 @@ export class SettingsService {
   }
 
   async set(key: string, value: string) {
-    await this.prisma.appSetting.upsert({
+    await this.db.upsert('appSetting', {
       where: { key },
       create: { key, value: String(value) },
       update: { value: String(value) },
@@ -106,7 +106,7 @@ export class SettingsService {
           }
         }
       }
-      await this.prisma.appSetting.upsert({
+      await this.db.upsert('appSetting', {
         where: { key },
         create: { key, value: String(value) },
         update: { value: String(value) },

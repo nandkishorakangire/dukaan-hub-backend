@@ -7,7 +7,7 @@ import { Prisma } from '@prisma/client';
 import { paginate } from '../common/dto/pagination.dto';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { MarketplacesService } from '../marketplaces/marketplaces.service';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { UploadsService } from '../uploads/uploads.service';
 import {
@@ -34,7 +34,7 @@ function distanceKm(lat1: number, lng1: number, lat2: number, lng2: number) {
 @Injectable()
 export class ProductsService {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly db: DbService,
     private readonly marketplaces: MarketplacesService,
     private readonly realtime: RealtimeService,
     private readonly uploads: UploadsService,
@@ -84,8 +84,8 @@ export class ProductsService {
             ? { name: 'asc' }
             : { created_at: 'desc' };
 
-    const [data, total] = await this.prisma.$transaction([
-      this.prisma.product.findMany({
+    const [data, total] = await this.db.transaction<any[]>([
+      this.db.findMany('product', {
         where,
         include: {
           ...productInclude,
@@ -95,7 +95,7 @@ export class ProductsService {
         skip: (query.page - 1) * query.limit,
         take: query.limit,
       }),
-      this.prisma.product.count({ where }),
+      this.db.count('product', { where }),
     ]);
 
     return paginate(data, total, query.page, query.limit);
@@ -131,7 +131,7 @@ export class ProductsService {
     const distanceSort = query.sort === 'distance' && hasCoords;
 
     if (distanceSort) {
-      const data = await this.prisma.product.findMany({
+      const data = await this.db.findMany('product', {
         where,
         include: {
           ...productInclude,
@@ -171,8 +171,8 @@ export class ProductsService {
             ? { name: 'asc' }
             : { created_at: 'desc' };
 
-    const [data, total] = await this.prisma.$transaction([
-      this.prisma.product.findMany({
+    const [data, total] = await this.db.transaction<any[]>([
+      this.db.findMany('product', {
         where,
         include: hasCoords
           ? ({ ...productInclude, marketplace: { select: { id: true, name: true, slug: true, latitude: true, longitude: true } as any } } as any)
@@ -181,7 +181,7 @@ export class ProductsService {
         skip: (query.page - 1) * query.limit,
         take: query.limit,
       } as any),
-      this.prisma.product.count({ where }),
+      this.db.count('product', { where }),
     ]);
 
     const assetMap = await this.uploads.resolvePreferredPublicUrlMap(data.map((p: any) => p.image_asset_id));
@@ -201,7 +201,7 @@ export class ProductsService {
   }
 
   async getById(id: string, user?: AuthenticatedUser) {
-    const product = await this.prisma.product.findUnique({
+    const product = await this.db.findOne('product', {
       where: { id },
       include: { category: { select: { id: true, name: true, slug: true, icon: true, emoji: true } } },
     });
@@ -216,7 +216,7 @@ export class ProductsService {
 
     const imageUrl = dto.image_asset_id ? await this.uploads.resolvePublicAssetUrl(dto.image_asset_id, user.id, user.role) : dto.image_url;
 
-    const product = await this.prisma.product.create({
+    const product = await this.db.create('product', {
       data: {
         marketplace_id: marketplaceId,
         name: dto.name.trim(),
@@ -256,7 +256,7 @@ export class ProductsService {
 
     const imageUrl = dto.image_asset_id !== undefined ? await this.uploads.resolvePublicAssetUrl(dto.image_asset_id, user.id, user.role) : dto.image_url;
 
-    const updated = await this.prisma.product.update({
+    const updated = await this.db.updateOne('product', {
       where: { id },
       data: {
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
@@ -300,7 +300,7 @@ export class ProductsService {
     const product = await this.findProduct(id);
     await this.marketplaces.assertOwned(product.marketplace_id, user);
 
-    const updated = await this.prisma.product.update({
+    const updated = await this.db.updateOne('product', {
       where: { id },
       data: { stock_quantity: stockQuantity },
     });
@@ -316,18 +316,18 @@ export class ProductsService {
   async remove(id: string, user: AuthenticatedUser) {
     const product = await this.findProduct(id);
     await this.marketplaces.assertOwned(product.marketplace_id, user);
-    await this.prisma.product.delete({ where: { id } });
+    await this.db.deleteOne('product', { where: { id } });
     return { success: true };
   }
 
   private async findProduct(id: string) {
-    const product = await this.prisma.product.findUnique({ where: { id } });
+    const product = await this.db.findOne('product', { where: { id } });
     if (!product) throw new NotFoundException('Product not found');
     return product;
   }
 
   private async ensureMarketplaceExists(id: string) {
-    const marketplace = await this.prisma.marketplace.findUnique({
+    const marketplace = await this.db.findOne('marketplace', {
       where: { id },
       select: { id: true },
     });
@@ -335,7 +335,7 @@ export class ProductsService {
   }
 
   private async ensureCategoryExists(id: string) {
-    const category = await this.prisma.category.findUnique({
+    const category = await this.db.findOne('category', {
       where: { id },
       select: { id: true },
     });

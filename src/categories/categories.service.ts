@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { uniqueSlug } from '../common/utils/slug';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 import { UploadsService } from '../uploads/uploads.service';
 import { CategoryIconMode, CreateCategoryDto } from './dto/category.dto';
 
@@ -10,13 +10,13 @@ const CATEGORY_ICON_MODE_KEY = 'category_icon_mode';
 @Injectable()
 export class CategoriesService {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly db: DbService,
     private readonly uploads: UploadsService,
   ) {}
 
   /** Public: the admin-controlled icon mode used by all clients. */
   async getCategoryIconMode(): Promise<{ mode: CategoryIconMode }> {
-    const setting = await this.prisma.appSetting.findUnique({
+    const setting = await this.db.findOne('appSetting', {
       where: { key: CATEGORY_ICON_MODE_KEY },
     });
     return { mode: setting?.value === 'icons' ? 'icons' : 'emoji' };
@@ -24,7 +24,7 @@ export class CategoriesService {
 
   /** Admin-only: store the global category icon mode. */
   async setCategoryIconMode(mode: CategoryIconMode): Promise<{ mode: CategoryIconMode }> {
-    await this.prisma.appSetting.upsert({
+    await this.db.upsert('appSetting', {
       where: { key: CATEGORY_ICON_MODE_KEY },
       update: { value: mode },
       create: { key: CATEGORY_ICON_MODE_KEY, value: mode },
@@ -33,7 +33,7 @@ export class CategoriesService {
   }
 
   async list() {
-    const categories = await this.prisma.category.findMany({
+    const categories = await this.db.findMany('category', {
       orderBy: [{ sort_order: 'asc' }, { name: 'asc' }],
       include: { _count: { select: { products: true, children: true } } },
     });
@@ -41,7 +41,7 @@ export class CategoriesService {
   }
 
   async tree() {
-    const categories = await this.prisma.category.findMany({
+    const categories = await this.db.findMany('category', {
       orderBy: [{ sort_order: 'asc' }, { name: 'asc' }],
       include: { _count: { select: { products: true } } },
     });
@@ -62,14 +62,14 @@ export class CategoriesService {
   }
 
   async getById(id: string) {
-    const category = await this.prisma.category.findUnique({ where: { id } });
+    const category = await this.db.findOne('category', { where: { id } });
     if (!category) throw new NotFoundException('Category not found');
     return { ...category, image: await this.uploads.resolvePreferredPublicUrl((category as any).image_asset_id, (category as any).image) } as any;
   }
 
   async create(dto: CreateCategoryDto) {
     if (dto.parent_id) {
-      const parent = await this.prisma.category.findUnique({
+      const parent = await this.db.findOne('category', {
         where: { id: dto.parent_id },
         select: { id: true },
       });
@@ -77,7 +77,7 @@ export class CategoriesService {
     }
 
     const slug = await uniqueSlug(dto.slug ?? dto.name, async (candidate) => {
-      const existing = await this.prisma.category.findUnique({
+      const existing = await this.db.findOne('category', {
         where: { slug: candidate },
         select: { id: true },
       });
@@ -86,7 +86,7 @@ export class CategoriesService {
 
     const image = dto.image_asset_id ? await this.uploads.resolvePublicAssetUrl(dto.image_asset_id) : dto.image;
 
-    return this.prisma.category.create({
+    return this.db.create('category', {
       data: {
         name: dto.name.trim(),
         slug,
@@ -108,7 +108,7 @@ export class CategoriesService {
       throw new BadRequestException('A category cannot be its own parent');
     }
     if (dto.parent_id) {
-      const parent = await this.prisma.category.findUnique({
+      const parent = await this.db.findOne('category', {
         where: { id: dto.parent_id },
         select: { id: true },
       });
@@ -133,7 +133,7 @@ export class CategoriesService {
 
     if (dto.slug !== undefined) {
       data.slug = await uniqueSlug(dto.slug, async (candidate) => {
-        const existing = await this.prisma.category.findFirst({
+        const existing = await this.db.findFirst('category', {
           where: { slug: candidate, NOT: { id } },
           select: { id: true },
         });
@@ -141,12 +141,12 @@ export class CategoriesService {
       });
     }
 
-    return this.prisma.category.update({ where: { id }, data });
+    return this.db.updateOne('category', { where: { id }, data });
   }
 
   async remove(id: string) {
     await this.getById(id);
-    await this.prisma.category.delete({ where: { id } });
+    await this.db.deleteOne('category', { where: { id } });
     return { success: true };
   }
 }

@@ -48,7 +48,7 @@ import { OrdersModule } from './orders/orders.module';
 import { PagesModule } from './pages/pages.module';
 import { PaymentMethodsModule } from './payment-methods/payment-methods.module';
 import { PaymentsModule } from './payments/payments.module';
-import { PrismaModule } from './prisma/prisma.module';
+import { DatabaseModule } from './db/database.module';
 import { ProductsModule } from './products/products.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { StorageModule } from './storage/storage.module';
@@ -130,7 +130,7 @@ function resolveNodeEnv(): string | undefined {
         },
       ],
     }),
-    PrismaModule,
+    DatabaseModule,
     MonitoringModule,
     AutomatedTestingModule,
     MonitorAuthModule,

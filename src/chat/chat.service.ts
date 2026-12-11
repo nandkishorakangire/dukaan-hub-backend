@@ -10,7 +10,7 @@ import { AuthenticatedUser, isAdmin } from '../common/types/authenticated-user';
 import { extractMentions, isPriorityMessage } from '../common/utils/mentions';
 import { OrdersService } from '../orders/orders.service';
 import { OrderWithRelations } from '../orders/order.include';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { UploadsService } from '../uploads/uploads.service';
 import { SendChatMessageDto } from './dto/send-chat-message.dto';
@@ -22,7 +22,7 @@ const messageInclude = {
 @Injectable()
 export class ChatService {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly db: DbService,
     private readonly orders: OrdersService,
     private readonly realtime: RealtimeService,
     private readonly uploads: UploadsService,
@@ -32,15 +32,15 @@ export class ChatService {
     await this.orders.getById(orderId, user);
 
     const where: Prisma.ChatMessageWhereInput = { order_id: orderId };
-    const [data, total] = await this.prisma.$transaction([
-      this.prisma.chatMessage.findMany({
+    const [data, total] = await this.db.transaction<any[]>([
+      this.db.findMany('chatMessage', {
         where,
         include: messageInclude,
         orderBy: { created_at: 'asc' },
         skip: (query.page - 1) * query.limit,
         take: query.limit,
       }),
-      this.prisma.chatMessage.count({ where }),
+      this.db.count('chatMessage', { where }),
     ]);
 
     return paginate(data, total, query.page, query.limit);
@@ -61,7 +61,7 @@ export class ChatService {
 
     let replyTo: Prisma.InputJsonValue | undefined;
     if (dto.reply_to_id) {
-      const original = await this.prisma.chatMessage.findFirst({
+      const original = await this.db.findFirst('chatMessage', {
         where: { id: dto.reply_to_id, order_id: orderId },
         select: { id: true, sender: true, text: true, image: true },
       });
@@ -76,7 +76,7 @@ export class ChatService {
     const mentions = extractMentions(text);
     const priority = isPriorityMessage(text, order.marketplace.name);
 
-    const message = await this.prisma.chatMessage.create({
+    const message = await this.db.create('chatMessage', {
       data: {
         order_id: orderId,
         sender_id: user.id,
@@ -111,7 +111,7 @@ export class ChatService {
     const sender = this.partyOf(order, user);
     if (!sender) throw new ForbiddenException('You do not have access to this chat');
 
-    const result = await this.prisma.chatMessage.updateMany({
+    const result = await this.db.updateMany('chatMessage', {
       where: {
         order_id: orderId,
         sender: { not: sender },

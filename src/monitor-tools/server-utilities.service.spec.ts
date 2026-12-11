@@ -3,11 +3,12 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { DiscoveryService, Reflector } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { Public } from '../common/decorators/public.decorator';
-import { PrismaModule } from '../prisma/prisma.module';
-import { PrismaService } from '../prisma/prisma.service';
+import { DatabaseModule } from '../db/database.module';
+import { DbService } from '../db/db.service';
 import { StorageService } from '../storage/storage.service';
 import { MonitorToolsModule } from './monitor-tools.module';
 import { ServerUtilitiesService } from './server-utilities.service';
+import { MonitorAuthGuard } from '../monitor-auth/monitor-auth.guard';
 
 @Controller('sample')
 class SampleController {
@@ -25,10 +26,12 @@ class SampleModule {}
 describe('ServerUtilitiesService.listRoutes', () => {
   it('resolves all MonitorToolsModule providers', async () => {
     const moduleRef = await Test.createTestingModule({
-      imports: [ConfigModule.forRoot({ isGlobal: true }), PrismaModule, MonitorToolsModule],
+      imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule, MonitorToolsModule],
     })
-      .overrideProvider(PrismaService)
+      .overrideProvider(DbService)
       .useValue({ $queryRaw: async () => 1 })
+      .overrideGuard(MonitorAuthGuard)
+      .useValue({ canActivate: () => true })
       .compile();
 
     expect(moduleRef.get(ServerUtilitiesService)).toBeDefined();
@@ -42,7 +45,7 @@ describe('ServerUtilitiesService.listRoutes', () => {
         DiscoveryService,
         Reflector,
         { provide: ConfigService, useValue: { get: () => undefined } },
-        { provide: PrismaService, useValue: { $queryRaw: async () => 1 } },
+        { provide: DbService, useValue: { $queryRaw: async () => 1 } },
         { provide: StorageService, useValue: {} },
       ],
     }).compile();

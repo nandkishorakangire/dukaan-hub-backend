@@ -11,8 +11,6 @@ interface EditableItem {
 
 interface EditableResponse {
   items?: EditableItem[];
-  allowlistKeys?: string[];
-  allowlistPrefixes?: string[];
 }
 
 export default function EditableConfigEditor() {
@@ -41,10 +39,7 @@ export default function EditableConfigEditor() {
   }
 
   async function save() {
-    if (!key.trim()) {
-      setError('Choose or enter an allowlisted key.');
-      return;
-    }
+    if (!key.trim()) { setError('Choose or enter an allowlisted key.'); return; }
     setBusy(true);
     setError(null);
     setMessage(null);
@@ -57,7 +52,7 @@ export default function EditableConfigEditor() {
         const body = await response.json().catch(() => null);
         throw new Error(body?.message || `Unable to save setting (${response.status})`);
       }
-      setMessage(`Saved ${key.trim()}. Sensitive keys cannot be edited here.`);
+      setMessage(`Saved ${key.trim()}.`);
       setValue('');
       await load();
     } catch (err) {
@@ -68,52 +63,43 @@ export default function EditableConfigEditor() {
   }
 
   return (
-    <section className="panel" style={{ marginBottom: 16 }}>
-      <h2>Audited editable configuration</h2>
-      <p className="muted">
-        Admin-only allowlisted non-secret keys. Secrets remain environment/production-secret-manager only.
-      </p>
-      <div style={{ display: 'grid', gap: 10, maxWidth: 760 }}>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" className="ghost-btn" onClick={() => void load()} disabled={busy}>
-            Load editable keys
-          </button>
+    <section className="card panel" style={{ marginBottom: 16 }}>
+      <header className="panel-head">
+        <div>
+          <h2>Audited editable configuration</h2>
+          <p>Admin-only allowlisted non-secret keys. Secrets remain in environment/secret manager only.</p>
         </div>
-        <input
-          list="editable-setting-keys"
-          value={key}
-          onChange={(event) => setKey(event.target.value)}
-          placeholder="Allowlisted key"
-          aria-label="Editable setting key"
-        />
-        <datalist id="editable-setting-keys">
-          {items.map((item) => (
-            <option key={item.key} value={item.key} />
-          ))}
-        </datalist>
-        {items.length ? (
-          <select value={key} onChange={(event) => setKey(event.target.value)} aria-label="Choose editable key">
-            <option value="">Choose loaded key...</option>
-            {items.map((item) => (
-              <option key={item.key} value={item.key}>
-                {item.key}
-              </option>
-            ))}
-          </select>
-        ) : null}
-        <textarea
-          value={value}
-          onChange={(event) => setValue(event.target.value)}
-          placeholder="New value"
-          aria-label="Editable setting value"
-          rows={3}
-        />
-        <button type="button" onClick={() => void save()} disabled={busy || !key.trim()}>
-          Save audited change
-        </button>
+      </header>
+      <div className="panel-body" style={{ display: 'grid', gap: 12 }}>
+        <div className="form-actions">
+          <button type="button" className="refresh-btn" onClick={() => void load()} disabled={busy}>{busy ? 'Loading...' : 'Load editable keys'}</button>
+        </div>
+        <div className="form-grid">
+          <label className="form-field">
+            <span>Key</span>
+            <input list="editable-setting-keys" value={key} onChange={(event) => setKey(event.target.value)} placeholder="Allowlisted key" aria-label="Editable setting key" />
+            <datalist id="editable-setting-keys">{items.map((item) => <option key={item.key} value={item.key} />)}</datalist>
+          </label>
+          {items.length ? (
+            <label className="form-field">
+              <span>Loaded keys</span>
+              <select value={key} onChange={(event) => setKey(event.target.value)} aria-label="Choose editable key">
+                <option value="">Choose loaded key...</option>
+                {items.map((item) => <option key={item.key} value={item.key}>{item.key}</option>)}
+              </select>
+            </label>
+          ) : <div />}
+        </div>
+        <label className="form-field">
+          <span>New value</span>
+          <textarea value={value} onChange={(event) => setValue(event.target.value)} placeholder="New value" aria-label="Editable setting value" rows={3} />
+        </label>
+        <div className="form-actions">
+          <button type="button" className="btn-primary" onClick={() => void save()} disabled={busy || !key.trim()}>Save audited change</button>
+        </div>
+        {message ? <div className="banner banner-info" style={{ marginBottom: 0 }}>{message}</div> : null}
+        {error ? <div className="banner banner-error" style={{ marginBottom: 0 }}>{error}</div> : null}
       </div>
-      {message ? <p className="banner banner-info">{message}</p> : null}
-      {error ? <p className="banner banner-error">{error}</p> : null}
     </section>
   );
 }

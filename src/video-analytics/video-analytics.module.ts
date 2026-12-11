@@ -1,11 +1,11 @@
 import { Module } from '@nestjs/common';
-import { PrismaModule } from '../prisma/prisma.module';
+import { DatabaseModule } from '../db/database.module';
 import { AdTrackingService } from './ad-tracking.service';
 import { AdminVideoAnalyticsController, VideoAnalyticsController } from './video-analytics.controller';
 import { VideoAnalyticsService } from './video-analytics.service';
 
 @Module({
-  imports: [PrismaModule],
+  imports: [DatabaseModule],
   controllers: [VideoAnalyticsController, AdminVideoAnalyticsController],
   providers: [AdTrackingService, VideoAnalyticsService],
   exports: [AdTrackingService, VideoAnalyticsService],

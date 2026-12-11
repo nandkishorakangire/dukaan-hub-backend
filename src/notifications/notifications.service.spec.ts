@@ -9,11 +9,20 @@ function build() {
     pushDeviceToken: { upsert: jest.fn(), updateMany: jest.fn(), findMany: jest.fn() },
     user: { findUnique: jest.fn() },
   };
+  const db: any = {
+    findOne: jest.fn((model: string, args: any) => prisma[model].findUnique(args)),
+    findMany: jest.fn((model: string, args: any) => prisma[model].findMany(args)),
+    create: jest.fn((model: string, args: any) => prisma[model].create(args)),
+    createMany: jest.fn((model: string, args: any) => prisma[model].createMany(args)),
+    updateMany: jest.fn((model: string, args: any) => prisma[model].updateMany(args)),
+    upsert: jest.fn((model: string, args: any) => prisma[model].upsert(args)),
+    count: jest.fn((model: string, args: any) => prisma[model].count(args)),
+  };
   const config: any = { get: jest.fn((k: string) => ({ VAPID_PUBLIC_KEY: '', VAPID_PRIVATE_KEY: '', FCM_PROJECT_ID: '' }[k] ?? '')) };
   const emailSender: any = { send: jest.fn().mockResolvedValue(undefined), sendVerificationCode: jest.fn() };
   const phoneOtp: any = { send: jest.fn() };
-  const svc = new NotificationsService(emailSender, phoneOtp, prisma, config);
-  return { svc, prisma, config, emailSender };
+  const svc = new NotificationsService(emailSender, phoneOtp, db as any, config);
+  return { svc, prisma, db, config, emailSender };
 }
 
 describe('NotificationsService dispatch/prefs', () => {

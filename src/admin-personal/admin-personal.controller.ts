@@ -13,7 +13,7 @@ type ReqWithMonitorUser = Request & { monitorUser?: MonitorAuthUser };
 @Public() // bypass main app JWT guard; MonitorAuthGuard enforces monitor auth
 @UseGuards(MonitorAuthGuard)
 @MonitorRoles('admin', 'system_admin')
-@Controller('api/v1/monitor/personal')
+@Controller('monitor/personal')
 export class AdminPersonalController {
   constructor(private readonly service: AdminPersonalService) {}
 

@@ -4,7 +4,7 @@ import { paginate } from '../common/dto/pagination.dto';
 import { AuthenticatedUser, isAdmin } from '../common/types/authenticated-user';
 import { orderInclude } from '../orders/order.include';
 import { PaymentGatewayService } from '../payments/providers/payment-gateway.service';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 import { SettingsService } from '../settings/settings.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CreateRefundDto, UpdateRefundDto } from './dto/refund.dto';
@@ -40,7 +40,7 @@ function maxRefundableAmountForPayment(paymentAmount: number, order: any, policy
 @Injectable()
 export class RefundsService {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly db: DbService,
     private readonly settings: SettingsService,
     private readonly gateways: PaymentGatewayService,
     private readonly notifications: NotificationsService,
@@ -48,12 +48,10 @@ export class RefundsService {
 
   private async notifyAdmins(type: string, title: string, body: string, data: any) {
     const adminRoles = [Role.admin, Role.finance, Role.support];
-    const admins = await this.prisma.user
-      .findMany({
-        where: { OR: [{ role: { in: adminRoles } }, { roles: { hasSome: adminRoles } }] },
-        select: { id: true },
-      })
-      .catch(() => []);
+    const admins = await this.db.findMany('user', {
+      where: { OR: [{ role: { in: adminRoles } }, { roles: { hasSome: adminRoles } }] },
+      select: { id: true },
+    }).catch(() => []);
     await this.notifications.dispatchMany(admins.map((a: any) => ({ user_id: a.id, type, title, body, data })));
   }
 
@@ -68,8 +66,8 @@ export class RefundsService {
       // Seller: only refunds for orders in marketplaces they own
       where.order = { marketplace: { owner_id: actor.id } } as any;
     }
-    const [data, total] = await this.prisma.$transaction([
-      this.prisma.refund.findMany({
+    const [data, total] = await this.db.transaction([
+      this.db.findMany('refund', {
         where,
         include: {
           order: { select: { id: true, order_number: true, buyer: { select: { id: true, name: true, email: true } }, marketplace: { select: { id: true, name: true, owner_id: true } } } },
@@ -79,7 +77,7 @@ export class RefundsService {
         skip: (query.page - 1) * query.limit,
         take: query.limit,
       }),
-      this.prisma.refund.count({ where }),
+      this.db.count('refund', { where }),
     ]);
     return paginate(data, total, query.page, query.limit);
   }
@@ -88,17 +86,17 @@ export class RefundsService {
     const where: Prisma.RefundWhereInput = {};
     if (!isAdmin(actor)) where.order = { marketplace: { owner_id: actor.id } } as any;
     const [requested, approved, processing, succeeded, failed] = await Promise.all([
-      this.prisma.refund.count({ where: { ...where, status: RefundStatus.requested } }),
-      this.prisma.refund.count({ where: { ...where, status: RefundStatus.approved } }),
-      this.prisma.refund.count({ where: { ...where, status: RefundStatus.processing } }),
-      this.prisma.refund.count({ where: { ...where, status: RefundStatus.succeeded } }),
-      this.prisma.refund.count({ where: { ...where, status: RefundStatus.failed } }),
+      this.db.count('refund', { where: { ...where, status: RefundStatus.requested } }),
+      this.db.count('refund', { where: { ...where, status: RefundStatus.approved } }),
+      this.db.count('refund', { where: { ...where, status: RefundStatus.processing } }),
+      this.db.count('refund', { where: { ...where, status: RefundStatus.succeeded } }),
+      this.db.count('refund', { where: { ...where, status: RefundStatus.failed } }),
     ]);
     return { requested, approved, processing, succeeded, failed };
   }
 
   async getById(id: string, actor: AuthenticatedUser) {
-    const refund = await this.prisma.refund.findUnique({
+    const refund = await this.db.findOne('refund', {
       where: { id },
       include: { order: { select: { id: true, order_number: true, marketplace: { select: { id: true, owner_id: true } }, buyer: { select: { id: true, name: true, email: true } } } }, payment: true },
     });
@@ -142,7 +140,7 @@ export class RefundsService {
   }
 
   private async tryExecuteProviderRefund(refundId: string) {
-    const refund = await this.prisma.refund.findUnique({ where: { id: refundId }, include: { payment: true, order: { include: orderInclude } } });
+    const refund = await this.db.findOne('refund', { where: { id: refundId }, include: { payment: true, order: { include: orderInclude } } });
     if (!refund) return;
     if (refund.mode !== 'provider') return;
     const executable: RefundStatus[] = [RefundStatus.approved, RefundStatus.processing, RefundStatus.requested];
@@ -151,16 +149,16 @@ export class RefundsService {
 
     const adapter = this.gateways.get(refund.payment.provider);
     if (!adapter.executeRefund) {
-      await this.prisma.refund.update({ where: { id: refundId }, data: { status: RefundStatus.failed, processed_at: new Date(), metadata: { ...(refund.metadata as any || {}), failure_reason: 'Provider refund execution not supported' } as any } });
-      await this.prisma.$transaction(async (tx) => this.syncPaymentRefundStatus(tx, refund.payment_id));
+      await this.db.updateOne('refund', { where: { id: refundId }, data: { status: RefundStatus.failed, processed_at: new Date(), metadata: { ...(refund.metadata as any || {}), failure_reason: 'Provider refund execution not supported' } as any } });
+      await this.db.transaction(async (tx: any) => this.syncPaymentRefundStatus(tx, refund.payment_id));
       return;
     }
 
-    await this.prisma.refund.update({ where: { id: refundId }, data: { status: RefundStatus.processing } });
+    await this.db.updateOne('refund', { where: { id: refundId }, data: { status: RefundStatus.processing } });
     try {
       const result = await adapter.executeRefund({ refund: { id: refund.id, amount: refund.amount as any, currency: refund.currency, reason: refund.reason }, payment: refund.payment, order: refund.order as any });
       const nextStatus = result.status === 'succeeded' ? RefundStatus.succeeded : result.status === 'failed' ? RefundStatus.failed : RefundStatus.processing;
-      await this.prisma.refund.update({
+      await this.db.updateOne('refund', {
         where: { id: refundId },
         data: {
           status: nextStatus,
@@ -170,9 +168,9 @@ export class RefundsService {
         },
       });
     } catch (e: any) {
-      await this.prisma.refund.update({ where: { id: refundId }, data: { status: RefundStatus.failed, processed_at: new Date(), metadata: { ...(refund.metadata as any || {}), failure_reason: e?.message || 'Refund execution failed' } as any } });
+      await this.db.updateOne('refund', { where: { id: refundId }, data: { status: RefundStatus.failed, processed_at: new Date(), metadata: { ...(refund.metadata as any || {}), failure_reason: e?.message || 'Refund execution failed' } as any } });
     }
-    await this.prisma.$transaction(async (tx) => this.syncPaymentRefundStatus(tx, refund.payment_id));
+    await this.db.transaction(async (tx: any) => this.syncPaymentRefundStatus(tx, refund.payment_id));
   }
 
   private async getApprovalPolicy() {
@@ -194,7 +192,7 @@ export class RefundsService {
 
   async create(dto: CreateRefundDto, actor: AuthenticatedUser) {
     const policy = await this.getApprovalPolicy();
-    return this.prisma.$transaction(async (tx) => {
+    return this.db.transaction(async (tx: any) => {
       // Serialize concurrent refunds for the same payment so the cumulative
       // requested/approved/processing/succeeded/recorded cap cannot race.
       if (typeof (tx as any).$queryRaw === 'function') {
@@ -357,7 +355,7 @@ export class RefundsService {
       let finalRefund = out.refund as any;
       if (out.refund.mode === 'provider' && out.refund.status === RefundStatus.approved) {
         await this.tryExecuteProviderRefund(out.refund.id);
-        const fresh = await this.prisma.refund.findUnique({ where: { id: out.refund.id } });
+        const fresh = await this.db.findOne('refund', { where: { id: out.refund.id } });
         finalRefund = fresh ?? out.refund;
       }
       if (finalRefund.status === RefundStatus.requested) {
@@ -369,7 +367,7 @@ export class RefundsService {
 
   async approve(id: string, actor: AuthenticatedUser, note?: string) {
     if (!isAdmin(actor)) throw new ForbiddenException('Only admins can approve refunds');
-    return this.prisma.$transaction(async (tx) => {
+    return this.db.transaction(async (tx: any) => {
       const existing = await tx.refund.findUnique({ where: { id } });
       if (!existing) throw new NotFoundException('Refund not found');
       const approvable: RefundStatus[] = [RefundStatus.requested];
@@ -385,7 +383,7 @@ export class RefundsService {
     }).then(async (updated) => {
       if (updated.mode === 'provider') {
         await this.tryExecuteProviderRefund(updated.id);
-        const fresh = (await this.prisma.refund.findUnique({ where: { id: updated.id } })) ?? updated;
+        const fresh = (await this.db.findOne('refund', { where: { id: updated.id } })) ?? updated;
         await this.notifyUser(fresh.requested_by_id, 'refund.approved', 'Refund approved', `Your refund ${fresh.id} was approved.`, { refund_id: fresh.id, status: fresh.status });
         return fresh;
       }
@@ -396,7 +394,7 @@ export class RefundsService {
 
   async reject(id: string, actor: AuthenticatedUser, reason?: string) {
     if (!isAdmin(actor)) throw new ForbiddenException('Only admins can reject refunds');
-    return this.prisma.$transaction(async (tx) => {
+    return this.db.transaction(async (tx: any) => {
       const existing = await tx.refund.findUnique({ where: { id } });
       if (!existing) throw new NotFoundException('Refund not found');
       const rejectable: RefundStatus[] = [RefundStatus.requested, RefundStatus.approved];
@@ -416,22 +414,22 @@ export class RefundsService {
 
   async retry(id: string, actor: AuthenticatedUser) {
     if (!isAdmin(actor)) throw new ForbiddenException('Only admins can retry refunds');
-    const existing = await this.prisma.refund.findUnique({ where: { id } });
+    const existing = await this.db.findOne('refund', { where: { id } });
     if (!existing) throw new NotFoundException('Refund not found');
     if (existing.mode !== 'provider') throw new BadRequestException('Only provider refunds can be retried');
     const retryable: RefundStatus[] = [RefundStatus.failed, RefundStatus.processing, RefundStatus.approved];
     if (!retryable.includes(existing.status)) {
       throw new BadRequestException('Only failed/processing/approved provider refunds can be retried');
     }
-    await this.prisma.refund.update({ where: { id }, data: { status: RefundStatus.approved, processed_at: null, metadata: { ...(existing.metadata as any || {}), retried_at: new Date().toISOString(), retried_by: actor.id } as any } });
+    await this.db.updateOne('refund', { where: { id }, data: { status: RefundStatus.approved, processed_at: null, metadata: { ...(existing.metadata as any || {}), retried_at: new Date().toISOString(), retried_by: actor.id } as any } });
     await this.tryExecuteProviderRefund(id);
-    return this.prisma.refund.findUnique({ where: { id } });
+    return this.db.findOne('refund', { where: { id } });
   }
 
   async retryFailedProviderRefunds(actor: AuthenticatedUser, limit = 20) {
     if (!isAdmin(actor)) throw new ForbiddenException('Only admins can retry refunds');
     const take = Math.min(100, Math.max(1, Number(limit) || 20));
-    const candidates = await this.prisma.refund.findMany({
+    const candidates = await this.db.findMany('refund', {
       where: { mode: 'provider', status: { in: [RefundStatus.failed, RefundStatus.processing] } },
       orderBy: { updated_at: 'asc' },
       take,
@@ -454,7 +452,7 @@ export class RefundsService {
 
   async update(id: string, dto: UpdateRefundDto, actor: AuthenticatedUser) {
     if (!isAdmin(actor)) throw new ForbiddenException('Only admins can update refunds');
-    return this.prisma.$transaction(async (tx) => {
+    return this.db.transaction(async (tx: any) => {
       let existing = await tx.refund.findUnique({ where: { id } });
       if (!existing) throw new NotFoundException('Refund not found');
       if (typeof (tx as any).$queryRaw === 'function') {
@@ -513,7 +511,7 @@ export class RefundsService {
   }
 
   async orderContext(orderId: string, actor: AuthenticatedUser) {
-    const order = await this.prisma.order.findUnique({
+    const order = await this.db.findOne('order', {
       where: { id: orderId },
       include: {
         items: { orderBy: [{ name: 'asc' }] },
@@ -528,13 +526,13 @@ export class RefundsService {
     if (!isAdmin(actor) && order.marketplace.owner_id !== actor.id) throw new ForbiddenException('Access denied');
     const policy = await this.getApprovalPolicy();
 
-    const payments = order.payments.map((p) => {
+    const payments = order.payments.map((p: any) => {
       const counted = p.refunds
-        .filter((r) => COUNTED_REFUND_STATUSES.includes(r.status as RefundStatus))
-        .reduce((s, r) => s + Number(r.amount), 0);
+        .filter((r: any) => COUNTED_REFUND_STATUSES.includes(r.status as RefundStatus))
+        .reduce((s: number, r: any) => s + Number(r.amount), 0);
       const succeeded = p.refunds
-        .filter((r) => r.status === RefundStatus.succeeded || r.status === RefundStatus.recorded)
-        .reduce((s, r) => s + Number(r.amount), 0);
+        .filter((r: any) => r.status === RefundStatus.succeeded || r.status === RefundStatus.recorded)
+        .reduce((s: number, r: any) => s + Number(r.amount), 0);
       return {
         id: p.id,
         reference: p.reference,
@@ -565,7 +563,7 @@ export class RefundsService {
       }
     }
 
-    const items = order.items.map((it) => {
+    const items = order.items.map((it: any) => {
       const key = it.id || it.product_id || '';
       const refundedQty = refundedQtyByItem.get(key) ?? (it.product_id ? refundedQtyByItem.get(it.product_id) ?? 0 : 0);
       return {

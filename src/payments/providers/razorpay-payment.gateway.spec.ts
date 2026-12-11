@@ -1,7 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import { PaymentStatus, type Payment } from '@prisma/client';
 import { createHmac } from 'node:crypto';
-import { PrismaService } from '../../prisma/prisma.service';
+import { PrismaService } from '../../db/prisma.service';
 import { RazorpayPaymentGateway } from './razorpay-payment.gateway';
 import type { PaymentConfirmContext, PaymentIntentContext } from './payment-gateway.types';
 
@@ -14,7 +14,7 @@ const configValues: Record<string, string> = {
 const config = {
   getOrThrow: (key: string) => configValues[key] ?? '',
 } as unknown as ConfigService;
-const prisma = {} as PrismaService;
+const prisma = { create: jest.fn(), findFirst: jest.fn() } as any;
 
 describe('RazorpayPaymentGateway', () => {
   const gateway = new RazorpayPaymentGateway(prisma, config);
@@ -104,7 +104,7 @@ describe('RazorpayPaymentGateway', () => {
       ...data,
     }));
     const gatewayWithDb = new RazorpayPaymentGateway(
-      { payment: { create: paymentCreate } } as unknown as PrismaService,
+      { create: paymentCreate, findFirst: jest.fn() } as any,
       config,
     );
     const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
@@ -135,7 +135,8 @@ describe('RazorpayPaymentGateway', () => {
       });
       expect(outcome.amount).toBe(125);
       expect(paymentCreate).toHaveBeenCalledTimes(1);
-      expect(paymentCreate.mock.calls[0][0].data).toMatchObject({
+      expect((paymentCreate.mock.calls[0] as any)[0]).toBe('payment');
+      expect((paymentCreate.mock.calls[0] as any)[1].data).toMatchObject({
         provider: 'card',
         payload: {
           gateway: 'razorpay',

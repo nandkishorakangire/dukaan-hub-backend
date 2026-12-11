@@ -11,7 +11,7 @@ import { randomBytes } from 'node:crypto';
 import { paginate, PaginatedResult } from '../common/dto/pagination.dto';
 import { AuthenticatedUser, isAdmin } from '../common/types/authenticated-user';
 import { MarketplacesService } from '../marketplaces/marketplaces.service';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { SettingsService } from '../settings/settings.service';
 import { AuditService } from '../audit/audit.service';
@@ -37,7 +37,7 @@ type OrderLine = {
 @Injectable()
 export class OrdersService {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly db: DbService,
     private readonly marketplaces: MarketplacesService,
     private readonly realtime: RealtimeService,
     private readonly config: ConfigService,
@@ -46,7 +46,7 @@ export class OrdersService {
   ) {}
 
   async create(buyer: AuthenticatedUser, dto: CreateOrderDto): Promise<OrderWithRelations> {
-    const marketplace = await this.prisma.marketplace.findUnique({
+    const marketplace = await this.db.findOne('marketplace', {
       where: { id: dto.marketplace_id },
       select: {
         id: true,
@@ -70,7 +70,7 @@ export class OrdersService {
     }
     const productIds = [...quantities.keys()];
 
-    const products = await this.prisma.product.findMany({
+    const products = await this.db.findMany('product', {
       where: { id: { in: productIds }, marketplace_id: marketplace.id, is_active: true },
     });
     const byId = new Map(products.map((product) => [product.id, product]));
@@ -103,7 +103,7 @@ export class OrdersService {
     let discount = 0;
     let couponCode: string | null = null;
     if (dto.coupon_code) {
-      const coupon = await this.prisma.coupon.findUnique({ where: { code: dto.coupon_code } });
+      const coupon = await this.db.findOne('coupon', { where: { code: dto.coupon_code } });
       const now = new Date();
       const valid =
         coupon &&
@@ -137,7 +137,7 @@ export class OrdersService {
           : 0,
     });
 
-    const order = await this.prisma.$transaction(async (tx) => {
+    const order = await this.db.transaction(async (tx: any) => {
       for (const line of lines) {
         const updated = await tx.product.updateMany({
           where: { id: line.product_id, stock_quantity: { gte: line.quantity } },
@@ -219,7 +219,7 @@ export class OrdersService {
     user: AuthenticatedUser,
     query: ListOrdersQueryDto,
   ): Promise<PaginatedResult<OrderWithRelations>> {
-    const marketplaces = await this.prisma.marketplace.findMany({
+    const marketplaces = await this.db.findMany('marketplace', {
       where: isAdmin(user) ? {} : { owner_id: user.id },
       select: { id: true },
     });
@@ -268,7 +268,7 @@ export class OrdersService {
 
     const data: Prisma.OrderUpdateInput = { status };
 
-    const updated = await this.prisma.order.update({
+    const updated = await this.db.updateOne('order', {
       where: { id },
       data,
       include: orderInclude,
@@ -282,18 +282,18 @@ export class OrdersService {
   async markSeen(user: AuthenticatedUser, orderIds: string[]): Promise<void> {
     if (!orderIds.length) return;
 
-    const orders = await this.prisma.order.findMany({
+    const orders = await this.db.findMany('order', {
       where: { id: { in: orderIds } },
       include: { marketplace: { select: { owner_id: true } } },
     });
 
     const ownedOrderIds = orders
-      .filter((o) => isAdmin(user) || o.marketplace.owner_id === user.id)
-      .map((o) => o.id);
+      .filter((o: any) => isAdmin(user) || o.marketplace.owner_id === user.id)
+      .map((o: any) => o.id);
 
     if (!ownedOrderIds.length) return;
 
-    await this.prisma.order.updateMany({
+    await this.db.updateMany('order', {
       where: { id: { in: ownedOrderIds }, seen_at: null },
       data: { seen_at: new Date() },
     });
@@ -316,7 +316,7 @@ export class OrdersService {
       throw new BadRequestException('This order was cancelled');
     }
 
-    const updated = await this.prisma.order.update({
+    const updated = await this.db.updateOne('order', {
       where: { id },
       data: { delivery_address: dto.delivery_address as unknown as Prisma.InputJsonValue },
       include: orderInclude,
@@ -352,7 +352,7 @@ export class OrdersService {
   }
 
   async findOrder(id: string): Promise<OrderWithRelations> {
-    const order = await this.prisma.order.findUnique({ where: { id }, include: orderInclude });
+    const order = await this.db.findOne('order', { where: { id }, include: orderInclude });
     if (!order) throw new NotFoundException('Order not found');
     return order;
   }
@@ -361,15 +361,15 @@ export class OrdersService {
     where: Prisma.OrderWhereInput,
     query: ListOrdersQueryDto,
   ): Promise<PaginatedResult<OrderWithRelations>> {
-    const [data, total] = await this.prisma.$transaction([
-      this.prisma.order.findMany({
+    const [data, total] = await this.db.transaction<any[]>([
+      this.db.findMany('order', {
         where,
         include: orderInclude,
         orderBy: { created_at: 'desc' },
         skip: (query.page - 1) * query.limit,
         take: query.limit,
       }),
-      this.prisma.order.count({ where }),
+      this.db.count('order', { where }),
     ]);
     return paginate(data, total, query.page, query.limit);
   }
@@ -391,7 +391,7 @@ export class OrdersService {
     const ownerPerms = (sellerPerms?.sellers?.[order.marketplace.owner_id]) ?? sellerPerms?.default ?? {};
     const autoMax = ownerPerms.max_amount != null ? Number(ownerPerms.max_amount) : autoMaxGlobal;
 
-    const { updated, autoRefunds } = await this.prisma.$transaction(async (tx) => {
+    const { updated, autoRefunds } = await this.db.transaction(async (tx: any) => {
       for (const item of order.items) {
         if (!item.product_id) continue;
         await tx.product.update({
@@ -501,7 +501,7 @@ export class OrdersService {
 
   private async broadcastStock(productIds: string[]): Promise<void> {
     if (productIds.length === 0) return;
-    const products = await this.prisma.product.findMany({
+    const products = await this.db.findMany('product', {
       where: { id: { in: productIds } },
       select: { id: true, marketplace_id: true, stock_quantity: true },
     });

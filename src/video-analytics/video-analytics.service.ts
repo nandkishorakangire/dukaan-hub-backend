@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { paginate, PaginatedResult } from '../common/dto/pagination.dto';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
-import { PrismaService } from '../prisma/prisma.service';
+import { DbService } from '../db/db.service';
 import { AdTrackingService } from './ad-tracking.service';
 import {
   CreateVideoAnalyticsEventDto,
@@ -37,13 +37,13 @@ const countOf = (value: unknown): number => {
 @Injectable()
 export class VideoAnalyticsService {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly db: DbService,
     private readonly tracking: AdTrackingService,
   ) {}
 
   async ingest(dto: CreateVideoAnalyticsEventDto, user?: AuthenticatedUser) {
     const eventId = dto.event_id ?? randomUUID();
-    const duplicate = await this.prisma.videoAnalyticsEvent.findUnique({
+    const duplicate = await this.db.findOne('videoAnalyticsEvent', {
       where: { event_id: eventId },
     });
     // Retried/queued events must not charge an ad twice.
@@ -71,7 +71,7 @@ export class VideoAnalyticsService {
 
     let event;
     try {
-      event = await this.prisma.videoAnalyticsEvent.create({
+      event = await this.db.create('videoAnalyticsEvent', {
         data: {
           event_id: eventId,
           event_name: dto.event_name.trim(),
@@ -88,7 +88,7 @@ export class VideoAnalyticsService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        const existing = await this.prisma.videoAnalyticsEvent.findUnique({
+        const existing = await this.db.findOne('videoAnalyticsEvent', {
           where: { event_id: eventId },
         });
         if (existing) return existing;
@@ -123,37 +123,37 @@ export class VideoAnalyticsService {
           }
         : {}),
     };
-    const [data, total] = await this.prisma.$transaction([
-      this.prisma.videoAnalyticsEvent.findMany({
+    const [data, total] = await this.db.transaction([
+      this.db.findMany('videoAnalyticsEvent', {
         where,
         orderBy: { created_at: 'desc' },
         skip: (query.page - 1) * query.limit,
         take: query.limit,
       }),
-      this.prisma.videoAnalyticsEvent.count({ where }),
+      this.db.count('videoAnalyticsEvent', { where }),
     ]);
     return paginate(data, total, query.page, query.limit);
   }
 
   async summary(days = 30) {
     const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
-    const [groups, total] = await this.prisma.$transaction([
-      this.prisma.videoAnalyticsEvent.groupBy({
+    const [groups, total] = await this.db.transaction([
+      this.db.groupBy('videoAnalyticsEvent', {
         by: ['event_name'],
         where: { created_at: { gte: since } },
         orderBy: { event_name: 'asc' },
         _count: { _all: true },
       }),
-      this.prisma.videoAnalyticsEvent.count({ where: { created_at: { gte: since } } }),
+      this.db.count('videoAnalyticsEvent', { where: { created_at: { gte: since } } }),
     ]);
 
     return {
       since: since.toISOString(),
       total,
       byEvent: groups
-        .map((group) => ({ event: group.event_name, count: countOf(group._count) }))
-        .sort((a, b) => b.count - a.count),
-      sponsorTotals: await this.prisma.ad.aggregate({
+        .map((group: any) => ({ event: group.event_name, count: countOf(group._count) }))
+        .sort((a: any, b: any) => b.count - a.count),
+      sponsorTotals: await this.db.aggregate('ad', {
         _sum: {
           impression_count: true,
           completion_count: true,
@@ -194,7 +194,7 @@ export class VideoAnalyticsService {
       sources,
       adTotals,
     ] = await Promise.all([
-      this.prisma.$queryRaw<
+      this.db.$queryRaw<
         Array<{
           date: string;
           total: number;
@@ -220,13 +220,13 @@ export class VideoAnalyticsService {
           GROUP BY 1
           ORDER BY 1
         `),
-      this.prisma.$queryRaw<Array<{ event: string; count: number }>>(Prisma.sql`
+      this.db.$queryRaw<Array<{ event: string; count: number }>>(Prisma.sql`
           SELECT event_name AS event, COUNT(*)::int AS count
           ${scopedEvents}
           GROUP BY 1
           ORDER BY 2 DESC
         `),
-      this.prisma.$queryRaw<
+      this.db.$queryRaw<
         Array<{
           plays: number;
           ended: number;
@@ -253,7 +253,7 @@ export class VideoAnalyticsService {
             COUNT(*) FILTER (WHERE event_name = 'adClick')::int AS clicks
           ${scopedEvents}
         `),
-      this.prisma.$queryRaw<
+      this.db.$queryRaw<
         Array<{
           sessions: number;
           plays: number;
@@ -288,7 +288,7 @@ export class VideoAnalyticsService {
             )::float8 AS "avgPlayRatio"
           ${scopedEvents}
         `),
-      this.prisma.$queryRaw<Array<{ total: number; plays: number; ended: number }>>(Prisma.sql`
+      this.db.$queryRaw<Array<{ total: number; plays: number; ended: number }>>(Prisma.sql`
           SELECT COUNT(*)::int AS total,
             COUNT(*) FILTER (WHERE event_name = 'play')::int AS plays,
             COUNT(*) FILTER (WHERE event_name = 'ended')::int AS ended
@@ -296,7 +296,7 @@ export class VideoAnalyticsService {
           WHERE created_at >= ${previousFrom} AND created_at < ${from}
             AND (${source}::text IS NULL OR source_id = ${source})
         `),
-      this.prisma.$queryRaw<Array<{ code: string; count: number }>>(Prisma.sql`
+      this.db.$queryRaw<Array<{ code: string; count: number }>>(Prisma.sql`
           SELECT COALESCE(payload->'error'->>'code', payload->>'code', 'unknown') AS code,
             COUNT(*)::int AS count
           ${scopedEvents}
@@ -305,7 +305,7 @@ export class VideoAnalyticsService {
           ORDER BY 2 DESC
           LIMIT 10
         `),
-      this.prisma.$queryRaw<Array<{ name: string; count: number }>>(Prisma.sql`
+      this.db.$queryRaw<Array<{ name: string; count: number }>>(Prisma.sql`
           SELECT COALESCE(NULLIF(payload->>'platform', ''), 'unknown') AS name,
             COUNT(*)::int AS count
           ${scopedEvents}
@@ -313,7 +313,7 @@ export class VideoAnalyticsService {
           ORDER BY 2 DESC
           LIMIT 10
         `),
-      this.prisma.$queryRaw<
+      this.db.$queryRaw<
         Array<{
           source: string;
           events: number;
@@ -341,7 +341,7 @@ export class VideoAnalyticsService {
           ORDER BY events DESC
           LIMIT 10
         `),
-      this.prisma.ad.aggregate({
+      this.db.aggregate('ad', {
         _sum: {
           impression_count: true,
           completion_count: true,
@@ -421,7 +421,7 @@ export class VideoAnalyticsService {
     adId: string,
   ) {
     try {
-      await this.prisma.ad.updateMany({
+      await this.db.updateMany('ad', {
         where: { id: adId },
         data: {
           [cost.field]: { increment: 1 },
