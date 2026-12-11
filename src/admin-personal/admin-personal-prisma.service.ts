@@ -25,9 +25,8 @@ function resolveSqliteUrlForRuntime(url: string) {
 }
 
 async function loadPostgresPrismaClient(): Promise<any> {
-  // Dynamic import so CI/builds that don't use managed Postgres don't need the generated postgres client.
-  const moduleName = '.prisma/admin-personal-postgres-client';
-  const mod: any = await import(moduleName);
+  // @ts-ignore - generated client (generated in postinstall/prisma:generate:all)
+  const mod: any = await import('.prisma/admin-personal-postgres-client');
   return mod.PrismaClient;
 }
 

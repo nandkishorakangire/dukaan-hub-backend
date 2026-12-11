@@ -10,9 +10,8 @@ function isPostgresUrl(url: string) {
 }
 
 async function loadPostgresMonitorPrismaClient(): Promise<any> {
-  // Dynamic import so non-postgres deployments don't need the generated postgres client.
-  const moduleName = '.prisma/monitor-postgres-client';
-  const mod: any = await import(moduleName);
+  // @ts-ignore - generated client (generated in postinstall/prisma:generate:all)
+  const mod: any = await import('.prisma/monitor-postgres-client');
   return mod.PrismaClient;
 }
 
