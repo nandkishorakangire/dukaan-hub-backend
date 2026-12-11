@@ -13,9 +13,13 @@ function isPostgresUrl(url: string) {
 
 function resolveSqliteUrlForRuntime(url: string) {
   // Vercel/serverless filesystem is read-only except /tmp.
-  if (process.env.VERCEL && /^file:\.?\/?(?!\/tmp\/)/i.test(url)) {
-    const name = url.split('/').pop()?.replace(/[^a-zA-Z0-9._-]/g, '_') || 'admin-personal.db';
-    return `file:/tmp/${name}`;
+  if (process.env.VERCEL && !isPostgresUrl(url)) {
+    const isTmp = /^file:\/tmp\/[^/]+$/i.test(url) || /^\/tmp\/[^/]+$/i.test(url);
+    if (!isTmp) {
+      const raw = url.replace(/^file:/i, '');
+      const name = raw.split('/').pop()?.replace(/[^a-zA-Z0-9._-]/g, '_') || 'admin-personal.db';
+      return `file:/tmp/${name}`;
+    }
   }
   return url;
 }
