@@ -1,17 +1,11 @@
 import { resolve } from 'node:path';
 import { resolveDatabaseUrl, resolveDirectDatabaseUrl } from './database-url';
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const {
+import {
   MONITOR_LOCAL_DATABASE_URL,
   ADMIN_PERSONAL_LOCAL_DATABASE_URL,
   MONITOR_VERCEL_DATABASE_URL,
   ADMIN_PERSONAL_VERCEL_DATABASE_URL,
-}: {
-  MONITOR_LOCAL_DATABASE_URL: string;
-  ADMIN_PERSONAL_LOCAL_DATABASE_URL: string;
-  MONITOR_VERCEL_DATABASE_URL: string;
-  ADMIN_PERSONAL_VERCEL_DATABASE_URL: string;
-} = require('./db-defaults.js');
+} from './db-defaults';
 
 function csv(value: string | undefined): string[] {
   return (value ?? '')
@@ -403,16 +397,13 @@ export default (): AppConfig => ({
     databaseUrl:
       process.env.MONITOR_PRIMARY_DATABASE_URL ??
       process.env.MONITOR_LOCAL_DATABASE_URL ??
-      process.env.MONITOR_REPLICA_DATABASE_URL ??
       (process.env.VERCEL ? MONITOR_VERCEL_DATABASE_URL : MONITOR_LOCAL_DATABASE_URL),
     primaryDatabaseUrl:
       process.env.MONITOR_PRIMARY_DATABASE_URL ??
       process.env.MONITOR_LOCAL_DATABASE_URL ??
-      process.env.MONITOR_REPLICA_DATABASE_URL ??
       '',
     localDatabaseUrl:
       process.env.MONITOR_LOCAL_DATABASE_URL ??
-      process.env.MONITOR_REPLICA_DATABASE_URL ??
       '',
     jwtSecret: process.env.MONITOR_JWT_SECRET ?? process.env.JWT_ACCESS_SECRET ?? 'change-me-monitor-jwt',
     jwtExpiresIn: process.env.MONITOR_JWT_EXPIRES_IN ?? '30m',
@@ -424,18 +415,15 @@ export default (): AppConfig => ({
   adminPersonal: {
     databaseUrl: (
       process.env.ADMIN_PERSONAL_LOCAL_DATABASE_URL ??
-      process.env.ADMIN_PERSONAL_REPLICA_DATABASE_URL ??
       (process.env.VERCEL ? ADMIN_PERSONAL_VERCEL_DATABASE_URL : ADMIN_PERSONAL_LOCAL_DATABASE_URL)
     ).trim(),
-    primaryDatabaseUrl:
-      (process.env.DATABASE_URL ?? '').trim() ||
-      (
-        process.env.ADMIN_PERSONAL_LOCAL_DATABASE_URL ??
-        process.env.ADMIN_PERSONAL_REPLICA_DATABASE_URL ??
-        (process.env.VERCEL ? ADMIN_PERSONAL_VERCEL_DATABASE_URL : ADMIN_PERSONAL_LOCAL_DATABASE_URL)
-      ).trim(),
-    localDatabaseUrl: (process.env.ADMIN_PERSONAL_LOCAL_DATABASE_URL ?? process.env.ADMIN_PERSONAL_REPLICA_DATABASE_URL ?? '').trim(),
-    replicaDatabaseUrl: (process.env.ADMIN_PERSONAL_LOCAL_DATABASE_URL ?? process.env.ADMIN_PERSONAL_REPLICA_DATABASE_URL ?? '').trim(),
+    primaryDatabaseUrl: (
+      process.env.ADMIN_PERSONAL_PRIMARY_DATABASE_URL ??
+      process.env.ADMIN_PERSONAL_LOCAL_DATABASE_URL ??
+      (process.env.VERCEL ? ADMIN_PERSONAL_VERCEL_DATABASE_URL : ADMIN_PERSONAL_LOCAL_DATABASE_URL)
+    ).trim(),
+    localDatabaseUrl: (process.env.ADMIN_PERSONAL_LOCAL_DATABASE_URL ?? '').trim(),
+    replicaDatabaseUrl: (process.env.ADMIN_PERSONAL_LOCAL_DATABASE_URL ?? '').trim(),
     replicaEnabled: bool(process.env.ADMIN_PERSONAL_REPLICA_ENABLED),
     syncIntervalMinutes: Number(process.env.ADMIN_PERSONAL_SYNC_INTERVAL_MINUTES ?? 1440),
     syncDailyEnabled: process.env.ADMIN_PERSONAL_SYNC_DAILY_ENABLED ? bool(process.env.ADMIN_PERSONAL_SYNC_DAILY_ENABLED) : true,

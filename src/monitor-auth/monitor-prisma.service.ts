@@ -4,8 +4,7 @@ import { PrismaClient as SqlitePrismaClient } from '.prisma/monitor-client';
 import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const { MONITOR_LOCAL_DATABASE_URL, MONITOR_VERCEL_DATABASE_URL }: { MONITOR_LOCAL_DATABASE_URL: string; MONITOR_VERCEL_DATABASE_URL: string } = require('../config/db-defaults.js');
+import { MONITOR_LOCAL_DATABASE_URL, MONITOR_VERCEL_DATABASE_URL } from '../config/db-defaults';
 
 function isPostgresUrl(url: string) {
   return /^postgres(ql)?:\/\//i.test(url);
@@ -57,9 +56,7 @@ export class MonitorPrismaService implements OnModuleInit, OnModuleDestroy {
 
     const localConfigured = (
       config.get<string>('monitorAuth.localDatabaseUrl') ||
-      config.get<string>('monitorAuth.replicaDatabaseUrl') ||
       process.env.MONITOR_LOCAL_DATABASE_URL ||
-      process.env.MONITOR_REPLICA_DATABASE_URL ||
       ''
     ).trim();
     this.localUrl = localConfigured && localConfigured !== url ? localConfigured : '';
