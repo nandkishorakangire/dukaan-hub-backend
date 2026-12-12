@@ -29,8 +29,8 @@ const DEMO_PASSWORD = 'Password123!';
  */
 const DEMO_CAROUSEL_VIDEOS = {
   storeTour: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
-  productPick: 'https://media.w3.org/2010/05/sintel/trailer.mp4',
-  dealReel: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+  productPick: 'https://www.w3schools.com/html/mov_bbb.mp4',
+  dealReel: 'https://media.w3.org/2010/05/bunny/trailer.mp4',
   bakeryPick: 'https://media.w3.org/2010/05/sintel/trailer.mp4',
   homeTour: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
 };
@@ -844,14 +844,12 @@ async function seed(): Promise<void> {
       marketplaceSlug: 'sharma-kirana',
       title: 'Fresh groceries in 30 minutes',
       media_urls: [
-        DEMO_CAROUSEL_VIDEOS.storeTour,
-        DEMO_CAROUSEL_VIDEOS.bakeryPick,
+        DEMO_CAROUSEL_VIDEOS.productPick,
         DEMO_CAROUSEL_VIDEOS.dealReel,
       ],
       media_type: 'status_video',
       poster_url: 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=800',
       thumbnail_urls: [
-        'https://images.unsplash.com/photo-1542838132-92c53300491e?w=800',
         'https://images.unsplash.com/photo-1578985545062-69928b1d9587?w=800',
         'https://images.unsplash.com/photo-1590658268037-6bf12165a8df?w=800',
       ],
@@ -882,7 +880,7 @@ async function seed(): Promise<void> {
     {
       marketplaceSlug: 'techzone',
       title: 'Latest audio deals',
-      media_urls: [DEMO_CAROUSEL_VIDEOS.dealReel],
+      media_urls: [DEMO_CAROUSEL_VIDEOS.storeTour],
       media_type: 'video',
       poster_url: 'https://images.unsplash.com/photo-1590658268037-6bf12165a8df?w=800',
       video_orientation: 'landscape',

@@ -46,7 +46,6 @@ const databases = {
     urlKeys: [
       'ADMIN_PERSONAL_PRIMARY_DATABASE_URL',
       'ADMIN_PERSONAL_LOCAL_DATABASE_URL',
-      'ADMIN_PERSONAL_REPLICA_DATABASE_URL',
       'DATABASE_URL',
     ],
   },
@@ -55,7 +54,7 @@ const databases = {
     config: './prisma.admin-personal.local.config.ts',
     schema: './prisma/admin-personal/local/admin-personal.schema.prisma',
     migrations: './prisma/admin-personal/local/migrations',
-    urlKeys: ['ADMIN_PERSONAL_LOCAL_DATABASE_URL', 'ADMIN_PERSONAL_REPLICA_DATABASE_URL'],
+    urlKeys: ['ADMIN_PERSONAL_LOCAL_DATABASE_URL'],
     fallbackUrl: ADMIN_PERSONAL_LOCAL_DATABASE_URL,
   },
   monitor: {
@@ -64,14 +63,14 @@ const databases = {
     schema: './prisma/monitor/monitor.schema.prisma',
     migrations: './prisma/monitor/migrations',
     // Matches the current monitor.prisma.config.ts
-    urlKeys: ['MONITOR_PRIMARY_DATABASE_URL', 'MONITOR_LOCAL_DATABASE_URL', 'MONITOR_REPLICA_DATABASE_URL'],
+    urlKeys: ['MONITOR_PRIMARY_DATABASE_URL', 'MONITOR_LOCAL_DATABASE_URL'],
   },
   'monitor-local': {
     label: 'Monitor Local',
     config: './prisma.monitor.local.config.ts',
     schema: './prisma/monitor/local/monitor.schema.prisma',
     migrations: './prisma/monitor/local/migrations',
-    urlKeys: ['MONITOR_PRIMARY_DATABASE_URL', 'MONITOR_LOCAL_DATABASE_URL', 'MONITOR_REPLICA_DATABASE_URL'],
+    urlKeys: ['MONITOR_PRIMARY_DATABASE_URL', 'MONITOR_LOCAL_DATABASE_URL'],
     fallbackUrl: MONITOR_LOCAL_DATABASE_URL,
   },
 };
@@ -166,6 +165,7 @@ function executePrisma(prismaBin, args, env, inputData) {
   }
 }
 
+
 // Get datasource URL from selected environment
 // Resolve datasource URL from selected environment
 function getDatabaseUrl(database, env) {
@@ -180,6 +180,8 @@ function getDatabaseUrl(database, env) {
         key,
       };
     }
+
+    console.warn(`Database URL not found in env variable: ${key}`);
   }
 
   // 2. Use fallback URL if no environment URL was found
@@ -567,84 +569,103 @@ async function main() {
       }
     }
 
-    // 11. Prepare normal Prisma operation and Execute operations sequentially
-    // 11. Resolve database URLs and execute operations sequentially
+    // 11. Resolve database URLs and execute operations sequentially.
+    // Continue to next DB on single-DB failure so "all" doesn't stop early.
+    const failures = [];
+    const successes = [];
+
     for (const { database } of selectedDatabases) {
       console.log('\n---------------------------------------------');
       console.log(`DATABASE: ${database.label}`);
       console.log('---------------------------------------------\n');
 
-      // Resolve database URL using urlKeys first, then fallback
-      const databaseConnection = getDatabaseUrl(database, env);
+      try {
+        // Resolve database URL using urlKeys first, then fallback
+        const databaseConnection = getDatabaseUrl(database, env);
 
-      if (!databaseConnection) {
-        console.warn(
-          `Skipping ${database.label}: No database URL found in urlKeys or fallback URL.`
-        );
-        continue;
-      }
+        if (!databaseConnection) {
+          console.warn(
+            `Skipping ${database.label}: No database URL found in urlKeys or fallback URL.`
+          );
+          failures.push({ label: database.label, error: 'No database URL found in urlKeys or fallback URL' });
+          continue;
+        }
 
-      const {
-        url: databaseUrl,
-        source,
-        key,
-      } = databaseConnection;
+        const {
+          url: databaseUrl,
+          source,
+          key,
+        } = databaseConnection;
 
-      if (source === 'urlKey') {
-        console.log(
-          `Using database URL from environment variable: ${key}=${databaseUrl}`
-        );
-      } else {
-        console.log(
-          `Using fallback database URL for ${database.label}.`
-        );
-      }
+        if (source === 'urlKey') {
+          console.log(
+            `Using database URL from environment variable: ${key}`
+          );
+        } else {
+          console.log(
+            `Using fallback database URL for ${database.label}.`
+          );
+        }
 
-      const configArgs = [
-        '--config',
-        database.config,
-      ];
-
-      // Execute hard reset
-      if (operation === 'hard-reset') {
-        await hardReset({
-          prismaBin,
-          database,
-          configArgs,
-          env: {
-            ...env,
-            [database.urlEnvKey]: databaseUrl,
-          },
-        });
-      } else {
-        // Execute normal Prisma operation
-        const prismaArgs = [
-          ...operations[operation],
-          ...configArgs,
+        const configArgs = [
+          '--config',
+          database.config,
         ];
 
-        console.log(`COMMAND: prisma ${prismaArgs.join(' ')}`);
+        // Execute hard reset
+        if (operation === 'hard-reset') {
+          await hardReset({
+            prismaBin,
+            database,
+            configArgs,
+            env: {
+              ...env,
+              [database.urlEnvKey]: databaseUrl,
+            },
+          });
+        } else {
+          // Execute normal Prisma operation
+          const prismaArgs = [
+            ...operations[operation],
+            ...configArgs,
+          ];
 
-        executePrisma(
-          prismaBin,
-          prismaArgs,
-          {
-            ...env,
-            [database.urlEnvKey]: databaseUrl,
-          }
+          console.log(`COMMAND: prisma ${prismaArgs.join(' ')}`);
+
+          executePrisma(
+            prismaBin,
+            prismaArgs,
+            {
+              ...env,
+              [database.urlEnvKey]: databaseUrl,
+            }
+          );
+        }
+
+        console.log(
+          `\n${database.label} operation completed successfully.`
         );
+        successes.push(database.label);
+      } catch (error) {
+        const message = error?.message || String(error);
+        console.error(`\n${database.label} operation failed: ${message}`);
+        failures.push({ label: database.label, error: message });
+        // continue to next DB
       }
-
-      console.log(
-        `\n${database.label} operation completed successfully.`
-      );
     }
 
     console.log('\n=============================================');
-    console.log('DATABASE OPERATION COMPLETED SUCCESSFULLY');
-    console.log('=============================================\n');
-
-    process.exitCode = 0;
+    if (failures.length > 0) {
+      console.log('DATABASE OPERATION COMPLETED WITH ERRORS');
+      if (successes.length) console.log(`Succeeded: ${successes.join(', ')}`);
+      console.log(`Failed: ${failures.map((f) => f.label).join(', ')}`);
+      console.log('=============================================\n');
+      process.exitCode = 1;
+    } else {
+      console.log('DATABASE OPERATION COMPLETED SUCCESSFULLY');
+      console.log('=============================================\n');
+      process.exitCode = 0;
+    }
 
   } catch (error) {
     if (error.name === 'ExitPromptError') {

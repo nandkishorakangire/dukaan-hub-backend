@@ -59,7 +59,7 @@ To be truly "managed-like" in production, also add:
 2. Set strong passwords in `.env.postgres.local`
 3. `docker compose -f docker-compose.postgres.local-ha.yml --env-file .env.postgres.local up -d`
 4. Point app DB URL to primary: `postgresql://dukaanhub:<password>@localhost:5432/dukaanhub?schema=public`
-5. (Optional monitor DB on Postgres) `MONITOR_DATABASE_URL=postgresql://dukaanhub:<password>@localhost:5432/dukaanhub_monitor?schema=public` (requires monitor schema/provider decision)
+5. (Optional monitor DB on Postgres) `MONITOR_REPLICA_DATABASE_URL=postgresql://dukaanhub:<password>@localhost:5432/dukaanhub_monitor?schema=public` (requires monitor schema/provider decision)
 
 ## Server-later configuration checklist
 - Move secrets to server secret manager/env.

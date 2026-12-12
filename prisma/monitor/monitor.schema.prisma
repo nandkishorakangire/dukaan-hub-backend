@@ -1,0 +1,75 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../node_modules/.prisma/monitor-postgres-client"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum MonitorRole {
+  admin
+  system_admin
+}
+
+model MonitorUser {
+  id            String       @id @default(uuid())
+  email         String       @unique
+  name          String
+  password_hash String
+  role          MonitorRole  @default(admin)
+  is_active     Boolean      @default(true)
+  last_login_at DateTime?
+  created_at    DateTime     @default(now())
+  updated_at    DateTime     @updatedAt
+  sessions      MonitorSession[]
+
+  @@map("monitor_users")
+}
+
+model MonitorSession {
+  id            String      @id @default(uuid())
+  user_id       String
+  refresh_hash  String
+  expires_at    DateTime
+  revoked_at    DateTime?
+  created_at    DateTime    @default(now())
+  ip            String?
+  user_agent    String?
+  user          MonitorUser @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@map("monitor_sessions")
+}
+
+model MonitorShellSession {
+  id               String   @id @default(uuid())
+  monitor_user_id  String
+  shell            String
+  cwd              String
+  status           String   @default("active") // active | closed | lost
+  pid              Int?
+  exit_code        Int?
+  signal           String?
+  last_output_seq  Int      @default(0)
+  created_at       DateTime @default(now())
+  updated_at       DateTime @updatedAt
+  last_activity_at DateTime @default(now())
+  ended_at         DateTime?
+  outputs          MonitorShellSessionOutput[]
+
+  @@index([monitor_user_id, updated_at])
+  @@map("monitor_shell_sessions")
+}
+
+model MonitorShellSessionOutput {
+  id          String   @id @default(uuid())
+  session_id  String
+  seq         Int
+  data        String
+  created_at  DateTime @default(now())
+  session     MonitorShellSession @relation(fields: [session_id], references: [id], onDelete: Cascade)
+
+  @@index([session_id, seq])
+  @@map("monitor_shell_session_outputs")
+}

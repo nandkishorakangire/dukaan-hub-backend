@@ -9,7 +9,7 @@
  * Env:
  *   DB_GATEWAY_PORT=8787
  *   DB_GATEWAY_TOKEN=change-me
- *   DB_GATEWAY_ALLOW_DB_PATHS=./admin-personal.db,./monitor.db
+ *   DB_GATEWAY_ALLOW_DB_PATHS=./prisma/admin-personal/local/admin-personal.db,./prisma/monitor/local/monitor.db
  *   DB_GATEWAY_RATE_LIMIT_PER_MIN=120
  *
  * Run:

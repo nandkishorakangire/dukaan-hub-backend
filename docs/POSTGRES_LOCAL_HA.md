@@ -53,10 +53,10 @@ DATABASE_URL_REPLICA="postgresql://dukaanhub:<POSTGRES_APP_PASSWORD>@localhost:5
 Monitor DB (if you switch monitor auth schema to Postgres):
 
 ```env
-MONITOR_DATABASE_URL="postgresql://dukaanhub:<POSTGRES_APP_PASSWORD>@localhost:5432/dukaanhub_monitor?schema=public"
+MONITOR_REPLICA_DATABASE_URL="postgresql://dukaanhub:<POSTGRES_APP_PASSWORD>@localhost:5432/dukaanhub_monitor?schema=public"
 ```
 
-> Current monitor auth schema in this repo is SQLite (`prisma/monitor.schema.prisma`, `provider = "sqlite"`). Use SQLite by default, or switch/create a Postgres monitor schema before pointing `MONITOR_DATABASE_URL` to Postgres.
+> Current monitor auth schema in this repo is SQLite (`prisma/monitor/monitor.schema.prisma`, `provider = "sqlite"`). Use SQLite by default, or switch/create a Postgres monitor schema before pointing `MONITOR_REPLICA_DATABASE_URL` to Postgres.
 
 ## 3) Verify replication
 

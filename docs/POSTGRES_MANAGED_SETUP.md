@@ -32,5 +32,5 @@ DATABASE_URL_REPLICA="postgresql://USER:PASSWORD@MANAGED_REPLICA_HOST:5432/dukaa
 
 ## DukaanHub notes
 - Main app uses Postgres (`prisma/schema.prisma`).
-- Monitor auth currently defaults to a separate SQLite DB (`prisma/monitor.schema.prisma`, `MONITOR_DATABASE_URL=file:./monitor.db`).
+- Monitor auth currently defaults to a separate SQLite DB (`prisma/monitor/monitor.schema.prisma`, `MONITOR_REPLICA_DATABASE_URL=file:./prisma/monitor/local/monitor.db`).
 - If you want monitor auth on managed Postgres, handle it as an explicit schema/provider decision (separate migration path) so local SQLite setup remains unaffected.

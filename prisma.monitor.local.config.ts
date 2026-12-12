@@ -13,6 +13,6 @@ export default defineConfig({
   },
   datasource: {
     // Fallback keeps `prisma generate` working in CI when monitor DB isn't configured.
-    url: process.env.MONITOR_PRIMARY_DATABASE_URL || process.env.MONITOR_LOCAL_DATABASE_URL || process.env.MONITOR_REPLICA_DATABASE_URL || defaults.MONITOR_LOCAL_DATABASE_URL,
+    url: process.env.MONITOR_PRIMARY_DATABASE_URL || process.env.MONITOR_LOCAL_DATABASE_URL || defaults.MONITOR_LOCAL_DATABASE_URL,
   },
 });

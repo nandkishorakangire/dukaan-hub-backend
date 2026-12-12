@@ -1,3 +1,0 @@
--- AlterEnum
-ALTER TYPE "Role" ADD VALUE IF NOT EXISTS 'finance';
-ALTER TYPE "Role" ADD VALUE IF NOT EXISTS 'support';
