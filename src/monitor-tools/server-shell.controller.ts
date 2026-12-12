@@ -33,9 +33,10 @@ export class ServerShellController {
 
   @Get('sessions')
   @MonitorRoles('system_admin')
-  @ApiOperation({ summary: 'List active monitor shell sessions' })
-  listSessions() {
-    return { sessions: this.sessions.list() };
+  @ApiOperation({ summary: 'List monitor shell sessions' })
+  async listSessions(@Req() req: any) {
+    const user = req.monitorUser;
+    return { sessions: await this.sessions.list({ id: user.sub, email: user.email, name: user.name, role: user.role } as any) };
   }
 
   @Post('sessions')
@@ -44,6 +45,14 @@ export class ServerShellController {
   startSession(@Req() req: any, @Body() body: { shell?: string; cwd?: string }) {
     const user = req.monitorUser;
     return this.sessions.start({ id: user.sub, email: user.email, name: user.name, role: user.role } as any, body);
+  }
+
+  @Post('sessions/:id/resume')
+  @MonitorRoles('system_admin')
+  @ApiOperation({ summary: 'Resume/recreate a shell session at last known cwd' })
+  resumeSession(@Req() req: any, @Param('id') id: string) {
+    const user = req.monitorUser;
+    return this.sessions.resume({ id: user.sub, email: user.email, name: user.name, role: user.role } as any, id);
   }
 
   @Post('sessions/:id/input')
