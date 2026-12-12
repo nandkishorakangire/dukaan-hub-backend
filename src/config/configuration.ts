@@ -1,5 +1,17 @@
 import { resolve } from 'node:path';
 import { resolveDatabaseUrl, resolveDirectDatabaseUrl } from './database-url';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const {
+  MONITOR_LOCAL_DATABASE_URL,
+  ADMIN_PERSONAL_LOCAL_DATABASE_URL,
+  MONITOR_VERCEL_DATABASE_URL,
+  ADMIN_PERSONAL_VERCEL_DATABASE_URL,
+}: {
+  MONITOR_LOCAL_DATABASE_URL: string;
+  ADMIN_PERSONAL_LOCAL_DATABASE_URL: string;
+  MONITOR_VERCEL_DATABASE_URL: string;
+  ADMIN_PERSONAL_VERCEL_DATABASE_URL: string;
+} = require('./db-defaults.js');
 
 function csv(value: string | undefined): string[] {
   return (value ?? '')
@@ -189,6 +201,8 @@ export interface AppConfig {
   /** Separate monitor auth DB + auth settings. */
   monitorAuth: {
     databaseUrl: string;
+    primaryDatabaseUrl: string;
+    localDatabaseUrl: string;
     jwtSecret: string;
     jwtExpiresIn: string;
     refreshExpiresDays: number;
@@ -200,6 +214,7 @@ export interface AppConfig {
   adminPersonal: {
     databaseUrl: string; // primary (backward compat)
     primaryDatabaseUrl: string;
+    localDatabaseUrl: string;
     replicaDatabaseUrl: string;
     replicaEnabled: boolean;
     syncIntervalMinutes: number; // fallback interval (0 disables)
@@ -385,7 +400,20 @@ export default (): AppConfig => ({
     allowed: csv(process.env.MONITOR_SHELL_ALLOWED_COMMANDS),
   },
   monitorAuth: {
-    databaseUrl: process.env.MONITOR_DATABASE_URL ?? (process.env.VERCEL ? 'file:/tmp/monitor.db' : 'file:./monitor.db'),
+    databaseUrl:
+      process.env.MONITOR_PRIMARY_DATABASE_URL ??
+      process.env.MONITOR_LOCAL_DATABASE_URL ??
+      process.env.MONITOR_REPLICA_DATABASE_URL ??
+      (process.env.VERCEL ? MONITOR_VERCEL_DATABASE_URL : MONITOR_LOCAL_DATABASE_URL),
+    primaryDatabaseUrl:
+      process.env.MONITOR_PRIMARY_DATABASE_URL ??
+      process.env.MONITOR_LOCAL_DATABASE_URL ??
+      process.env.MONITOR_REPLICA_DATABASE_URL ??
+      '',
+    localDatabaseUrl:
+      process.env.MONITOR_LOCAL_DATABASE_URL ??
+      process.env.MONITOR_REPLICA_DATABASE_URL ??
+      '',
     jwtSecret: process.env.MONITOR_JWT_SECRET ?? process.env.JWT_ACCESS_SECRET ?? 'change-me-monitor-jwt',
     jwtExpiresIn: process.env.MONITOR_JWT_EXPIRES_IN ?? '30m',
     refreshExpiresDays: Number(process.env.MONITOR_REFRESH_EXPIRES_DAYS ?? 7),
@@ -395,16 +423,19 @@ export default (): AppConfig => ({
   },
   adminPersonal: {
     databaseUrl: (
-      process.env.ADMIN_PERSONAL_DATABASE_URL ??
-      (process.env.VERCEL ? 'file:/tmp/admin-personal.db' : 'file:./admin-personal.db')
+      process.env.ADMIN_PERSONAL_LOCAL_DATABASE_URL ??
+      process.env.ADMIN_PERSONAL_REPLICA_DATABASE_URL ??
+      (process.env.VERCEL ? ADMIN_PERSONAL_VERCEL_DATABASE_URL : ADMIN_PERSONAL_LOCAL_DATABASE_URL)
     ).trim(),
     primaryDatabaseUrl:
-      (process.env.ADMIN_PERSONAL_PRIMARY_DATABASE_URL ?? '').trim() ||
+      (process.env.DATABASE_URL ?? '').trim() ||
       (
-        process.env.ADMIN_PERSONAL_DATABASE_URL ??
-        (process.env.VERCEL ? 'file:/tmp/admin-personal.db' : 'file:./admin-personal.db')
+        process.env.ADMIN_PERSONAL_LOCAL_DATABASE_URL ??
+        process.env.ADMIN_PERSONAL_REPLICA_DATABASE_URL ??
+        (process.env.VERCEL ? ADMIN_PERSONAL_VERCEL_DATABASE_URL : ADMIN_PERSONAL_LOCAL_DATABASE_URL)
       ).trim(),
-    replicaDatabaseUrl: (process.env.ADMIN_PERSONAL_REPLICA_DATABASE_URL ?? '').trim(),
+    localDatabaseUrl: (process.env.ADMIN_PERSONAL_LOCAL_DATABASE_URL ?? process.env.ADMIN_PERSONAL_REPLICA_DATABASE_URL ?? '').trim(),
+    replicaDatabaseUrl: (process.env.ADMIN_PERSONAL_LOCAL_DATABASE_URL ?? process.env.ADMIN_PERSONAL_REPLICA_DATABASE_URL ?? '').trim(),
     replicaEnabled: bool(process.env.ADMIN_PERSONAL_REPLICA_ENABLED),
     syncIntervalMinutes: Number(process.env.ADMIN_PERSONAL_SYNC_INTERVAL_MINUTES ?? 1440),
     syncDailyEnabled: process.env.ADMIN_PERSONAL_SYNC_DAILY_ENABLED ? bool(process.env.ADMIN_PERSONAL_SYNC_DAILY_ENABLED) : true,

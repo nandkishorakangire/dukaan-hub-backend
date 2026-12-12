@@ -46,7 +46,7 @@ export class AdminPersonalService implements OnModuleInit, OnModuleDestroy {
   private getPrimaryDb(): DbAdapter {
     const db = this.dbContext.primaryDb;
     if (!db || !this.dbContext.enabled) {
-      throw new HttpException('Admin personal DB is not configured (ADMIN_PERSONAL_DATABASE_URL is not set)', HttpStatus.SERVICE_UNAVAILABLE);
+      throw new HttpException('Admin personal DB is not configured (ADMIN_PERSONAL_LOCAL_DATABASE_URL is not set)', HttpStatus.SERVICE_UNAVAILABLE);
     }
     return db;
   }

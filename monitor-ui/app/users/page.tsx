@@ -111,7 +111,7 @@ export default function MonitorUsersPage() {
 
         <Panel title="Access rules" subtitle="Strict monitor authentication policy">
           <div className="panel-body kv-list">
-            <div className="kv"><span>Auth database</span><strong>Separate monitor DB (MONITOR_DATABASE_URL)</strong></div>
+            <div className="kv"><span>Auth database</span><strong>Separate monitor DB (MONITOR_PRIMARY_DATABASE_URL / MONITOR_LOCAL_DATABASE_URL)</strong></div>
             <div className="kv"><span>Auth method</span><strong>Monitor JWT + refresh session</strong></div>
             <div className="kv"><span>Public monitor routes</span><strong>Login / refresh only</strong></div>
             <div className="kv"><span>Admin role</span><strong>Can view monitor after login</strong></div>

@@ -70,14 +70,45 @@ function firstNonEmpty(names: readonly string[], options?: { preferNonLocalhost?
   return localhostFallback;
 }
 
+function applyDatabaseNameOverride(url: string): string {
+  const dbName = (process.env.DATABASE_NAME || process.env.DB_NAME || '').trim();
+  if (!url || !dbName) return url;
+  try {
+    const u = new URL(url);
+    // Only override for postgres/postgresql URLs; keep sqlite/file URLs untouched.
+    if (!/^postgres(ql)?:$/i.test(u.protocol)) return url;
+    u.pathname = `/${encodeURIComponent(dbName)}`;
+    return u.toString();
+  } catch {
+    return url;
+  }
+}
+
+function composeDatabaseUrlFromParts(): string {
+  const host = (process.env.DB_HOST || process.env.DATABASE_HOST || '').trim();
+  const user = (process.env.DB_USER || process.env.DATABASE_USER || '').trim();
+  const password = process.env.DB_PASSWORD || process.env.DATABASE_PASSWORD || '';
+  const dbName = (process.env.DB_NAME || process.env.DATABASE_NAME || '').trim();
+  const port = (process.env.DB_PORT || process.env.DATABASE_PORT || '').trim() || '5432';
+  if (!host || !user || !dbName) return '';
+  const u = new URL(`postgresql://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${host}:${port}/${encodeURIComponent(dbName)}`);
+  const schema = (process.env.DB_SCHEMA || '').trim();
+  if (schema) u.searchParams.set('schema', schema);
+  const sslmode = (process.env.DB_SSLMODE || '').trim();
+  if (sslmode) u.searchParams.set('sslmode', sslmode);
+  return u.toString();
+}
+
 /** Primary (prefer pooled) connection string for Prisma Client runtime traffic. */
 export function resolveDatabaseUrl(): string {
-  return firstNonEmpty(RUNTIME_DATABASE_URL_ALIASES, { preferNonLocalhost: true });
+  const resolved = firstNonEmpty(RUNTIME_DATABASE_URL_ALIASES, { preferNonLocalhost: true }) || composeDatabaseUrlFromParts();
+  return applyDatabaseNameOverride(resolved);
 }
 
 /** Direct (prefer non-pooled) connection string for Prisma migrations/introspection. */
 export function resolveDirectDatabaseUrl(): string {
-  return firstNonEmpty(DIRECT_DATABASE_URL_ALIASES, { preferNonLocalhost: true }) || resolveDatabaseUrl();
+  const resolved = firstNonEmpty(DIRECT_DATABASE_URL_ALIASES, { preferNonLocalhost: true }) || resolveDatabaseUrl() || composeDatabaseUrlFromParts();
+  return applyDatabaseNameOverride(resolved);
 }
 
 /**

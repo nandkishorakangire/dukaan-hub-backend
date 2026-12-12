@@ -11,9 +11,15 @@ import {
   PrismaClient,
   Role,
 } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { Pool } from 'pg';
 import * as bcrypt from 'bcryptjs';
 
-const prisma = new PrismaClient();
+const connectionString = process.env.DATABASE_URL;
+if (!connectionString) throw new Error('DATABASE_URL is required');
+const pool = new Pool({ connectionString });
+const adapter = new PrismaPg(pool);
+const prisma = new PrismaClient({ adapter });
 const DEMO_PASSWORD = 'Password123!';
 
 /**
@@ -1075,6 +1081,7 @@ seed()
   })
   .finally(async () => {
     await prisma.$disconnect();
+    await pool.end().catch(() => undefined);
   });
 
 

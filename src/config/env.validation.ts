@@ -1,4 +1,6 @@
 import * as Joi from 'joi';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { MONITOR_LOCAL_DATABASE_URL, ADMIN_PERSONAL_LOCAL_DATABASE_URL }: { MONITOR_LOCAL_DATABASE_URL: string; ADMIN_PERSONAL_LOCAL_DATABASE_URL: string } = require('./db-defaults.js');
 import { ensureDatabaseUrlEnv, resolveDatabaseUrl } from './database-url';
 
 const resolvedDatabaseUrl = ensureDatabaseUrlEnv().databaseUrl || resolveDatabaseUrl();
@@ -123,11 +125,12 @@ export const envValidationSchema = Joi.object({
   MONITOR_SHELL_TIMEOUT_MS: Joi.number().min(1000).max(600000).default(120000),
   MONITOR_SHELL_MAX_OUTPUT_KB: Joi.number().min(16).max(4096).default(256),
   MONITOR_SHELL_ALLOWED_COMMANDS: Joi.string().allow('').default(''),
-  MONITOR_DATABASE_URL: Joi.string().allow('').default('file:./monitor.db'),
+  MONITOR_PRIMARY_DATABASE_URL: Joi.string().allow('').default(''),
+  MONITOR_LOCAL_DATABASE_URL: Joi.string().allow('').default(MONITOR_LOCAL_DATABASE_URL),
+  MONITOR_REPLICA_DATABASE_URL: Joi.string().allow('').default(MONITOR_LOCAL_DATABASE_URL),
   MONITOR_JWT_SECRET: Joi.string().allow('').default(''),
-  ADMIN_PERSONAL_DATABASE_URL: Joi.string().allow('').default('file:./admin-personal.db'),
-  ADMIN_PERSONAL_PRIMARY_DATABASE_URL: Joi.string().allow('').default(''),
-  ADMIN_PERSONAL_REPLICA_DATABASE_URL: Joi.string().allow('').default(''),
+  ADMIN_PERSONAL_LOCAL_DATABASE_URL: Joi.string().allow('').default(ADMIN_PERSONAL_LOCAL_DATABASE_URL),
+  ADMIN_PERSONAL_REPLICA_DATABASE_URL: Joi.string().allow('').default(ADMIN_PERSONAL_LOCAL_DATABASE_URL),
   ADMIN_PERSONAL_REPLICA_ENABLED: Joi.boolean().default(false),
   ADMIN_PERSONAL_SYNC_INTERVAL_MINUTES: Joi.number().min(0).max(10080).default(1440),
   ADMIN_PERSONAL_SYNC_DAILY_ENABLED: Joi.boolean().default(true),

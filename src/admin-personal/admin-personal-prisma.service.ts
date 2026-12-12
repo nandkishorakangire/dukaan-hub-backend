@@ -35,7 +35,7 @@ export class AdminPersonalPrismaService implements OnModuleInit, OnModuleDestroy
   private readonly logger = new Logger(AdminPersonalPrismaService.name);
 
   public enabled = false;
-  /** Primary store (source of truth). Null when ADMIN_PERSONAL_DATABASE_URL is not configured. */
+  /** Primary store (source of truth). Null when ADMIN_PERSONAL_LOCAL_DATABASE_URL is not configured. */
   public primary: AdminPersonalClient | null = null;
   /** Optional local replica (e.g. SQLite file). Used for read fallback / local copy. */
   public replica: AdminPersonalClient | null = null;
@@ -75,7 +75,7 @@ export class AdminPersonalPrismaService implements OnModuleInit, OnModuleDestroy
 
     if (!primaryUrl) {
       this.enabled = false;
-      this.logger.log('Admin-personal DB disabled (ADMIN_PERSONAL_DATABASE_URL not set)');
+      this.logger.log('Admin-personal DB disabled (ADMIN_PERSONAL_LOCAL_DATABASE_URL not set)');
       return;
     }
 
@@ -184,7 +184,7 @@ export class AdminPersonalPrismaService implements OnModuleInit, OnModuleDestroy
 
   private async ensurePostgresSchema(client: AdminPersonalClient) {
     // Postgres-safe DDL bootstrap for fresh managed DBs.
-    // Keep table/column names aligned with prisma/admin-personal.postgres.schema.prisma.
+    // Keep table/column names aligned with prisma/admin-personal.schema.prisma.
     await client.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "admin_personal_profiles" (
         "id" TEXT NOT NULL PRIMARY KEY,

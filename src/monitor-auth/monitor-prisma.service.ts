@@ -4,6 +4,8 @@ import { PrismaClient as SqlitePrismaClient } from '.prisma/monitor-client';
 import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { MONITOR_LOCAL_DATABASE_URL, MONITOR_VERCEL_DATABASE_URL }: { MONITOR_LOCAL_DATABASE_URL: string; MONITOR_VERCEL_DATABASE_URL: string } = require('../config/db-defaults.js');
 
 function isPostgresUrl(url: string) {
   return /^postgres(ql)?:\/\//i.test(url);
@@ -20,12 +22,18 @@ export class MonitorPrismaService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(MonitorPrismaService.name);
   private client: any = null;
   private cleanup: (() => Promise<void>) | null = null;
+  private localClient: any = null;
+  private localCleanup: (() => Promise<void>) | null = null;
   private readonly url: string;
+  private readonly localUrl: string;
   private initPromise: Promise<void> | null = null;
 
   // Model delegates (DbAdapter accesses client[model] at call time).
   get monitorUser() { return this.client?.monitorUser; }
   get monitorSession() { return this.client?.monitorSession; }
+  get localMonitorUser() { return this.localClient?.monitorUser; }
+  get localMonitorSession() { return this.localClient?.monitorSession; }
+  get hasLocal() { return !!this.localClient; }
 
   constructor(config: ConfigService) {
     const configured = (
@@ -34,7 +42,7 @@ export class MonitorPrismaService implements OnModuleInit, OnModuleDestroy {
       ''
     ).trim();
     // Vercel/serverless filesystem is read-only except /tmp.
-    const fallback = process.env.VERCEL ? 'file:/tmp/monitor.db' : 'file:./monitor.db';
+    const fallback = process.env.VERCEL ? MONITOR_VERCEL_DATABASE_URL : MONITOR_LOCAL_DATABASE_URL;
     let url = configured || fallback;
     const isSqliteUrl = !isPostgresUrl(url);
     if (process.env.VERCEL && isSqliteUrl) {
@@ -46,6 +54,15 @@ export class MonitorPrismaService implements OnModuleInit, OnModuleDestroy {
       }
     }
     this.url = url;
+
+    const localConfigured = (
+      config.get<string>('monitorAuth.localDatabaseUrl') ||
+      config.get<string>('monitorAuth.replicaDatabaseUrl') ||
+      process.env.MONITOR_LOCAL_DATABASE_URL ||
+      process.env.MONITOR_REPLICA_DATABASE_URL ||
+      ''
+    ).trim();
+    this.localUrl = localConfigured && localConfigured !== url ? localConfigured : '';
   }
 
   async ensureReady() {
@@ -58,6 +75,11 @@ export class MonitorPrismaService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async init() {
+    await this.initPrimary();
+    await this.initLocal();
+  }
+
+  private async initPrimary() {
     if (isPostgresUrl(this.url)) {
       const PostgresPrismaClient = await loadPostgresMonitorPrismaClient();
       const pool = new Pool({ connectionString: this.url });
@@ -76,15 +98,42 @@ export class MonitorPrismaService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  private async initLocal() {
+    if (!this.localUrl) return;
+    try {
+      if (isPostgresUrl(this.localUrl)) {
+        const PostgresPrismaClient = await loadPostgresMonitorPrismaClient();
+        const pool = new Pool({ connectionString: this.localUrl });
+        const adapter = new PrismaPg(pool);
+        this.localClient = new PostgresPrismaClient({ adapter });
+        this.localCleanup = async () => { await pool.end().catch(() => undefined); };
+        await this.localClient.$connect();
+        await this.ensurePostgresSchema(this.localClient);
+        this.logger.log('Monitor local DB ready (postgres)');
+      } else {
+        const adapter = new PrismaBetterSqlite3({ url: this.localUrl });
+        this.localClient = new SqlitePrismaClient({ adapter });
+        await this.localClient.$connect();
+        await this.ensureSqliteSchema(this.localClient);
+        this.logger.log(`Monitor local DB ready (sqlite: ${this.localUrl})`);
+      }
+    } catch (e: any) {
+      this.logger.warn(`Monitor local DB init failed: ${e?.message || e}`);
+      this.localClient = null;
+    }
+  }
+
   async onModuleDestroy() {
     if (this.client?.$disconnect) await this.client.$disconnect().catch(() => undefined);
     if (this.cleanup) await this.cleanup().catch(() => undefined);
+    if (this.localClient?.$disconnect) await this.localClient.$disconnect().catch(() => undefined);
+    if (this.localCleanup) await this.localCleanup().catch(() => undefined);
   }
 
-  private async ensureSqliteSchema() {
-    // Fresh serverless /tmp DBs have no tables. Keep SQL aligned with prisma/monitor.schema.prisma.
-    await this.client.$executeRawUnsafe(`PRAGMA journal_mode = WAL;`);
-    await this.client.$executeRawUnsafe(`
+  private async ensureSqliteSchema(client: any = this.client) {
+    // Fresh serverless /tmp DBs have no tables. Keep SQL aligned with prisma/monitor/monitor.schema.prisma.
+    await client.$executeRawUnsafe(`PRAGMA journal_mode = WAL;`);
+    await client.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "monitor_users" (
         "id" TEXT NOT NULL PRIMARY KEY,
         "email" TEXT NOT NULL,
@@ -97,10 +146,10 @@ export class MonitorPrismaService implements OnModuleInit, OnModuleDestroy {
         "updated_at" DATETIME NOT NULL
       );
     `);
-    await this.client.$executeRawUnsafe(`
+    await client.$executeRawUnsafe(`
       CREATE UNIQUE INDEX IF NOT EXISTS "monitor_users_email_key" ON "monitor_users"("email");
     `);
-    await this.client.$executeRawUnsafe(`
+    await client.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "monitor_sessions" (
         "id" TEXT NOT NULL PRIMARY KEY,
         "user_id" TEXT NOT NULL,
@@ -113,19 +162,54 @@ export class MonitorPrismaService implements OnModuleInit, OnModuleDestroy {
         FOREIGN KEY ("user_id") REFERENCES "monitor_users" ("id") ON DELETE CASCADE ON UPDATE CASCADE
       );
     `);
-    await this.client.$executeRawUnsafe(`
+    await client.$executeRawUnsafe(`
       CREATE INDEX IF NOT EXISTS "monitor_sessions_user_id_idx" ON "monitor_sessions"("user_id");
+    `);
+    await client.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "monitor_shell_sessions" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "monitor_user_id" TEXT NOT NULL,
+        "shell" TEXT NOT NULL,
+        "cwd" TEXT NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'active',
+        "pid" INTEGER,
+        "exit_code" INTEGER,
+        "signal" TEXT,
+        "last_output_seq" INTEGER NOT NULL DEFAULT 0,
+        "created_at" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "last_activity_at" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "ended_at" DATETIME
+      );
+    `);
+    await client.$executeRawUnsafe(`
+      CREATE INDEX IF NOT EXISTS "monitor_shell_sessions_monitor_user_id_updated_at_idx"
+      ON "monitor_shell_sessions"("monitor_user_id", "updated_at");
+    `);
+    await client.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "monitor_shell_session_outputs" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "session_id" TEXT NOT NULL,
+        "seq" INTEGER NOT NULL,
+        "data" TEXT NOT NULL,
+        "created_at" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY ("session_id") REFERENCES "monitor_shell_sessions" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+      );
+    `);
+    await client.$executeRawUnsafe(`
+      CREATE INDEX IF NOT EXISTS "monitor_shell_session_outputs_session_id_seq_idx"
+      ON "monitor_shell_session_outputs"("session_id", "seq");
     `);
   }
 
-  private async ensurePostgresSchema() {
-    // Postgres-safe DDL bootstrap for managed DBs. Keep aligned with prisma/monitor.postgres.schema.prisma.
-    await this.client.$executeRawUnsafe(`
+  private async ensurePostgresSchema(client: any = this.client) {
+    // Postgres-safe DDL bootstrap for managed DBs. Keep aligned with prisma/monitor.schema.prisma.
+    await client.$executeRawUnsafe(`
       DO $$ BEGIN
         CREATE TYPE "MonitorRole" AS ENUM ('admin', 'system_admin');
       EXCEPTION WHEN duplicate_object THEN null; END $$;
     `);
-    await this.client.$executeRawUnsafe(`
+    await client.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "monitor_users" (
         "id" TEXT NOT NULL PRIMARY KEY,
         "email" TEXT NOT NULL,
@@ -138,10 +222,10 @@ export class MonitorPrismaService implements OnModuleInit, OnModuleDestroy {
         "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
     `);
-    await this.client.$executeRawUnsafe(`
+    await client.$executeRawUnsafe(`
       CREATE UNIQUE INDEX IF NOT EXISTS "monitor_users_email_key" ON "monitor_users"("email");
     `);
-    await this.client.$executeRawUnsafe(`
+    await client.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "monitor_sessions" (
         "id" TEXT NOT NULL PRIMARY KEY,
         "user_id" TEXT NOT NULL,
@@ -154,8 +238,43 @@ export class MonitorPrismaService implements OnModuleInit, OnModuleDestroy {
         CONSTRAINT "monitor_sessions_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "monitor_users"("id") ON DELETE CASCADE ON UPDATE CASCADE
       );
     `);
-    await this.client.$executeRawUnsafe(`
+    await client.$executeRawUnsafe(`
       CREATE INDEX IF NOT EXISTS "monitor_sessions_user_id_idx" ON "monitor_sessions"("user_id");
+    `);
+    await client.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "monitor_shell_sessions" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "monitor_user_id" TEXT NOT NULL,
+        "shell" TEXT NOT NULL,
+        "cwd" TEXT NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'active',
+        "pid" INTEGER,
+        "exit_code" INTEGER,
+        "signal" TEXT,
+        "last_output_seq" INTEGER NOT NULL DEFAULT 0,
+        "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "last_activity_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "ended_at" TIMESTAMPTZ(6)
+      );
+    `);
+    await client.$executeRawUnsafe(`
+      CREATE INDEX IF NOT EXISTS "monitor_shell_sessions_monitor_user_id_updated_at_idx"
+      ON "monitor_shell_sessions"("monitor_user_id", "updated_at");
+    `);
+    await client.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "monitor_shell_session_outputs" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "session_id" TEXT NOT NULL,
+        "seq" INTEGER NOT NULL,
+        "data" TEXT NOT NULL,
+        "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "monitor_shell_session_outputs_session_id_fkey" FOREIGN KEY ("session_id") REFERENCES "monitor_shell_sessions"("id") ON DELETE CASCADE ON UPDATE CASCADE
+      );
+    `);
+    await client.$executeRawUnsafe(`
+      CREATE INDEX IF NOT EXISTS "monitor_shell_session_outputs_session_id_seq_idx"
+      ON "monitor_shell_session_outputs"("session_id", "seq");
     `);
   }
 }
