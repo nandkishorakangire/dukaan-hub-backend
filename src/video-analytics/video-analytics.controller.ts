@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { Role } from '@prisma/client';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Public } from '../common/decorators/public.decorator';
@@ -22,6 +23,7 @@ export class VideoAnalyticsController {
   constructor(private readonly analytics: VideoAnalyticsService) {}
 
   @Public()
+  @Throttle({ default: { limit: 300, ttl: 60000 } })
   @Post('events')
   @ApiOperation({ summary: 'Ingest one generic player event (guests allowed)' })
   ingest(@Body() dto: CreateVideoAnalyticsEventDto, @CurrentUser() user?: AuthenticatedUser) {
@@ -29,6 +31,7 @@ export class VideoAnalyticsController {
   }
 
   @Public()
+  @Throttle({ default: { limit: 300, ttl: 60000 } })
   @Post('events/batch')
   @ApiOperation({ summary: 'Ingest up to 50 buffered player events' })
   ingestBatch(@Body() dto: IngestVideoAnalyticsBatchDto, @CurrentUser() user?: AuthenticatedUser) {
