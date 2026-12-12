@@ -18,6 +18,8 @@ coverage/
 # Monitor auth local DB
 monitor.db
 monitor.db-journal
+monitor.db-shm
+monitor.db-wal
 
 # Admin personal local DB (separate, future-use)
 admin-personal.db
@@ -25,6 +27,8 @@ admin-personal.db-journal
 admin-personal.db-shm
 admin-personal.db-wal
 *.db-journal
+*.db-shm
+*.db-wal
 
 # Next.js dashboard build artifacts (source lives in monitor-ui/)
 monitor-ui/.next/
