@@ -1,15 +1,8 @@
+
 const { spawnSync } = require("child_process");
 const dotenv = require("dotenv");
-
-dotenv.config({
-  path: envPath,
-});
-
-const isVercel = process.env.VERCEL === "1";
-
-if (!isVercel && fs.existsSync(envPath)) {
-  dotenv.config({ path: envPath });
-}
+const fs = require("fs");
+const path = require("path");
 
 const args = process.argv.slice(2);
 
@@ -27,6 +20,22 @@ if (envIndex !== -1) {
   args.splice(envIndex, 2);
 }
 
+// Vercel injects environment variables directly into process.env.
+const isVercel = process.env.VERCEL === "1";
+
+if (!isVercel) {
+  const envPath = path.resolve(envFile);
+
+  if (fs.existsSync(envPath)) {
+    dotenv.config({ path: envPath });
+    console.log(`Loaded environment: ${envFile}`);
+  } else {
+    console.log(`Environment file not found: ${envFile}`);
+  }
+} else {
+  console.log("Using Vercel environment variables");
+}
+
 const configs = [
   null,
   "prisma.monitor.local.config.ts",
@@ -37,23 +46,6 @@ const configs = [
 
 for (const config of configs) {
   console.log(`\nGenerating: ${config ?? "default"}`);
-  console.log(`Environment: ${envFile}`);
-
-//   const prismaArgs = [
-//     "dotenv",
-//     "-e",
-//     envFile,
-//     "--",
-//     "prisma",
-//     "generate",
-//     ...(config ? ["--config", config] : []),
-//     ...args,
-//   ];
-
-//   const result = spawnSync("npx", prismaArgs, {
-//     stdio: "inherit",
-//     shell: true,
-//   });
 
   const result = spawnSync(
     process.execPath,
@@ -69,7 +61,15 @@ for (const config of configs) {
     }
   );
 
+  if (result.error) {
+    console.error(result.error);
+    process.exit(1);
+  }
+
   if (result.status !== 0) {
+    console.error(`Generation failed: ${config ?? "default"}`);
     process.exit(result.status ?? 1);
   }
 }
+
+console.log("\nAll Prisma clients generated successfully!");
