@@ -1,18 +1,17 @@
-
-const { spawnSync } = require("child_process");
-const dotenv = require("dotenv");
-const fs = require("fs");
-const path = require("path");
+const { spawnSync } = require('child_process');
+const dotenv = require('dotenv');
+const fs = require('fs');
+const path = require('path');
 
 const args = process.argv.slice(2);
 
-let envFile = ".env.development";
+let envFile = '.env.development';
 
-const envIndex = args.indexOf("-e");
+const envIndex = args.indexOf('-e');
 
 if (envIndex !== -1) {
   if (!args[envIndex + 1]) {
-    console.error("Missing environment file after -e");
+    console.error('Missing environment file after -e');
     process.exit(1);
   }
 
@@ -21,7 +20,7 @@ if (envIndex !== -1) {
 }
 
 // Vercel injects environment variables directly into process.env.
-const isVercel = process.env.VERCEL === "1";
+const isVercel = process.env.VERCEL === '1';
 
 if (!isVercel) {
   const envPath = path.resolve(envFile);
@@ -33,32 +32,38 @@ if (!isVercel) {
     console.log(`Environment file not found: ${envFile}`);
   }
 } else {
-  console.log("Using Vercel environment variables");
+  console.log('Using Vercel environment variables');
 }
 
 const configs = [
   null,
-  "prisma.monitor.local.config.ts",
-  "prisma.monitor.config.ts",
-  "prisma.admin-personal.local.config.ts",
-  "prisma.admin-personal.config.ts",
+  'prisma.monitor.local.config.ts',
+  'prisma.monitor.config.ts',
+  'prisma.admin-personal.local.config.ts',
+  'prisma.admin-personal.config.ts',
 ];
 
 for (const config of configs) {
-  console.log(`\nGenerating: ${config ?? "default"}`);
+  console.log(`\nGenerating: ${config ?? 'default'}`);
+
+  const prismaBin = path.resolve(
+    'node_modules',
+    '.bin',
+    process.platform === 'win32' ? 'prisma.cmd' : 'prisma',
+  );
 
   const result = spawnSync(
-    process.execPath,
+    prismaBin,
     [
-      require.resolve("prisma"),
-      "generate",
-      ...(config ? ["--config", config] : []),
-      ...args,
+      'generate',
+      ...(config ? ['--config', config] : []),
+      ...args
     ],
     {
-      stdio: "inherit",
+      stdio: 'inherit',
       env: process.env,
-    }
+      shell: process.platform === 'win32',
+    },
   );
 
   if (result.error) {
@@ -67,9 +72,9 @@ for (const config of configs) {
   }
 
   if (result.status !== 0) {
-    console.error(`Generation failed: ${config ?? "default"}`);
+    console.error(`Generation failed: ${config ?? 'default'}`);
     process.exit(result.status ?? 1);
   }
 }
 
-console.log("\nAll Prisma clients generated successfully!");
+console.log('\nAll Prisma clients generated successfully!');
