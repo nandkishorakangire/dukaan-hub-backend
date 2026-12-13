@@ -1,4 +1,15 @@
 const { spawnSync } = require("child_process");
+const dotenv = require("dotenv");
+
+dotenv.config({
+  path: envPath,
+});
+
+const isVercel = process.env.VERCEL === "1";
+
+if (!isVercel && fs.existsSync(envPath)) {
+  dotenv.config({ path: envPath });
+}
 
 const args = process.argv.slice(2);
 
@@ -28,21 +39,35 @@ for (const config of configs) {
   console.log(`\nGenerating: ${config ?? "default"}`);
   console.log(`Environment: ${envFile}`);
 
-  const prismaArgs = [
-    "dotenv",
-    "-e",
-    envFile,
-    "--",
-    "prisma",
-    "generate",
-    ...(config ? ["--config", config] : []),
-    ...args,
-  ];
+//   const prismaArgs = [
+//     "dotenv",
+//     "-e",
+//     envFile,
+//     "--",
+//     "prisma",
+//     "generate",
+//     ...(config ? ["--config", config] : []),
+//     ...args,
+//   ];
 
-  const result = spawnSync("npx", prismaArgs, {
-    stdio: "inherit",
-    shell: true,
-  });
+//   const result = spawnSync("npx", prismaArgs, {
+//     stdio: "inherit",
+//     shell: true,
+//   });
+
+  const result = spawnSync(
+    process.execPath,
+    [
+      require.resolve("prisma"),
+      "generate",
+      ...(config ? ["--config", config] : []),
+      ...args,
+    ],
+    {
+      stdio: "inherit",
+      env: process.env,
+    }
+  );
 
   if (result.status !== 0) {
     process.exit(result.status ?? 1);
