@@ -166,6 +166,8 @@ export class AdsService {
           ? (dto.video_orientation ?? (await probeVideoOrientation(primary)))
           : null,
         link_url: dto.link_url,
+        category: dto.category?.trim() || null,
+        placement: dto.placement?.trim() || null,
         sort_order: dto.sort_order ?? 0,
         duration_ms: dto.duration_ms ?? null,
         pausable: dto.pausable ?? true,
@@ -239,6 +241,8 @@ export class AdsService {
         ...(thumbnailUrls !== undefined ? { thumbnail_urls: thumbnailUrls } : {}),
         ...(nextOrientation !== undefined ? { video_orientation: nextOrientation } : {}),
         ...(dto.link_url !== undefined ? { link_url: dto.link_url } : {}),
+        ...(dto.category !== undefined ? { category: dto.category?.trim() || null } : {}),
+        ...(dto.placement !== undefined ? { placement: dto.placement?.trim() || null } : {}),
         ...(dto.sort_order !== undefined ? { sort_order: dto.sort_order } : {}),
         ...(dto.duration_ms !== undefined ? { duration_ms: dto.duration_ms } : {}),
         ...(dto.pausable !== undefined ? { pausable: dto.pausable } : {}),

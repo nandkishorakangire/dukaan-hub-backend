@@ -83,6 +83,18 @@ export class CreateAdDto {
   @MaxLength(2048)
   link_url?: string;
 
+  /** Optional category/section targeting (null = global). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  category?: string;
+
+  /** Placement hint (home_hero, section_banner, brand_promo, etc). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  placement?: string;
+
   @IsOptional()
   @Type(() => Number)
   @IsInt()

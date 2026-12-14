@@ -660,6 +660,10 @@ model Ad {
   /// 'landscape' | 'portrait'; probed from the video when left unset.
   video_orientation  String?
   link_url           String?
+  /// Optional category/section targeting (e.g. Grocery, Beauty). Null = global.
+  category           String?
+  /// Placement hint (e.g. home_hero, section_banner, brand_promo).
+  placement          String?
   sort_order         Int         @default(0)
   duration_ms        Int?
   pausable           Boolean     @default(true)
@@ -685,6 +689,7 @@ model Ad {
 
   @@index([is_active, sort_order])
   @@index([marketplace_id])
+  @@index([category, placement])
   @@map("ads")
 }
 
