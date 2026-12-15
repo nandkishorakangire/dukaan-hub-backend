@@ -65,6 +65,15 @@ type MarketplaceSeed = {
   video_orientations?: ('landscape' | 'portrait' | '')[];
   amenities: string[];
   category: string;
+  template?: string;
+  ownership?: string;
+  operation?: string;
+  seller_model?: string;
+  business_model?: string;
+  customer_segment?: string;
+  transaction_model?: string;
+  sales_channel?: string;
+  delivery_eta_minutes?: number;
   address: string;
   phone: string;
   rating: number;
@@ -333,6 +342,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
     video_orientations: ['landscape'],
     amenities: ['Free delivery', 'Cash on delivery', 'Same-day delivery'],
     category: 'Grocery',
+    delivery_eta_minutes: 45,
+    template: 'retail_store',
     address: 'Sector 12, Noida',
     phone: '9876543210',
     rating: 4.6,
@@ -429,6 +440,9 @@ const MARKETPLACES: MarketplaceSeed[] = [
     ],
     amenities: ['Doorstep delivery', 'Easy returns', 'Paid delivery'],
     category: 'Fashion',
+    delivery_eta_minutes: 4320,
+    template: 'individual_store',
+    ownership: 'individual',
     address: 'Lajpat Nagar, Delhi',
     phone: '9876500001',
     rating: 4.4,
@@ -517,6 +531,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
     images: ['https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=800'],
     amenities: ['Warranty provided', 'Installation support', 'Cash on delivery'],
     category: 'Electronics',
+    delivery_eta_minutes: 1440,
+    template: 'retail_store',
     address: 'Gurugram',
     phone: '9999900001',
     rating: 4.7,
@@ -583,6 +599,9 @@ const MARKETPLACES: MarketplaceSeed[] = [
     images: ['https://images.unsplash.com/photo-1509440159596-0249088772ff?w=800'],
     amenities: ['Same-day delivery', 'Cash on delivery'],
     category: 'Food',
+    delivery_eta_minutes: 60,
+    template: 'manufacturer_store',
+    business_model: 'manufacturer',
     address: 'Indirapuram',
     phone: '9123456789',
     rating: 4.8,
@@ -662,6 +681,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
     images: ['https://images.unsplash.com/photo-1513694203232-719a280e022f?w=800'],
     amenities: ['Wholesaler discount', 'Bulk vending only', 'Paid delivery'],
     category: 'Home',
+    delivery_eta_minutes: 2880,
+    template: 'retail_store',
     address: 'Connaught Place',
     phone: '9000011111',
     rating: 4.3,
@@ -719,6 +740,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
     images: ['https://images.unsplash.com/photo-1517836357463-d25dfeac3438?w=800'],
     amenities: ['Free delivery', 'Cash on delivery'],
     category: 'Health',
+    delivery_eta_minutes: 720,
+    template: 'retail_store',
     address: 'Sector 62, Noida',
     phone: '9876000000',
     rating: 4.5,
@@ -778,6 +801,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
     ],
     amenities: ['Free delivery', 'Easy returns', 'Cash on delivery'],
     category: 'Beauty',
+    delivery_eta_minutes: 1440,
+    template: 'retail_store',
     address: 'Karol Bagh, Delhi',
     phone: '9811100001',
     rating: 4.5,
@@ -838,6 +863,10 @@ const MARKETPLACES: MarketplaceSeed[] = [
     ],
     amenities: ['Same-day delivery', 'Cash on delivery', 'Wholesaler discount'],
     category: 'Stationery',
+    delivery_eta_minutes: 2880,
+    template: 'wholesaler_store',
+    business_model: 'wholesaler',
+    transaction_model: 'bulk',
     address: 'Nehru Place, Delhi',
     phone: '9811100002',
     rating: 4.3,
@@ -886,6 +915,7 @@ const MARKETPLACES: MarketplaceSeed[] = [
     ],
     amenities: ['Cash on delivery', 'Same-day delivery'],
     category: 'Services',
+    business_model: 'trader',
     address: 'Sector 18, Noida',
     phone: '9811100003',
     rating: 4.6,
@@ -1050,6 +1080,15 @@ async function seed(): Promise<void> {
       video_orientations: seedMarketplace.video_orientations ?? [],
       amenities: seedMarketplace.amenities,
       category: seedMarketplace.category,
+      template: seedMarketplace.template ?? null,
+      ownership: seedMarketplace.ownership ?? 'company',
+      operation: seedMarketplace.operation ?? 'self_operated',
+      seller_model: seedMarketplace.seller_model ?? 'single_vendor',
+      business_model: seedMarketplace.business_model ?? 'retailer',
+      customer_segment: seedMarketplace.customer_segment ?? 'b2c',
+      transaction_model: seedMarketplace.transaction_model ?? 'direct',
+      sales_channel: seedMarketplace.sales_channel ?? 'online',
+      delivery_eta_minutes: seedMarketplace.delivery_eta_minutes ?? null,
       address: seedMarketplace.address,
       phone: seedMarketplace.phone,
       timings: seedMarketplace.timings,
@@ -1605,6 +1644,48 @@ async function seed(): Promise<void> {
     }
   } else {
     console.warn('Skipping section slot seed: Prisma client has no SectionSlot model. Run prisma generate after migration.');
+  }
+
+  // Seed feature-permission matrix defaults: enabled rows per template,
+  // derived from each template preset's dimensions (admin-editable afterwards).
+  const featurePermissionModel = (prisma as any).featurePermission;
+  if (featurePermissionModel?.upsert) {
+    const templatePresets: Record<string, { ownership: string; seller_model: string; business_model: string; customer_segment: string; transaction_model: string }> = {
+      brand_store: { ownership: 'brand', seller_model: 'single_vendor', business_model: 'brand', customer_segment: 'b2b2c', transaction_model: 'direct' },
+      individual_store: { ownership: 'individual', seller_model: 'single_vendor', business_model: 'retailer', customer_segment: 'b2c', transaction_model: 'direct' },
+      retail_store: { ownership: 'company', seller_model: 'single_vendor', business_model: 'retailer', customer_segment: 'b2c', transaction_model: 'direct' },
+      manufacturer_store: { ownership: 'company', seller_model: 'single_vendor', business_model: 'manufacturer', customer_segment: 'b2b', transaction_model: 'bulk' },
+      b2b_store: { ownership: 'company', seller_model: 'single_vendor', business_model: 'manufacturer', customer_segment: 'b2b', transaction_model: 'bulk' },
+      b2c_store: { ownership: 'company', seller_model: 'single_vendor', business_model: 'brand', customer_segment: 'b2c', transaction_model: 'direct' },
+      wholesaler_store: { ownership: 'company', seller_model: 'single_vendor', business_model: 'wholesaler', customer_segment: 'b2b', transaction_model: 'bulk' },
+      distributor_store: { ownership: 'company', seller_model: 'single_vendor', business_model: 'distributor', customer_segment: 'b2b', transaction_model: 'bulk' },
+      multi_vendor_marketplace: { ownership: 'company', seller_model: 'multi_vendor', business_model: 'trader', customer_segment: 'b2b2c', transaction_model: 'direct' },
+      b2b_trading_marketplace: { ownership: 'company', seller_model: 'multi_vendor', business_model: 'trader', customer_segment: 'b2b', transaction_model: 'rfq' },
+    };
+    for (const [templateKey, preset] of Object.entries(templatePresets)) {
+      const b2c = preset.customer_segment === 'b2c' || preset.customer_segment === 'b2b2c';
+      const flags: Record<string, boolean> = {
+        bulkPricing: ['wholesaler', 'distributor', 'manufacturer'].includes(preset.business_model) || preset.transaction_model === 'bulk' || preset.transaction_model === 'rfq',
+        rfq: preset.transaction_model === 'rfq' || templateKey === 'b2b_trading_marketplace',
+        commissions: preset.seller_model === 'multi_vendor',
+        promotions: b2c,
+        returns: b2c,
+        creditLimits: preset.business_model === 'wholesaler' || preset.business_model === 'distributor',
+        campaigns: preset.ownership === 'brand' || preset.business_model === 'brand',
+        authorizedSellers: preset.ownership === 'brand',
+        production: preset.business_model === 'manufacturer',
+        dealerNetwork: preset.business_model === 'distributor' || preset.business_model === 'wholesaler',
+        vendorOnboarding: preset.seller_model === 'multi_vendor',
+      };
+      for (const [featureKey, enabled] of Object.entries(flags)) {
+        if (!enabled) continue;
+        await featurePermissionModel.upsert({
+          where: { template_key_feature_key: { template_key: templateKey, feature_key: featureKey } },
+          update: { enabled: true },
+          create: { template_key: templateKey, feature_key: featureKey, enabled: true },
+        });
+      }
+    }
   }
 
   // Merged order-number format for the demo orders (mirrors

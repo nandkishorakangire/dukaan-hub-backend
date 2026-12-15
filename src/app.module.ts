@@ -26,6 +26,7 @@ import { MarketplacesModule } from './marketplaces/marketplaces.module';
 import { CategoriesModule } from './categories/categories.module';
 import { SectionSlotsModule } from './section-slots/section-slots.module';
 import { ServiceBookingsModule } from './service-bookings/service-bookings.module';
+import { FeaturePermissionsModule } from './feature-permissions/feature-permissions.module';
 import { ClientPolicyModule } from './client-policy/client-policy.module';
 import { AppReleasesModule } from './app-releases/app-releases.module';
 import { ChatModule } from './chat/chat.module';
@@ -163,6 +164,7 @@ function resolveNodeEnv(): string | undefined {
     CategoriesModule,
     SectionSlotsModule,
     ServiceBookingsModule,
+    FeaturePermissionsModule,
     ClientPolicyModule,
     AppReleasesModule,
     ProductsModule,

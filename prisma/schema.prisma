@@ -251,6 +251,18 @@ model Marketplace {
   video_orientations        String[] @default([])
   amenities                 String[] @default([])
   category                  String?
+  /// Business-facing marketplace template (brand_store, retail_store, ...); see docs/MARKETPLACE_CLASSIFICATION.md.
+  template                  String?
+  /// Classification dimensions (independent of template; preset by template at creation).
+  ownership                 String   @default("company")
+  operation                 String   @default("self_operated")
+  seller_model              String   @default("single_vendor")
+  business_model            String   @default("retailer")
+  customer_segment          String   @default("b2c")
+  transaction_model         String   @default("direct")
+  sales_channel             String   @default("online")
+  /// Seller-set typical delivery time in minutes (storefront default).
+  delivery_eta_minutes      Int?
   address                   String?
   latitude                  Float?
   longitude                 Float?
@@ -734,6 +746,20 @@ model Ad {
   @@index([marketplace_id])
   @@index([category, placement])
   @@map("ads")
+}
+
+/// Admin-editable feature flags per marketplace template (permission matrix).
+model FeaturePermission {
+  id          String   @id @default(uuid()) @db.Uuid
+  template_key String
+  feature_key  String
+  enabled      Boolean  @default(true)
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+
+  @@unique([template_key, feature_key])
+  @@index([template_key])
+  @@map("feature_permissions")
 }
 
 /// Admin-configurable section slot visibility/content mapping.

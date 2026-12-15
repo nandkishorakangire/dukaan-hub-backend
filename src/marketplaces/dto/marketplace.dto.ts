@@ -4,6 +4,7 @@ import {
   IsBoolean,
   IsEmail,
   IsIn,
+  IsInt,
   IsNumber,
   IsOptional,
   IsString,
@@ -112,6 +113,56 @@ export class CreateMarketplaceDto {
   @IsString()
   @MaxLength(80)
   category?: string;
+
+  @IsOptional()
+  @IsIn([
+    'brand_store',
+    'individual_store',
+    'retail_store',
+    'manufacturer_store',
+    'b2b_store',
+    'b2c_store',
+    'wholesaler_store',
+    'distributor_store',
+    'multi_vendor_marketplace',
+    'b2b_trading_marketplace',
+  ])
+  template?: string;
+
+  @IsOptional()
+  @IsIn(['brand', 'individual', 'company', 'cooperative'])
+  ownership?: string;
+
+  @IsOptional()
+  @IsIn(['self_operated', 'platform_operated', 'managed'])
+  operation?: string;
+
+  @IsOptional()
+  @IsIn(['single_vendor', 'multi_vendor'])
+  seller_model?: string;
+
+  @IsOptional()
+  @IsIn(['manufacturer', 'brand', 'retailer', 'wholesaler', 'distributor', 'trader'])
+  business_model?: string;
+
+  @IsOptional()
+  @IsIn(['b2b', 'b2c', 'c2c', 'b2b2c'])
+  customer_segment?: string;
+
+  @IsOptional()
+  @IsIn(['direct', 'bulk', 'rfq', 'auction', 'subscription'])
+  transaction_model?: string;
+
+  @IsOptional()
+  @IsIn(['online', 'offline', 'omnichannel'])
+  sales_channel?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(5)
+  @Max(10080)
+  delivery_eta_minutes?: number;
 
   @IsOptional()
   @IsString()
