@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2880 780" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Fresh grocery deals of the week banner">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#DFF2FE"/>
+      <stop offset="55%" stop-color="#EEF8FE"/>
+      <stop offset="100%" stop-color="#F7FCFF"/>
+    </linearGradient>
+    <radialGradient id="orange" cx="35%" cy="30%" r="80%">
+      <stop offset="0%" stop-color="#FDBA74"/>
+      <stop offset="70%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </radialGradient>
+    <radialGradient id="lemon" cx="35%" cy="30%" r="85%">
+      <stop offset="0%" stop-color="#FEF08A"/>
+      <stop offset="100%" stop-color="#EAB308"/>
+    </radialGradient>
+    <linearGradient id="leaf" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4ADE80"/>
+      <stop offset="100%" stop-color="#15803D"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="2880" height="780" fill="url(#bg)"/>
+  <circle cx="180" cy="70" r="260" fill="#BAE6FD" opacity="0.55"/>
+  <circle cx="2720" cy="60" r="280" fill="#BAE6FD" opacity="0.5"/>
+  <circle cx="1440" cy="820" rx="900" ry="260" fill="#E0F2FE" opacity="0.7"/>
+
+  <!-- Left produce cluster -->
+  <g>
+    <ellipse cx="150" cy="600" rx="150" ry="95" fill="url(#leaf)" transform="rotate(-18 150 600)"/>
+    <ellipse cx="300" cy="660" rx="170" ry="105" fill="url(#leaf)" transform="rotate(14 300 660)"/>
+    <circle cx="210" cy="480" r="86" fill="url(#orange)"/>
+    <circle cx="360" cy="540" r="100" fill="url(#orange)"/>
+    <ellipse cx="185" cy="440" rx="42" ry="24" fill="#FFFFFF" opacity="0.35"/>
+    <ellipse cx="330" cy="495" rx="48" ry="27" fill="#FFFFFF" opacity="0.35"/>
+    <path d="M210 396 q10 -34 44 -40 q-6 36 -44 40" fill="#16A34A"/>
+    <ellipse cx="120" cy="390" rx="95" ry="58" fill="url(#lemon)" transform="rotate(-24 120 390)"/>
+    <ellipse cx="300" cy="350" rx="110" ry="66" fill="url(#lemon)" transform="rotate(18 300 350)"/>
+    <path d="M90 250 q70 -30 96 26 q18 40 -16 74 q-44 44 -96 22 q-52 -22 -44 -72 q6 -36 60 -50" fill="#EF4444"/>
+    <path d="M120 252 q30 -38 78 -30 q-22 30 -78 30" fill="#22C55E"/>
+    <ellipse cx="420" cy="470" rx="120" ry="74" fill="url(#leaf)" transform="rotate(-10 420 470)"/>
+  </g>
+
+  <!-- Right produce cluster -->
+  <g>
+    <ellipse cx="2730" cy="600" rx="150" ry="95" fill="url(#leaf)" transform="rotate(18 2730 600)"/>
+    <ellipse cx="2580" cy="660" rx="170" ry="105" fill="url(#leaf)" transform="rotate(-14 2580 660)"/>
+    <circle cx="2670" cy="480" r="86" fill="url(#orange)"/>
+    <circle cx="2520" cy="540" r="100" fill="url(#orange)"/>
+    <ellipse cx="2645" cy="440" rx="42" ry="24" fill="#FFFFFF" opacity="0.35"/>
+    <ellipse cx="2550" cy="495" rx="48" ry="27" fill="#FFFFFF" opacity="0.35"/>
+    <path d="M2670 396 q-10 -34 -44 -40 q6 36 44 40" fill="#16A34A"/>
+    <ellipse cx="2760" cy="390" rx="95" ry="58" fill="url(#lemon)" transform="rotate(24 2760 390)"/>
+    <ellipse cx="2580" cy="350" rx="110" ry="66" fill="url(#lemon)" transform="rotate(-18 2580 350)"/>
+    <path d="M2790 250 q-70 -30 -96 26 q-18 40 16 74 q44 44 96 22 q52 -22 44 -72 q-6 -36 -60 -50" fill="#EF4444"/>
+    <path d="M2760 252 q-30 -38 -78 -30 q22 30 78 30" fill="#22C55E"/>
+    <ellipse cx="2460" cy="470" rx="120" ry="74" fill="url(#leaf)" transform="rotate(10 2460 470)"/>
+  </g>
+
+  <!-- Sparkles -->
+  <g fill="#FBBF24">
+    <path d="M560 120 L574 158 L612 172 L574 186 L560 224 L546 186 L508 172 L546 158 Z"/>
+    <path d="M2320 110 L2332 142 L2364 154 L2332 166 L2320 198 L2308 166 L2276 154 L2308 142 Z"/>
+    <path d="M700 300 L710 326 L736 336 L710 346 L700 372 L690 346 L664 336 L690 326 Z"/>
+    <path d="M2180 290 L2190 316 L2216 326 L2190 336 L2180 362 L2170 336 L2144 326 L2170 316 Z"/>
+    <path d="M420 180 L429 204 L453 213 L429 222 L420 246 L411 222 L387 213 L411 204 Z"/>
+    <path d="M2460 180 L2469 204 L2493 213 L2469 222 L2460 246 L2451 222 L2427 213 L2451 204 Z"/>
+  </g>
+
+  <!-- Discount badges -->
+  <g>
+    <circle cx="640" cy="420" r="72" fill="#2563EB"/>
+    <text x="640" y="448" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="84" font-weight="900" fill="#FFFFFF">%</text>
+    <circle cx="2240" cy="420" r="72" fill="#2563EB"/>
+    <text x="2240" y="448" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="84" font-weight="900" fill="#FFFFFF">%</text>
+    <g transform="rotate(-14 830 240)">
+      <rect x="740" y="190" width="180" height="100" rx="16" fill="#F97316"/>
+      <text x="830" y="262" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="72" font-weight="900" fill="#FFFFFF">%</text>
+    </g>
+    <g transform="rotate(12 2050 240)">
+      <rect x="1960" y="190" width="180" height="100" rx="16" fill="#F97316"/>
+      <text x="2050" y="262" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="72" font-weight="900" fill="#FFFFFF">%</text>
+    </g>
+  </g>
+
+  <!-- Headline (DigiHaat-style yellow bubble text with black outline) -->
+  <text x="1440" y="172" text-anchor="middle" font-family="Arial Black, Arial, Helvetica, sans-serif" font-size="168" font-weight="900" letter-spacing="2" fill="#FFD400" stroke="#111111" stroke-width="14" stroke-linejoin="round" paint-order="stroke">FRESH GROCERY DEALS</text>
+  <text x="1440" y="300" text-anchor="middle" font-family="Arial Black, Arial, Helvetica, sans-serif" font-size="128" font-weight="900" letter-spacing="4" fill="#FFD400" stroke="#111111" stroke-width="12" stroke-linejoin="round" paint-order="stroke">OF THE WEEK</text>
+</svg>
