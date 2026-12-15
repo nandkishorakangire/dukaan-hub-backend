@@ -693,6 +693,23 @@ model Ad {
   @@map("ads")
 }
 
+/// Admin-configurable section slot visibility/content mapping.
+model SectionSlot {
+  id         String   @id @default(uuid()) @db.Uuid
+  /// Category/section name (e.g. Grocery). Null = global/default.
+  category   String?
+  /// Slot key (e.g. top_banner, banner_overlay, promo_carousel, promo_cards).
+  slot       String
+  enabled    Boolean  @default(true)
+  sort_order Int      @default(0)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@unique([category, slot])
+  @@index([category, enabled, sort_order])
+  @@map("section_slots")
+}
+
 /// Pre-app full-screen gate ad (sponsor/placement or system intro/announcement).
 model PreAppAd {
   id              String   @id @default(uuid()) @db.Uuid

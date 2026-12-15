@@ -919,161 +919,6 @@ async function seed(): Promise<void> {
       show_sound_control: false,
       muted: true,
     },
-    // Section banners/promos (admin-configured per category section)
-    {
-      title: 'Grocery section banner',
-      media_urls: ['https://images.unsplash.com/photo-1542838132-92c53300491e?w=1400'],
-      media_type: 'image',
-      category: 'Grocery',
-      placement: 'section_banner',
-      sort_order: 10,
-      auto_play: true,
-      muted: true,
-      show_sound_control: false,
-    },
-    {
-      title: 'Grocery promo deals',
-      media_urls: ['https://images.unsplash.com/photo-1604719312566-8912e9227c6a?w=1200'],
-      media_type: 'image',
-      category: 'Grocery',
-      placement: 'section_promo',
-      sort_order: 11,
-      auto_play: true,
-      muted: true,
-      show_sound_control: false,
-    },
-    {
-      title: 'Grocery promo fresh picks',
-      media_urls: ['https://images.unsplash.com/photo-1610832958506-aa56368176cf?w=1200'],
-      media_type: 'image',
-      category: 'Grocery',
-      placement: 'section_promo',
-      sort_order: 12,
-      auto_play: true,
-      muted: true,
-      show_sound_control: false,
-    },
-    {
-      title: 'Electronics section banner',
-      media_urls: ['https://images.unsplash.com/photo-1498049794561-7780e7231661?w=1400'],
-      media_type: 'image',
-      category: 'Electronics',
-      placement: 'section_banner',
-      sort_order: 20,
-      auto_play: true,
-      muted: true,
-      show_sound_control: false,
-    },
-    {
-      title: 'Electronics promo gadgets',
-      media_urls: ['https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=1200'],
-      media_type: 'image',
-      category: 'Electronics',
-      placement: 'section_promo',
-      sort_order: 21,
-      auto_play: true,
-      muted: true,
-      show_sound_control: false,
-    },
-    {
-      title: 'Electronics promo accessories',
-      media_urls: ['https://images.unsplash.com/photo-1583394838336-acd977736f90?w=1200'],
-      media_type: 'image',
-      category: 'Electronics',
-      placement: 'section_promo',
-      sort_order: 22,
-      auto_play: true,
-      muted: true,
-      show_sound_control: false,
-    },
-    {
-      title: 'Fashion section banner',
-      media_urls: ['https://images.unsplash.com/photo-1445205170230-053b83016050?w=1400'],
-      media_type: 'image',
-      category: 'Fashion',
-      placement: 'section_banner',
-      sort_order: 30,
-      auto_play: true,
-      muted: true,
-      show_sound_control: false,
-    },
-    {
-      title: 'Fashion promo styles',
-      media_urls: ['https://images.unsplash.com/photo-1483985988355-763728e1935b?w=1200'],
-      media_type: 'image',
-      category: 'Fashion',
-      placement: 'section_promo',
-      sort_order: 31,
-      auto_play: true,
-      muted: true,
-      show_sound_control: false,
-    },
-    {
-      title: 'Food section banner',
-      media_urls: ['https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=1400'],
-      media_type: 'image',
-      category: 'Food',
-      placement: 'section_banner',
-      sort_order: 40,
-      auto_play: true,
-      muted: true,
-      show_sound_control: false,
-    },
-    {
-      title: 'Food promo treats',
-      media_urls: ['https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?w=1200'],
-      media_type: 'image',
-      category: 'Food',
-      placement: 'section_promo',
-      sort_order: 41,
-      auto_play: true,
-      muted: true,
-      show_sound_control: false,
-    },
-    {
-      title: 'Beauty section banner',
-      media_urls: ['https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?w=1400'],
-      media_type: 'image',
-      category: 'Beauty',
-      placement: 'section_banner',
-      sort_order: 50,
-      auto_play: true,
-      muted: true,
-      show_sound_control: false,
-    },
-    {
-      title: 'Beauty promo picks',
-      media_urls: ['https://images.unsplash.com/photo-1571781926291-c477ebfd024b?w=1200'],
-      media_type: 'image',
-      category: 'Beauty',
-      placement: 'section_promo',
-      sort_order: 51,
-      auto_play: true,
-      muted: true,
-      show_sound_control: false,
-    },
-    {
-      title: 'Health section banner',
-      media_urls: ['https://images.unsplash.com/photo-1505751172876-fa1923c5c528?w=1400'],
-      media_type: 'image',
-      category: 'Health',
-      placement: 'section_banner',
-      sort_order: 60,
-      auto_play: true,
-      muted: true,
-      show_sound_control: false,
-    },
-    {
-      title: 'Health promo wellness',
-      media_urls: ['https://images.unsplash.com/photo-1515377905703-c4788e51af15?w=1200'],
-      media_type: 'image',
-      category: 'Health',
-      placement: 'section_promo',
-      sort_order: 61,
-      auto_play: true,
-      muted: true,
-      show_sound_control: false,
-    },
   ];
 
   const now = new Date();
@@ -1122,7 +967,8 @@ async function seed(): Promise<void> {
     }
   }
 
-  // Ensure every root category has a visible section banner + promo cards.
+  // Ensure every root category has section visuals (configured per section).
+  // Includes the earlier explicit category images (preserved) + per-category defaults.
   const sectionBannerImages = [
     'https://images.unsplash.com/photo-1542838132-92c53300491e?w=1400',
     'https://images.unsplash.com/photo-1498049794561-7780e7231661?w=1400',
@@ -1136,24 +982,47 @@ async function seed(): Promise<void> {
     'https://images.unsplash.com/photo-1610832958506-aa56368176cf?w=1200',
     'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=1200',
     'https://images.unsplash.com/photo-1483985988355-763728e1935b?w=1200',
+    'https://images.unsplash.com/photo-1583394838336-acd977736f90?w=1200',
+    'https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?w=1200',
+    'https://images.unsplash.com/photo-1571781926291-c477ebfd024b?w=1200',
+    'https://images.unsplash.com/photo-1515377905703-c4788e51af15?w=1200',
   ];
-  const rootCategories = await prisma.category.findMany({ where: { parent_id: null }, select: { name: true } });
-  for (let i = 0; i < rootCategories.length; i++) {
-    const name = rootCategories[i].name;
-    const bannerTitle = `${name} section banner`;
-    const existingBanner = await prisma.ad.findFirst({ where: { title: bannerTitle, marketplace_id: null }, select: { id: true } });
-    const bannerData = {
+  const explicitSectionAds: any[] = [
+    { title: 'Grocery section banner', media_urls: ['https://images.unsplash.com/photo-1542838132-92c53300491e?w=1400'], category: 'Grocery', placement: 'section_banner', sort_order: 10 },
+    { title: 'Grocery promo deals', media_urls: ['https://images.unsplash.com/photo-1604719312566-8912e9227c6a?w=1200'], category: 'Grocery', placement: 'section_promo', sort_order: 11 },
+    { title: 'Grocery promo fresh picks', media_urls: ['https://images.unsplash.com/photo-1610832958506-aa56368176cf?w=1200'], category: 'Grocery', placement: 'section_promo', sort_order: 12 },
+    { title: 'Electronics section banner', media_urls: ['https://images.unsplash.com/photo-1498049794561-7780e7231661?w=1400'], category: 'Electronics', placement: 'section_banner', sort_order: 20 },
+    { title: 'Electronics promo gadgets', media_urls: ['https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=1200'], category: 'Electronics', placement: 'section_promo', sort_order: 21 },
+    { title: 'Electronics promo accessories', media_urls: ['https://images.unsplash.com/photo-1583394838336-acd977736f90?w=1200'], category: 'Electronics', placement: 'section_promo', sort_order: 22 },
+    { title: 'Fashion section banner', media_urls: ['https://images.unsplash.com/photo-1445205170230-053b83016050?w=1400'], category: 'Fashion', placement: 'section_banner', sort_order: 30 },
+    { title: 'Fashion promo styles', media_urls: ['https://images.unsplash.com/photo-1483985988355-763728e1935b?w=1200'], category: 'Fashion', placement: 'section_promo', sort_order: 31 },
+    { title: 'Fashion promo trends', media_urls: ['https://images.unsplash.com/photo-1529139574466-a303027c1d8b?w=1200'], category: 'Fashion', placement: 'section_promo', sort_order: 32 },
+    { title: 'Fashion promo looks', media_urls: ['https://images.unsplash.com/photo-1490481651871-ab68de25d43d?w=1200'], category: 'Fashion', placement: 'section_promo', sort_order: 33 },
+    { title: 'Food section banner', media_urls: ['https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=1400'], category: 'Food', placement: 'section_banner', sort_order: 40 },
+    { title: 'Food promo treats', media_urls: ['https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?w=1200'], category: 'Food', placement: 'section_promo', sort_order: 41 },
+    { title: 'Food promo bites', media_urls: ['https://images.unsplash.com/photo-1473093295043-cdd812d0e601?w=1200'], category: 'Food', placement: 'section_promo', sort_order: 42 },
+    { title: 'Food promo cravings', media_urls: ['https://images.unsplash.com/photo-1521305916504-4a1121188589?w=1200'], category: 'Food', placement: 'section_promo', sort_order: 43 },
+    { title: 'Beauty section banner', media_urls: ['https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?w=1400'], category: 'Beauty', placement: 'section_banner', sort_order: 50 },
+    { title: 'Beauty promo picks', media_urls: ['https://images.unsplash.com/photo-1571781926291-c477ebfd024b?w=1200'], category: 'Beauty', placement: 'section_promo', sort_order: 51 },
+    { title: 'Health section banner', media_urls: ['https://images.unsplash.com/photo-1505751172876-fa1923c5c528?w=1400'], category: 'Health', placement: 'section_banner', sort_order: 60 },
+    { title: 'Health promo wellness', media_urls: ['https://images.unsplash.com/photo-1515377905703-c4788e51af15?w=1200'], category: 'Health', placement: 'section_promo', sort_order: 61 },
+    { title: 'Health promo care', media_urls: ['https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=1200'], category: 'Health', placement: 'section_promo', sort_order: 62 },
+    { title: 'Health promo essentials', media_urls: ['https://images.unsplash.com/photo-1631549916768-4119b2e5f926?w=1200'], category: 'Health', placement: 'section_promo', sort_order: 63 },
+  ];
+  for (const ad of explicitSectionAds) {
+    const existing = await prisma.ad.findFirst({ where: { title: ad.title, marketplace_id: null }, select: { id: true } });
+    const data = {
       marketplace_id: null,
-      title: bannerTitle,
-      media_urls: [sectionBannerImages[i % sectionBannerImages.length]],
+      title: ad.title,
+      media_urls: ad.media_urls,
       media_type: AdMediaType.image,
       poster_url: null,
       thumbnail_urls: [],
       video_orientation: null,
       link_url: null,
-      category: name,
-      placement: 'section_banner',
-      sort_order: 100 + i,
+      category: ad.category,
+      placement: ad.placement,
+      sort_order: ad.sort_order,
       duration_ms: null,
       pausable: true,
       auto_play: true,
@@ -1163,11 +1032,50 @@ async function seed(): Promise<void> {
       ends_at: inThirtyDays,
       is_active: true,
     };
-    if (!existingBanner) await prisma.ad.create({ data: bannerData });
-    else await prisma.ad.update({ where: { id: existingBanner.id }, data: bannerData });
+    if (!existing) await prisma.ad.create({ data });
+    else await prisma.ad.update({ where: { id: existing.id }, data });
+  }
 
-    for (let p = 0; p < 3; p++) {
-      const promoTitle = `${name} promo card ${p + 1}`;
+  const noPromoCards = new Set(['electronics', 'food', 'beauty', 'services']);
+  const noSecondBannerCarousel = new Set(['home', 'stationary', 'stationery']);
+  const rootCategories = await prisma.category.findMany({ where: { parent_id: null }, select: { name: true } });
+  for (let i = 0; i < rootCategories.length; i++) {
+    const name = rootCategories[i].name;
+    const key = name.toLowerCase().trim();
+
+    const bannerTitles = [`${name} section banner`, `${name} section banner 2`];
+    for (let b = 0; b < bannerTitles.length; b++) {
+      const bannerTitle = bannerTitles[b];
+      const existingBanner = await prisma.ad.findFirst({ where: { title: bannerTitle, marketplace_id: null }, select: { id: true } });
+      const bannerData = {
+        marketplace_id: null,
+        title: bannerTitle,
+        media_urls: [sectionBannerImages[(i + b) % sectionBannerImages.length]],
+        media_type: AdMediaType.image,
+        poster_url: null,
+        thumbnail_urls: [],
+        video_orientation: null,
+        link_url: null,
+        category: name,
+        placement: 'section_banner',
+        sort_order: 100 + i * 2 + b,
+        duration_ms: null,
+        pausable: true,
+        auto_play: true,
+        show_sound_control: false,
+        muted: true,
+        starts_at: now,
+        ends_at: inThirtyDays,
+        is_active: true,
+      };
+      if (!existingBanner) await prisma.ad.create({ data: bannerData });
+      else await prisma.ad.update({ where: { id: existingBanner.id }, data: bannerData });
+    }
+
+    // 2nd banner carousel (section_promo) - keep multiple images/cards
+    const promoCount = 4;
+    for (let p = 0; p < promoCount; p++) {
+      const promoTitle = `${name} promo carousel ${p + 1}`;
       const existingPromo = await prisma.ad.findFirst({ where: { title: promoTitle, marketplace_id: null }, select: { id: true } });
       const promoData = {
         marketplace_id: null,
@@ -1188,11 +1096,65 @@ async function seed(): Promise<void> {
         muted: true,
         starts_at: now,
         ends_at: inThirtyDays,
-        is_active: true,
+        is_active: !noSecondBannerCarousel.has(key),
       };
       if (!existingPromo) await prisma.ad.create({ data: promoData });
       else await prisma.ad.update({ where: { id: existingPromo.id }, data: promoData });
     }
+
+    // Promo cards row (promo_cards) - keep multiple images/cards
+    const cardCount = 4;
+    for (let p = 0; p < cardCount; p++) {
+      const cardTitle = `${name} promo card ${p + 1}`;
+      const existingCard = await prisma.ad.findFirst({ where: { title: cardTitle, marketplace_id: null }, select: { id: true } });
+      const cardData = {
+        marketplace_id: null,
+        title: cardTitle,
+        media_urls: [sectionPromoImages[(i + p + 2) % sectionPromoImages.length]],
+        media_type: AdMediaType.image,
+        poster_url: null,
+        thumbnail_urls: [],
+        video_orientation: null,
+        link_url: null,
+        category: name,
+        placement: 'promo_cards',
+        sort_order: 160 + i * 10 + p,
+        duration_ms: null,
+        pausable: true,
+        auto_play: true,
+        show_sound_control: false,
+        muted: true,
+        starts_at: now,
+        ends_at: inThirtyDays,
+        is_active: !noPromoCards.has(key),
+      };
+      if (!existingCard) await prisma.ad.create({ data: cardData });
+      else await prisma.ad.update({ where: { id: existingCard.id }, data: cardData });
+    }
+  }
+
+  // Seed section slot config (admin-configurable).
+  const sectionSlotModel = (prisma as any).sectionSlot;
+  if (sectionSlotModel?.upsert) {
+    for (const cat of rootCategories) {
+      const name = cat.name;
+      const key = name.toLowerCase().trim();
+      const slots = [
+        { slot: 'top_banner', enabled: true, sort_order: 1 },
+        { slot: 'banner_overlay', enabled: true, sort_order: 2 },
+        { slot: 'promo_carousel', enabled: !noSecondBannerCarousel.has(key), sort_order: 3 },
+        { slot: 'promo_cards', enabled: !noPromoCards.has(key), sort_order: 4 },
+      ];
+      for (const s of slots) {
+        await sectionSlotModel.upsert({
+          where: { category_slot: { category: name, slot: s.slot } },
+          update: { enabled: s.enabled, sort_order: s.sort_order },
+          create: { category: name, slot: s.slot, enabled: s.enabled, sort_order: s.sort_order },
+        });
+      }
+    }
+  } else {
+    console.warn('Skipping section slot seed: Prisma client has no SectionSlot model. Run prisma generate after migration.');
   }
 
   const buyerId = users.get('buyer@dukaanhub.local');
@@ -1313,5 +1275,7 @@ seed()
     await prisma.$disconnect();
     await pool.end().catch(() => undefined);
   });
+
+
 
 

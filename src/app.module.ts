@@ -24,6 +24,7 @@ import { AppController } from './app.controller';
 import { AuthModule } from './auth/auth.module';
 import { MarketplacesModule } from './marketplaces/marketplaces.module';
 import { CategoriesModule } from './categories/categories.module';
+import { SectionSlotsModule } from './section-slots/section-slots.module';
 import { ClientPolicyModule } from './client-policy/client-policy.module';
 import { AppReleasesModule } from './app-releases/app-releases.module';
 import { ChatModule } from './chat/chat.module';
@@ -153,6 +154,7 @@ function resolveNodeEnv(): string | undefined {
     AddressesModule,
     MarketplacesModule,
     CategoriesModule,
+    SectionSlotsModule,
     ClientPolicyModule,
     AppReleasesModule,
     ProductsModule,
