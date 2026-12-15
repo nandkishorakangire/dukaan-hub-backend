@@ -204,8 +204,9 @@ export class PaymentsService {
       });
     });
 
-    this.orders.broadcastOrder(updated, `Payment confirmed for ${updated.order_number}`);
-    return updated;
+    const refreshed = await this.orders.refreshOrderNumber(updated.id);
+    this.orders.broadcastOrder(refreshed, `Payment confirmed for ${refreshed.order_number}`);
+    return refreshed;
   }
 
   async list(orderId: string, user: AuthenticatedUser) {
@@ -440,7 +441,10 @@ export class PaymentsService {
         data: { payment_status: PaymentStatus.paid, payment_reference: payment.reference, status: 'confirmed' },
         include: orderInclude,
       });
-      if (order.status === 'confirmed') this.orders.broadcastOrder(order, `Payment confirmed for ${order.order_number}`);
+      const refreshed = await this.orders.refreshOrderNumber(order.id);
+      if (refreshed.status === 'confirmed') {
+        this.orders.broadcastOrder(refreshed, `Payment confirmed for ${refreshed.order_number}`);
+      }
     } else {
       await this.db.updateOne('order', { where: { id: payment.order_id }, data: { payment_status: status } }).catch(() => undefined);
     }

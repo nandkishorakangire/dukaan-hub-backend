@@ -7,7 +7,6 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DeliverySpeed, OrderStatus, PaymentMode, PaymentStatus, Prisma, RefundStatus } from '@prisma/client';
-import { randomBytes } from 'node:crypto';
 import { paginate, PaginatedResult } from '../common/dto/pagination.dto';
 import { AuthenticatedUser, isAdmin } from '../common/types/authenticated-user';
 import { MarketplacesService } from '../marketplaces/marketplaces.service';
@@ -148,9 +147,26 @@ export class OrdersService {
         }
       }
 
+      const createdAt = new Date();
+      const sequence =
+        (await tx.order.count({
+          where: { marketplace_id: marketplace.id, created_at: this.yearRange(createdAt) },
+        })) + 1;
       return tx.order.create({
         data: {
-          order_number: this.generateOrderNumber(),
+          order_number: this.buildOrderNumber(
+            {
+              status: 'pending',
+              payment_status: 'pending',
+              payment_mode: dto.payment_mode,
+              provider: null,
+              delivery_speed: dto.delivery_speed ?? DeliverySpeed.standard,
+              delivery_address: dto.delivery_address,
+              marketplaceName: marketplace.name,
+              createdAt,
+            },
+            sequence,
+          ),
           buyer_id: buyer.id,
           marketplace_id: marketplace.id,
           subtotal: totals.subtotal,
@@ -268,11 +284,15 @@ export class OrdersService {
 
     const data: Prisma.OrderUpdateInput = { status };
 
-    const updated = await this.db.updateOne('order', {
+    let updated = await this.db.updateOne('order', {
       where: { id },
       data,
       include: orderInclude,
     });
+
+    if (status === OrderStatus.delivered) {
+      updated = await this.refreshOrderNumber(id);
+    }
 
     this.emitOrderChanged(updated, `Order ${updated.order_number} is now ${status}`);
     return updated;
@@ -529,8 +549,129 @@ export class OrdersService {
     }
   }
 
-  private generateOrderNumber(): string {
-    const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    return `DH-${date}-${randomBytes(3).toString('hex').toUpperCase()}`;
+  /**
+   * Merged human order number, e.g. DHSPUSKS-20261213-A1B2C3-1:
+   * [status][location][delivery][payment status][method][seller tag]
+   * -YYYYMMDD-<6 hex derived from the date>-<per-seller yearly sequence>.
+   * Letters: status N/C/R/S/D/X, location H/O/T, delivery S/F,
+   * payment P/U/F/R, method C/U/Q/D/L/N/W/I. Seller tag is the marketplace
+   * name initials (Sharma Kirana Store -> SKS). The number is regenerated
+   * when the order becomes delivered or paid (see refreshOrderNumber), so
+   * the status/payment letters always reflect the current state; the date,
+   * hex and sequence segments never change.
+   */
+  private buildOrderNumber(
+    fields: {
+      status: string;
+      payment_status: string;
+      payment_mode: string;
+      provider?: string | null;
+      delivery_speed?: string | null;
+      delivery_address?: any;
+      marketplaceName: string;
+      createdAt: Date;
+    },
+    sequence: number,
+  ): string {
+    const statusMap: Record<string, string> = {
+      pending: 'N',
+      confirmed: 'C',
+      processing: 'R',
+      shipped: 'S',
+      delivered: 'D',
+      cancelled: 'X',
+    };
+    const payMap: Record<string, string> = {
+      paid: 'P',
+      pending: 'U',
+      failed: 'F',
+      refunded: 'R',
+      partially_refunded: 'R',
+    };
+    const methodMap: Record<string, string> = {
+      card: 'C',
+      upi: 'U',
+      vendor_qr: 'Q',
+      cod: 'D',
+      pay_later: 'L',
+      netbanking: 'N',
+      wallet: 'W',
+      razorpay: 'I',
+      mock: 'I',
+    };
+    const method =
+      (fields.provider ? methodMap[fields.provider] : undefined) ??
+      (fields.payment_mode === 'external' ? 'Q' : 'I');
+    const label =
+      fields.delivery_address && typeof fields.delivery_address === 'object'
+        ? String((fields.delivery_address as any).label ?? '')
+        : '';
+    const location = label === 'Office' ? 'O' : label === 'Other' ? 'T' : 'H';
+    const delivery = fields.delivery_speed === 'fast' ? 'F' : 'S';
+    const tag =
+      fields.marketplaceName
+        .trim()
+        .split(/\s+/)
+        .map((w) => w[0])
+        .join('')
+        .toUpperCase() || 'S';
+
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const datePart = `${fields.createdAt.getFullYear()}${pad(fields.createdAt.getMonth() + 1)}${pad(fields.createdAt.getDate())}`;
+    let hash = 5381;
+    for (const ch of datePart) hash = ((hash << 5) + hash + ch.charCodeAt(0)) >>> 0;
+    const hex6 = hash.toString(16).toUpperCase().padStart(8, '0').slice(-6);
+
+    const statusLetter = statusMap[fields.status] ?? 'N';
+    const payLetter = payMap[fields.payment_status] ?? 'U';
+    return `${statusLetter}${location}${delivery}${payLetter}${method}${tag}-${datePart}-${hex6}-${sequence}`;
+  }
+
+  private yearRange(date: Date) {
+    return {
+      gte: new Date(date.getFullYear(), 0, 1),
+      lt: new Date(date.getFullYear() + 1, 0, 1),
+    };
+  }
+
+  /** Recompute the merged number from the order's current state (same date/sequence). */
+  async refreshOrderNumber(orderId: string): Promise<OrderWithRelations> {
+    const order = await this.findOrder(orderId);
+    const payments = await this.db.findMany('payment', {
+      where: { order_id: order.id },
+      orderBy: { created_at: 'desc' },
+    });
+    const provider =
+      payments.find((p: any) => p.status === 'paid')?.provider ?? payments[0]?.provider ?? null;
+    const createdAt = new Date(order.created_at);
+    const seq = await this.db.count('order', {
+      where: {
+        marketplace_id: order.marketplace_id,
+        created_at: { ...this.yearRange(createdAt), lte: createdAt },
+      },
+    });
+    const next = this.buildOrderNumber(
+      {
+        status: order.status,
+        payment_status: order.payment_status,
+        payment_mode: order.payment_mode,
+        provider,
+        delivery_speed: order.delivery_speed,
+        delivery_address: order.delivery_address,
+        marketplaceName: order.marketplace?.name ?? '',
+        createdAt,
+      },
+      Math.max(1, seq),
+    );
+    if (next === order.order_number) return order;
+    try {
+      return await this.db.updateOne('order', {
+        where: { id: order.id },
+        data: { order_number: next },
+        include: orderInclude,
+      });
+    } catch {
+      return order;
+    }
   }
 }
