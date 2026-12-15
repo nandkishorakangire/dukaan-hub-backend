@@ -70,6 +70,13 @@ export class CreateProductDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()
+  @Min(5)
+  @Max(10080)
+  delivery_eta_minutes?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
   @Min(0)
   stock_quantity?: number;
 

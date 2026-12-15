@@ -52,6 +52,7 @@ export class OrdersService {
         name: true,
         owner_id: true,
         accepts_internal_payments: true,
+        delivery_eta_minutes: true,
       },
     });
     if (!marketplace) throw new NotFoundException('Marketplace not found');
@@ -152,7 +153,14 @@ export class OrdersService {
         (await tx.order.count({
           where: { marketplace_id: marketplace.id, created_at: this.yearRange(createdAt) },
         })) + 1;
-      return tx.order.create({
+      const lineEtas = lines
+        .map((line) => byId.get(line.product_id)?.delivery_eta_minutes)
+        .filter((v: any) => typeof v === 'number');
+      const etaMinutes = lineEtas.length
+        ? Math.max(...lineEtas)
+        : (marketplace.delivery_eta_minutes ?? null);
+      const promisedByAt = etaMinutes ? new Date(createdAt.getTime() + etaMinutes * 60_000) : null;
+      const order = await tx.order.create({
         data: {
           order_number: this.buildOrderNumber(
             {
@@ -184,6 +192,7 @@ export class OrdersService {
           payment_mode: dto.payment_mode,
           payment_status: 'pending',
           status: 'pending',
+          promised_by_at: promisedByAt,
           notes: dto.notes,
           delivery_address: dto.delivery_address
             ? (dto.delivery_address as unknown as Prisma.InputJsonValue)
@@ -200,6 +209,18 @@ export class OrdersService {
         },
         include: orderInclude,
       });
+      await tx.orderStatusHistory.create({
+        data: {
+          order_id: order.id,
+          status: 'pending',
+          payment_status: 'pending',
+          actor_id: buyer.id,
+          actor_role: 'buyer',
+          actor_name: buyer.name ?? null,
+          note: 'Order placed',
+        },
+      });
+      return order;
     });
 
     this.realtime.emitOrderUpdate(order.id, order, [order.buyer_id, marketplace.owner_id]);
@@ -282,13 +303,26 @@ export class OrdersService {
       return this.cancelOrder(order, user, 'Order cancelled by seller');
     }
 
-    const data: Prisma.OrderUpdateInput = { status };
+    const data: Prisma.OrderUpdateInput = {
+      status,
+      ...(status === OrderStatus.delivered ? { delivered_at: new Date() } : {}),
+    };
 
     let updated = await this.db.updateOne('order', {
       where: { id },
       data,
       include: orderInclude,
     });
+
+    await this.recordHistory(
+      id,
+      user,
+      this.orderActorRole(order, user),
+      String(status),
+      order.payment_status,
+      `Order marked ${status}`,
+    );
+    updated = await this.findOrder(id).catch(() => updated);
 
     if (status === OrderStatus.delivered) {
       updated = await this.refreshOrderNumber(id);
@@ -336,11 +370,20 @@ export class OrdersService {
       throw new BadRequestException('This order was cancelled');
     }
 
-    const updated = await this.db.updateOne('order', {
+    let updated = await this.db.updateOne('order', {
       where: { id },
       data: { delivery_address: dto.delivery_address as unknown as Prisma.InputJsonValue },
       include: orderInclude,
     });
+    await this.recordHistory(
+      id,
+      user,
+      this.orderActorRole(order, user),
+      order.status,
+      order.payment_status,
+      'Delivery address updated',
+    );
+    updated = await this.findOrder(id).catch(() => updated);
     this.emitOrderChanged(
       updated,
       `Delivery address updated for ${updated.order_number}`,
@@ -411,7 +454,7 @@ export class OrdersService {
     const ownerPerms = (sellerPerms?.sellers?.[order.marketplace.owner_id]) ?? sellerPerms?.default ?? {};
     const autoMax = ownerPerms.max_amount != null ? Number(ownerPerms.max_amount) : autoMaxGlobal;
 
-    const { updated, autoRefunds } = await this.db.transaction(async (tx: any) => {
+    let { updated, autoRefunds } = await this.db.transaction(async (tx: any) => {
       for (const item of order.items) {
         if (!item.product_id) continue;
         await tx.product.update({
@@ -488,9 +531,24 @@ export class OrdersService {
         },
         include: orderInclude,
       });
+      try {
+        await tx.orderStatusHistory.create({
+          data: {
+            order_id: order.id,
+            status: 'cancelled',
+            payment_status: paymentStatus,
+            actor_id: actor.id,
+            actor_role:
+              actor.id === order.buyer_id ? 'buyer' : isAdmin(actor) ? 'admin' : 'seller',
+            actor_name: actor.name ?? null,
+            note: reason,
+          },
+        });
+      } catch {}
       return { updated, autoRefunds };
     });
 
+    updated = await this.findOrder(updated.id).catch(() => updated);
     for (const r of autoRefunds) {
       await this.audit.log({ actorId: actor.id, actorName: actor.name, actorType: 'system', source: 'order_cancel', action: 'refund.auto_create', entityType: 'refund', entityId: r.id, details: { order_id: updated.id, payment_id: r.payment_id, amount: r.amount, status: r.status } as any }).catch(() => undefined);
     }
@@ -507,6 +565,39 @@ export class OrdersService {
     return updated;
   }
 
+
+  /** Role label attributed to an actor for a given order (admin > buyer > seller). */
+  private orderActorRole(order: { buyer_id: string }, user: AuthenticatedUser): string {
+    if (isAdmin(user)) return 'admin';
+    return user.id === order.buyer_id ? 'buyer' : 'seller';
+  }
+
+  /**
+   * Appends an actor-attributed entry to the order's status-history trail.
+   * Best-effort: never fails the originating operation.
+   */
+  async recordHistory(
+    orderId: string,
+    actor: { id: string; name?: string | null } | null,
+    role: string,
+    status: string,
+    paymentStatus?: string | null,
+    note?: string | null,
+  ): Promise<void> {
+    try {
+      await this.db.create('orderStatusHistory', {
+        data: {
+          order_id: orderId,
+          status,
+          payment_status: paymentStatus ?? null,
+          actor_id: actor?.id ?? null,
+          actor_role: role,
+          actor_name: actor?.name ?? null,
+          note: note ?? null,
+        },
+      });
+    } catch {}
+  }
 
   private emitOrderChanged(order: OrderWithRelations, message: string): void {
     this.realtime.emitOrderUpdate(order.id, order, [order.buyer_id, order.marketplace.owner_id]);

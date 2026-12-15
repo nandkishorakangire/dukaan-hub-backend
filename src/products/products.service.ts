@@ -90,7 +90,7 @@ export class ProductsService {
         where,
         include: {
           ...productInclude,
-          marketplace: { select: { id: true, name: true, slug: true, logo_url: true } },
+          marketplace: { select: { id: true, name: true, slug: true, logo_url: true, delivery_eta_minutes: true } },
         },
         orderBy,
         skip: (query.page - 1) * query.limit,
@@ -137,7 +137,7 @@ export class ProductsService {
         where,
         include: {
           ...productInclude,
-          marketplace: { select: { id: true, name: true, slug: true, latitude: true, longitude: true } as any },
+          marketplace: { select: { id: true, name: true, slug: true, latitude: true, longitude: true, delivery_eta_minutes: true } as any },
         },
       } as any);
       const rows = (data as any[])
@@ -177,7 +177,7 @@ export class ProductsService {
       this.db.findMany('product', {
         where,
         include: hasCoords
-          ? ({ ...productInclude, marketplace: { select: { id: true, name: true, slug: true, latitude: true, longitude: true } as any } } as any)
+          ? ({ ...productInclude, marketplace: { select: { id: true, name: true, slug: true, latitude: true, longitude: true, delivery_eta_minutes: true } as any } } as any)
           : productInclude,
         orderBy,
         skip: (query.page - 1) * query.limit,
@@ -231,6 +231,7 @@ export class ProductsService {
         listing_type: dto.listing_type ?? 'product',
         duration_minutes:
           dto.listing_type === 'service' ? (dto.duration_minutes ?? null) : null,
+        delivery_eta_minutes: dto.delivery_eta_minutes ?? null,
         stock_quantity: dto.stock_quantity ?? 0,
         image_url: imageUrl,
         image_asset_id: dto.image_asset_id,
@@ -281,6 +282,9 @@ export class ProductsService {
           : dto.listing_type === 'product'
             ? { duration_minutes: null }
             : {}),
+        ...(dto.delivery_eta_minutes !== undefined
+          ? { delivery_eta_minutes: dto.delivery_eta_minutes }
+          : {}),
         ...(dto.stock_quantity !== undefined ? { stock_quantity: dto.stock_quantity } : {}),
         ...(imageUrl !== undefined ? { image_url: imageUrl } : {}),
         ...(dto.image_asset_id !== undefined ? { image_asset_id: dto.image_asset_id } : {}),

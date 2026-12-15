@@ -193,7 +193,7 @@ export class PaymentsService {
         data: paymentUpdate,
       });
 
-      return tx.order.update({
+      const updatedOrder = await tx.order.update({
         where: { id: order.id },
         data: {
           payment_status: PaymentStatus.paid,
@@ -202,6 +202,20 @@ export class PaymentsService {
         },
         include: orderInclude,
       });
+      try {
+        await tx.orderStatusHistory?.create({
+          data: {
+            order_id: order.id,
+            status: updatedOrder.status,
+            payment_status: PaymentStatus.paid,
+            actor_id: user.id,
+            actor_role: isAdmin(user) ? 'admin' : isSeller ? 'seller' : 'buyer',
+            actor_name: user.name ?? null,
+            note: `Payment confirmed (${payment.provider})`,
+          },
+        });
+      } catch {}
+      return updatedOrder;
     });
 
     const refreshed = await this.orders.refreshOrderNumber(updated.id);
@@ -425,7 +439,15 @@ export class PaymentsService {
     }
     if (nextStatus !== payment.status) {
       await this.db.updateOne('payment', { where: { id: paymentId }, data: { status: nextStatus } });
-      await this.db.updateOne('order', { where: { id: payment.order_id }, data: { payment_status: nextStatus } });
+      const updatedOrder = await this.db.updateOne('order', { where: { id: payment.order_id }, data: { payment_status: nextStatus } });
+      await this.orders.recordHistory?.(
+        payment.order_id,
+        null,
+        'system',
+        updatedOrder?.status ?? '',
+        String(nextStatus),
+        'Payment status synced after refund',
+      );
     }
   }
 
@@ -441,12 +463,32 @@ export class PaymentsService {
         data: { payment_status: PaymentStatus.paid, payment_reference: payment.reference, status: 'confirmed' },
         include: orderInclude,
       });
+      await this.orders.recordHistory?.(
+        order.id,
+        null,
+        'system',
+        order.status,
+        PaymentStatus.paid,
+        `Payment confirmed via ${event}`,
+      );
       const refreshed = await this.orders.refreshOrderNumber(order.id);
       if (refreshed.status === 'confirmed') {
         this.orders.broadcastOrder(refreshed, `Payment confirmed for ${refreshed.order_number}`);
       }
     } else {
-      await this.db.updateOne('order', { where: { id: payment.order_id }, data: { payment_status: status } }).catch(() => undefined);
+      const order = await this.db
+        .updateOne('order', { where: { id: payment.order_id }, data: { payment_status: status }, include: orderInclude })
+        .catch(() => null);
+      if (order) {
+        await this.orders.recordHistory?.(
+          order.id,
+          null,
+          'system',
+          order.status,
+          String(status),
+          `Payment ${status} via ${event}`,
+        );
+      }
     }
     return { received: true as const, payment: updatedPayment };
   }
@@ -519,7 +561,20 @@ export class PaymentsService {
       const succeeded = Number(succeededAgg._sum.amount ?? 0);
       const nextStatus = succeeded >= Number(payment.amount) - 0.0001 ? PaymentStatus.refunded : succeeded > 0 ? PaymentStatus.partially_refunded : payment.status;
       await tx.payment.update({ where: { id }, data: { status: nextStatus } });
-      await tx.order.update({ where: { id: payment.order_id }, data: { payment_status: nextStatus } });
+      const updatedOrder = await tx.order.update({ where: { id: payment.order_id }, data: { payment_status: nextStatus } });
+      try {
+        await tx.orderStatusHistory?.create({
+          data: {
+            order_id: payment.order_id,
+            status: updatedOrder.status,
+            payment_status: nextStatus,
+            actor_id: actorId,
+            actor_role: 'admin',
+            actor_name: null,
+            note: 'Refund recorded by admin',
+          },
+        });
+      } catch {}
       return { refund, payment_status: nextStatus };
     });
   }

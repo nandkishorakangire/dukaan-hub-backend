@@ -45,6 +45,7 @@ type ProductSeed = {
   mrp?: number;
   listing_type?: 'product' | 'service';
   duration_minutes?: number;
+  delivery_eta_minutes?: number;
   stock_quantity: number;
   image_url?: string;
   image_width?: number;
@@ -362,6 +363,7 @@ const MARKETPLACES: MarketplaceSeed[] = [
       {
         name: 'Basmati Rice 5kg',
         description: 'Long-grain aged basmati rice.',
+        delivery_eta_minutes: 90,
         price: 420,
         mrp: 520,
         stock_quantity: 50,
@@ -384,6 +386,7 @@ const MARKETPLACES: MarketplaceSeed[] = [
       },
       {
         name: 'Tea 500g',
+        delivery_eta_minutes: 30,
         price: 210,
         stock_quantity: 40,
         image_url: 'https://images.unsplash.com/photo-1564890369478-c89ca6d9cde9?w=400',
@@ -1155,6 +1158,10 @@ async function seed(): Promise<void> {
         mrp: seedProduct.mrp ?? null,
         listing_type: seedProduct.listing_type ?? 'product',
         duration_minutes: seedProduct.duration_minutes ?? null,
+        delivery_eta_minutes:
+          seedProduct.listing_type === 'service'
+            ? null
+            : (seedProduct.delivery_eta_minutes ?? null),
         stock_quantity: seedProduct.stock_quantity,
         image_url: seedProduct.image_url ?? null,
         image_width: seedProduct.image_width ?? null,
@@ -1798,6 +1805,29 @@ async function seed(): Promise<void> {
           },
         },
       });
+      bakeryOrderId = createdBakery.id;
+    }
+
+    // Delivery promise + history (FreshBake store ETA is 60 min).
+    if (bakeryOrderId) {
+      const promisedBakery = new Date(new Date(bakeryCreatedAt).getTime() + 60 * 60_000);
+      await prisma.order.update({
+        where: { id: bakeryOrderId },
+        data: { promised_by_at: promisedBakery },
+      });
+      const historyModel = (prisma as any).orderStatusHistory;
+      if (historyModel?.count && (await historyModel.count({ where: { order_id: bakeryOrderId } })) === 0) {
+        const ownerName =
+          (await prisma.user.findUnique({ where: { id: bakery.ownerId }, select: { name: true } }))?.name ?? null;
+        const base = new Date(bakeryCreatedAt).getTime();
+        const at = (mins: number) => new Date(base + mins * 60_000);
+        await historyModel.createMany({
+          data: [
+            { order_id: bakeryOrderId, status: 'pending', payment_status: 'pending', actor_id: buyerId, actor_role: 'buyer', actor_name: 'Demo Buyer', note: 'Order placed', created_at: at(0) },
+            { order_id: bakeryOrderId, status: 'confirmed', payment_status: 'pending', actor_id: bakery.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Order marked confirmed', created_at: at(20) },
+          ],
+        });
+      }
     }
   }
 
@@ -1872,6 +1902,34 @@ async function seed(): Promise<void> {
           },
         },
       });
+      kiranaOrderId = createdKirana.id;
+    }
+
+    // Delivery promise + actor-attributed history for the demo order
+    // (Basmati Rice listing ETA is 90 min; delivered 75 min after placing).
+    if (kiranaOrderId) {
+      const promisedKirana = new Date(new Date(kiranaCreatedAt).getTime() + 90 * 60_000);
+      const deliveredKirana = new Date(new Date(kiranaCreatedAt).getTime() + 75 * 60_000);
+      await prisma.order.update({
+        where: { id: kiranaOrderId },
+        data: { promised_by_at: promisedKirana, delivered_at: deliveredKirana },
+      });
+      const historyModel = (prisma as any).orderStatusHistory;
+      if (historyModel?.count && (await historyModel.count({ where: { order_id: kiranaOrderId } })) === 0) {
+        const ownerName =
+          (await prisma.user.findUnique({ where: { id: kirana.ownerId }, select: { name: true } }))?.name ?? null;
+        const base = new Date(kiranaCreatedAt).getTime();
+        const at = (mins: number) => new Date(base + mins * 60_000);
+        await historyModel.createMany({
+          data: [
+            { order_id: kiranaOrderId, status: 'pending', payment_status: 'pending', actor_id: buyerId, actor_role: 'buyer', actor_name: 'Demo Buyer', note: 'Order placed', created_at: at(0) },
+            { order_id: kiranaOrderId, status: 'confirmed', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Payment confirmed (mock)', created_at: at(4) },
+            { order_id: kiranaOrderId, status: 'processing', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Order marked processing', created_at: at(15) },
+            { order_id: kiranaOrderId, status: 'shipped', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Order marked shipped', created_at: at(40) },
+            { order_id: kiranaOrderId, status: 'delivered', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Order marked delivered', created_at: at(75) },
+          ],
+        });
+      }
     }
   }
 
