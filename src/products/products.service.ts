@@ -64,6 +64,7 @@ export class ProductsService {
     const where: Prisma.ProductWhereInput = {
       ...(query.marketplace_id ? { marketplace_id: query.marketplace_id } : {}),
       ...(query.category_id ? { category_id: query.category_id } : {}),
+      ...(query.listing_type ? { listing_type: query.listing_type } : {}),
       ...(query.active !== undefined ? { is_active: query.active } : {}),
       ...(query.search
         ? {
@@ -117,6 +118,7 @@ export class ProductsService {
     const where: Prisma.ProductWhereInput = {
       ...base,
       ...(query.category_id ? { category_id: query.category_id } : {}),
+      ...(query.listing_type ? { listing_type: query.listing_type } : {}),
       ...(query.search
         ? {
             OR: [
@@ -226,6 +228,9 @@ export class ProductsService {
         weight: dto.weight,
         discount_percent: dto.discount_percent ?? this.deriveDiscount(dto.price, dto.mrp),
         currency: dto.currency ?? 'INR',
+        listing_type: dto.listing_type ?? 'product',
+        duration_minutes:
+          dto.listing_type === 'service' ? (dto.duration_minutes ?? null) : null,
         stock_quantity: dto.stock_quantity ?? 0,
         image_url: imageUrl,
         image_asset_id: dto.image_asset_id,
@@ -270,6 +275,12 @@ export class ProductsService {
             ? { discount_percent: this.deriveDiscount(price, mrp) }
             : {}),
         ...(dto.currency !== undefined ? { currency: dto.currency } : {}),
+        ...(dto.listing_type !== undefined ? { listing_type: dto.listing_type } : {}),
+        ...(dto.duration_minutes !== undefined
+          ? { duration_minutes: dto.duration_minutes }
+          : dto.listing_type === 'product'
+            ? { duration_minutes: null }
+            : {}),
         ...(dto.stock_quantity !== undefined ? { stock_quantity: dto.stock_quantity } : {}),
         ...(imageUrl !== undefined ? { image_url: imageUrl } : {}),
         ...(dto.image_asset_id !== undefined ? { image_asset_id: dto.image_asset_id } : {}),

@@ -328,6 +328,10 @@ model Product {
   weight           String?
   discount_percent Int?
   currency         String   @default("INR")
+  /// 'product' (physical item) or 'service' (bookable service listing).
+  listing_type     String   @default("product")
+  /// Service duration in minutes; null for plain products.
+  duration_minutes Int?
   stock_quantity   Int      @default(0)
   image_url        String?
   image_asset_id   String?  @db.Uuid
@@ -346,6 +350,7 @@ model Product {
 
   @@index([marketplace_id])
   @@index([category_id])
+  @@index([listing_type])
   @@index([is_active])
   @@map("products")
 }

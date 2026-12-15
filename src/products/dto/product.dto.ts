@@ -57,6 +57,17 @@ export class CreateProductDto {
   currency?: string;
 
   @IsOptional()
+  @IsIn(['product', 'service'])
+  listing_type?: 'product' | 'service';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(10080)
+  duration_minutes?: number;
+
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(0)
@@ -115,6 +126,10 @@ export class ListProductsQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsUUID()
   category_id?: string;
+
+  @IsOptional()
+  @IsIn(['product', 'service'])
+  listing_type?: 'product' | 'service';
 
   @IsOptional()
   @Transform(({ value }) => {
