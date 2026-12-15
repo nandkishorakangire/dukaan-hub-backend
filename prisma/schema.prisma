@@ -310,6 +310,13 @@ model Category {
   image_asset_id String?  @db.Uuid
   image_width    Int?
   image_height   Int?
+  /// Optional admin overrides for home category-section headings; null = auto by category type.
+  deals_title       String?
+  top_picks_title   String?
+  savings_title     String?
+  recommended_title String?
+  /// Show this root category in the top horizontal category bars (home).
+  show_in_nav    Boolean  @default(true)
   parent_id      String?  @db.Uuid
   sort_order     Int      @default(0)
   created_at     DateTime @default(now())
@@ -793,8 +800,10 @@ model SectionSlot {
   id         String   @id @default(uuid()) @db.Uuid
   /// Category/section name (e.g. Grocery). Null = global/default.
   category   String?
-  /// Slot key (e.g. top_banner, banner_overlay, promo_carousel, promo_cards).
+  /// Slot key (e.g. top_banner, banner_overlay, promo_carousel, promo_cards, deals, sub:<subcategory id>).
   slot       String
+  /// Optional admin heading override for this block; null = built-in default title.
+  title      String?
   enabled    Boolean  @default(true)
   sort_order Int      @default(0)
   created_at DateTime @default(now())

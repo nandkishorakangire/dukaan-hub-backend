@@ -105,7 +105,8 @@ const USERS: {
     last_name: 'Admin',
     phone: '9000000000',
     role: Role.admin,
-    roles: [Role.admin],
+    // Cumulative roles: an admin is also a seller, and a seller is also a buyer.
+    roles: [Role.admin, Role.buyer, Role.seller],
   },
   {
     email: 'seller@dukaanhub.local',
@@ -1629,23 +1630,71 @@ async function seed(): Promise<void> {
     }
   }
 
-  // Seed section slot config (admin-configurable).
+  // Seed section slot config (admin-configurable): every block of the
+  // category-section screen gets a slot row per category, with the current
+  // defaults/titles baked in. Subcategory grouped rails get one slot per
+  // subcategory (`sub:<subcategory id>`).
   const sectionSlotModel = (prisma as any).sectionSlot;
   if (sectionSlotModel?.upsert) {
+    const profileOf = (categoryName: string) => {
+      const n = categoryName.toLowerCase();
+      if (/(grocery|supermall|mart|daily|vegetable|fruit|kirana|food|snack|breakfast|dairy|bakery)/.test(n)) return 'value';
+      if (/(electronics|mobile|appliance|gadget|computer|laptop)/.test(n)) return 'tech';
+      if (/(beauty|health|wellness|personal care|pharmacy|skin|makeup|fragrance)/.test(n)) return 'care';
+      if (/(home|furniture|decor|kitchen|living|garden)/.test(n)) return 'home';
+      if (/(fashion|clothing|apparel|jewel|wear|footwear)/.test(n)) return 'style';
+      return 'general';
+    };
+    const copyFor = (profile: string, categoryName: string) => {
+      switch (profile) {
+        case 'value':
+          return { deals: "Deals you can't miss", savings: 'Power up your savings', recommended: `Popular in ${categoryName}` };
+        case 'tech':
+          return { deals: 'Top deals on gadgets', savings: 'Best value picks', recommended: `Popular in ${categoryName}` };
+        case 'care':
+          return { deals: 'Special offers', savings: '', recommended: `Recommended in ${categoryName}` };
+        case 'home':
+          return { deals: 'Special offers', savings: '', recommended: 'Popular picks for your home' };
+        case 'style':
+          return { deals: 'Special offers', savings: '', recommended: `Trending in ${categoryName}` };
+        default:
+          return { deals: 'Special offers', savings: 'Best value picks', recommended: `Popular in ${categoryName}` };
+      }
+    };
     for (const cat of rootCategories) {
       const name = cat.name;
       const key = name.toLowerCase().trim();
-      const slots = [
-        { slot: 'top_banner', enabled: true, sort_order: 1 },
-        { slot: 'banner_overlay', enabled: true, sort_order: 2 },
-        { slot: 'promo_carousel', enabled: !noSecondBannerCarousel.has(key), sort_order: 3 },
-        { slot: 'promo_cards', enabled: !noPromoCards.has(key), sort_order: 4 },
+      const copy = copyFor(profileOf(name), name);
+      const slots: Array<{ slot: string; enabled: boolean; sort_order: number; title: string | null }> = [
+        { slot: 'top_banner', enabled: true, sort_order: 1, title: null },
+        { slot: 'banner_overlay', enabled: true, sort_order: 2, title: null },
+        { slot: 'promo_carousel', enabled: !noSecondBannerCarousel.has(key), sort_order: 3, title: null },
+        { slot: 'promo_cards', enabled: !noPromoCards.has(key), sort_order: 4, title: null },
+        { slot: 'shop_by_category', enabled: true, sort_order: 5, title: 'Shop by category' },
+        { slot: 'deals', enabled: true, sort_order: 6, title: copy.deals },
+        { slot: 'top_picks', enabled: true, sort_order: 7, title: 'Top picks for you' },
+        { slot: 'savings', enabled: copy.savings !== '', sort_order: 8, title: copy.savings || null },
+        { slot: 'recommended', enabled: true, sort_order: 9, title: copy.recommended },
+        { slot: 'top_stores', enabled: true, sort_order: 10, title: `Top ${name.toLowerCase()} stores` },
+        { slot: 'popular_products', enabled: true, sort_order: 11, title: `Popular ${name.toLowerCase()} products` },
+        { slot: 'subcategory_grouped_rails', enabled: true, sort_order: 12, title: null },
+        { slot: 'trending', enabled: true, sort_order: 13, title: `🔥 Trending in ${name}` },
+        { slot: 'nearby_stores', enabled: true, sort_order: 14, title: `📍 Nearby ${name.toLowerCase()} stores` },
+        { slot: 'nearby_products', enabled: true, sort_order: 15, title: `🛍️ Nearby ${name.toLowerCase()} products` },
+        { slot: 'all_stores_grid', enabled: true, sort_order: 16, title: `All ${name} stores` },
       ];
+      const parentDef = CATEGORIES.find((c) => c.name.toLowerCase() === key);
+      (parentDef?.children ?? []).forEach((child, ci) => {
+        const childId = categoryIds.get(child.slug);
+        if (childId) {
+          slots.push({ slot: `sub:${childId}`, enabled: true, sort_order: 50 + ci, title: null });
+        }
+      });
       for (const s of slots) {
         await sectionSlotModel.upsert({
           where: { category_slot: { category: name, slot: s.slot } },
-          update: { enabled: s.enabled, sort_order: s.sort_order },
-          create: { category: name, slot: s.slot, enabled: s.enabled, sort_order: s.sort_order },
+          update: { enabled: s.enabled, sort_order: s.sort_order, title: s.title },
+          create: { category: name, slot: s.slot, enabled: s.enabled, sort_order: s.sort_order, title: s.title },
         });
       }
     }
@@ -1748,6 +1797,7 @@ async function seed(): Promise<void> {
       createdAt: new Date(kiranaCreatedAt),
       seq: existing ? Math.max(1, kiranaCount) : kiranaCount + 1,
     });
+    let kiranaOrderId = existing?.id as string | undefined;
     if (existing) {
       if (existing.order_number !== kiranaNumber) {
         await prisma.order.update({
@@ -1756,7 +1806,7 @@ async function seed(): Promise<void> {
         });
       }
     } else {
-      await prisma.order.create({
+      const createdKirana = await prisma.order.create({
         data: {
           order_number: kiranaNumber,
           created_at: kiranaCreatedAt,
@@ -1805,26 +1855,31 @@ async function seed(): Promise<void> {
           },
         },
       });
-      bakeryOrderId = createdBakery.id;
+      kiranaOrderId = createdKirana.id;
     }
 
-    // Delivery promise + history (FreshBake store ETA is 60 min).
-    if (bakeryOrderId) {
-      const promisedBakery = new Date(new Date(bakeryCreatedAt).getTime() + 60 * 60_000);
+    // Delivery promise + actor-attributed history for the demo order
+    // (Basmati Rice listing ETA is 90 min; delivered 75 min after placing).
+    if (kiranaOrderId) {
+      const promisedKirana = new Date(new Date(kiranaCreatedAt).getTime() + 90 * 60_000);
+      const deliveredKirana = new Date(new Date(kiranaCreatedAt).getTime() + 75 * 60_000);
       await prisma.order.update({
-        where: { id: bakeryOrderId },
-        data: { promised_by_at: promisedBakery },
+        where: { id: kiranaOrderId },
+        data: { promised_by_at: promisedKirana, delivered_at: deliveredKirana },
       });
       const historyModel = (prisma as any).orderStatusHistory;
-      if (historyModel?.count && (await historyModel.count({ where: { order_id: bakeryOrderId } })) === 0) {
+      if (historyModel?.count && (await historyModel.count({ where: { order_id: kiranaOrderId } })) === 0) {
         const ownerName =
-          (await prisma.user.findUnique({ where: { id: bakery.ownerId }, select: { name: true } }))?.name ?? null;
-        const base = new Date(bakeryCreatedAt).getTime();
+          (await prisma.user.findUnique({ where: { id: kirana.ownerId }, select: { name: true } }))?.name ?? null;
+        const base = new Date(kiranaCreatedAt).getTime();
         const at = (mins: number) => new Date(base + mins * 60_000);
         await historyModel.createMany({
           data: [
-            { order_id: bakeryOrderId, status: 'pending', payment_status: 'pending', actor_id: buyerId, actor_role: 'buyer', actor_name: 'Demo Buyer', note: 'Order placed', created_at: at(0) },
-            { order_id: bakeryOrderId, status: 'confirmed', payment_status: 'pending', actor_id: bakery.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Order marked confirmed', created_at: at(20) },
+            { order_id: kiranaOrderId, status: 'pending', payment_status: 'pending', actor_id: buyerId, actor_role: 'buyer', actor_name: 'Demo Buyer', note: 'Order placed', created_at: at(0) },
+            { order_id: kiranaOrderId, status: 'confirmed', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Payment confirmed (mock)', created_at: at(4) },
+            { order_id: kiranaOrderId, status: 'processing', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Order marked processing', created_at: at(15) },
+            { order_id: kiranaOrderId, status: 'shipped', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Order marked shipped', created_at: at(40) },
+            { order_id: kiranaOrderId, status: 'delivered', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Order marked delivered', created_at: at(75) },
           ],
         });
       }
@@ -1857,6 +1912,7 @@ async function seed(): Promise<void> {
       createdAt: new Date(bakeryCreatedAt),
       seq: existing ? Math.max(1, bakeryCount) : bakeryCount + 1,
     });
+    let bakeryOrderId = existing?.id as string | undefined;
     if (existing) {
       if (existing.order_number !== bakeryNumber) {
         await prisma.order.update({
@@ -1865,7 +1921,7 @@ async function seed(): Promise<void> {
         });
       }
     } else {
-      await prisma.order.create({
+      const createdBakery = await prisma.order.create({
         data: {
           order_number: bakeryNumber,
           created_at: bakeryCreatedAt,
@@ -1902,31 +1958,26 @@ async function seed(): Promise<void> {
           },
         },
       });
-      kiranaOrderId = createdKirana.id;
+      bakeryOrderId = createdBakery.id;
     }
 
-    // Delivery promise + actor-attributed history for the demo order
-    // (Basmati Rice listing ETA is 90 min; delivered 75 min after placing).
-    if (kiranaOrderId) {
-      const promisedKirana = new Date(new Date(kiranaCreatedAt).getTime() + 90 * 60_000);
-      const deliveredKirana = new Date(new Date(kiranaCreatedAt).getTime() + 75 * 60_000);
+    // Delivery promise + history (FreshBake store ETA is 60 min).
+    if (bakeryOrderId) {
+      const promisedBakery = new Date(new Date(bakeryCreatedAt).getTime() + 60 * 60_000);
       await prisma.order.update({
-        where: { id: kiranaOrderId },
-        data: { promised_by_at: promisedKirana, delivered_at: deliveredKirana },
+        where: { id: bakeryOrderId },
+        data: { promised_by_at: promisedBakery },
       });
       const historyModel = (prisma as any).orderStatusHistory;
-      if (historyModel?.count && (await historyModel.count({ where: { order_id: kiranaOrderId } })) === 0) {
+      if (historyModel?.count && (await historyModel.count({ where: { order_id: bakeryOrderId } })) === 0) {
         const ownerName =
-          (await prisma.user.findUnique({ where: { id: kirana.ownerId }, select: { name: true } }))?.name ?? null;
-        const base = new Date(kiranaCreatedAt).getTime();
+          (await prisma.user.findUnique({ where: { id: bakery.ownerId }, select: { name: true } }))?.name ?? null;
+        const base = new Date(bakeryCreatedAt).getTime();
         const at = (mins: number) => new Date(base + mins * 60_000);
         await historyModel.createMany({
           data: [
-            { order_id: kiranaOrderId, status: 'pending', payment_status: 'pending', actor_id: buyerId, actor_role: 'buyer', actor_name: 'Demo Buyer', note: 'Order placed', created_at: at(0) },
-            { order_id: kiranaOrderId, status: 'confirmed', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Payment confirmed (mock)', created_at: at(4) },
-            { order_id: kiranaOrderId, status: 'processing', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Order marked processing', created_at: at(15) },
-            { order_id: kiranaOrderId, status: 'shipped', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Order marked shipped', created_at: at(40) },
-            { order_id: kiranaOrderId, status: 'delivered', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Order marked delivered', created_at: at(75) },
+            { order_id: bakeryOrderId, status: 'pending', payment_status: 'pending', actor_id: buyerId, actor_role: 'buyer', actor_name: 'Demo Buyer', note: 'Order placed', created_at: at(0) },
+            { order_id: bakeryOrderId, status: 'confirmed', payment_status: 'pending', actor_id: bakery.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Order marked confirmed', created_at: at(20) },
           ],
         });
       }

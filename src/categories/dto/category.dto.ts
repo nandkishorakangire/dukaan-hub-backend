@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -65,6 +66,30 @@ export class CreateCategoryDto {
   @IsInt()
   @Min(0)
   sort_order?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  deals_title?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  top_picks_title?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  savings_title?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  recommended_title?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  show_in_nav?: boolean;
 }
 
 export class UpdateCategoryDto extends PartialType(CreateCategoryDto) {}

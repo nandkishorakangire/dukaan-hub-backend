@@ -96,6 +96,11 @@ export class CategoriesService {
         image_asset_id: dto.image_asset_id,
         image_width: dto.image_width,
         image_height: dto.image_height,
+        deals_title: dto.deals_title?.trim() || null,
+        top_picks_title: dto.top_picks_title?.trim() || null,
+        savings_title: dto.savings_title?.trim() || null,
+        recommended_title: dto.recommended_title?.trim() || null,
+        show_in_nav: dto.show_in_nav ?? true,
         parent_id: dto.parent_id,
         sort_order: dto.sort_order ?? 0,
       } as any,
@@ -125,6 +130,11 @@ export class CategoriesService {
       ...(dto.image_asset_id !== undefined ? { image_asset_id: dto.image_asset_id } : {}),
       ...(dto.image_width !== undefined ? { image_width: dto.image_width } : {}),
       ...(dto.image_height !== undefined ? { image_height: dto.image_height } : {}),
+      ...(dto.deals_title !== undefined ? { deals_title: dto.deals_title?.trim() || null } : {}),
+      ...(dto.top_picks_title !== undefined ? { top_picks_title: dto.top_picks_title?.trim() || null } : {}),
+      ...(dto.savings_title !== undefined ? { savings_title: dto.savings_title?.trim() || null } : {}),
+      ...(dto.recommended_title !== undefined ? { recommended_title: dto.recommended_title?.trim() || null } : {}),
+      ...(dto.show_in_nav !== undefined ? { show_in_nav: dto.show_in_nav } : {}),
       ...(dto.sort_order !== undefined ? { sort_order: dto.sort_order } : {}),
       ...(dto.parent_id !== undefined
         ? { parent: dto.parent_id ? { connect: { id: dto.parent_id } } : { disconnect: true } }

@@ -8,8 +8,13 @@ export class UpsertSectionSlotDto {
   category?: string | null;
 
   @IsString()
-  @MaxLength(40)
+  @MaxLength(120)
   slot!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  title?: string | null;
 
   @IsOptional()
   @IsBoolean()

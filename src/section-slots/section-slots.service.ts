@@ -20,12 +20,13 @@ export class SectionSlotsService {
     const data = {
       category,
       slot,
+      ...(dto.title !== undefined ? { title: dto.title?.trim() || null } : {}),
       ...(dto.enabled !== undefined ? { enabled: dto.enabled } : {}),
       ...(dto.sort_order !== undefined ? { sort_order: dto.sort_order } : {}),
     };
     if (!existing) {
       return this.db.create('sectionSlot', {
-        data: { ...data, enabled: dto.enabled ?? true, sort_order: dto.sort_order ?? 0 },
+        data: { ...data, title: dto.title?.trim() || null, enabled: dto.enabled ?? true, sort_order: dto.sort_order ?? 0 },
       } as any);
     }
     return this.db.updateOne('sectionSlot', { where: { id: (existing as any).id }, data } as any);
