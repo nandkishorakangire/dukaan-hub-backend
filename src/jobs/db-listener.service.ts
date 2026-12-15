@@ -11,6 +11,7 @@ export class DbListenerService implements OnModuleInit, OnModuleDestroy {
   private client: any = null;
   private stopped = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
+  private connecting: Promise<void> | null = null;
 
   constructor(private readonly config: ConfigService, private readonly jobs: JobsService) {}
 
@@ -27,6 +28,18 @@ export class DbListenerService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async connect() {
+    if (this.stopped) return;
+    // Serialize connection attempts: pg deprecates issuing a query on a
+    // client that is already connecting/executing (pg@9), which overlapping
+    // reconnects from error/end events could otherwise cause.
+    if (this.connecting) return this.connecting;
+    this.connecting = this.connectInternal().finally(() => {
+      this.connecting = null;
+    });
+    return this.connecting;
+  }
+
+  private async connectInternal() {
     if (this.stopped) return;
     const url = process.env.DATABASE_URL;
     if (!url) { this.logger.warn('DB listener skipped: DATABASE_URL not set'); return; }
@@ -58,8 +71,9 @@ export class DbListenerService implements OnModuleInit, OnModuleDestroy {
     if (this.stopped || this.reconnectTimer) return;
     this.reconnectTimer = setTimeout(async () => {
       this.reconnectTimer = null;
-      try { await this.client?.end?.(); } catch {}
+      const stale = this.client;
       this.client = null;
+      try { await stale?.end?.(); } catch {}
       await this.connect();
     }, 5000);
     (this.reconnectTimer as any).unref?.();

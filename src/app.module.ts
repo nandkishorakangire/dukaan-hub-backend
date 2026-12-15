@@ -76,7 +76,7 @@ function detectNodeEnvFromCommand(): string | undefined {
 function resolveNodeEnv(): string | undefined {
   if (process.env.NODE_ENV) return process.env.NODE_ENV;
 
-  for (const file of ['.env.local', '.env']) {
+  for (const file of ['.env.development.local', '.env.development', '.env.local', '.env']) {
     if (!fs.existsSync(file)) continue;
     const parsed = dotenv.parse(fs.readFileSync(file));
     if (parsed.NODE_ENV) {
@@ -110,7 +110,7 @@ function resolveNodeEnv(): string | undefined {
         if (nodeEnv) {
           return [`.env.${nodeEnv}.local`, `.env.${nodeEnv}`, '.env.local', '.env'];
         }
-        return ['.env.local', '.env'];
+        return ['.env.development.local', '.env.development', '.env.local', '.env'];
       })(),
       load: [configuration],
       validate: (config: Record<string, unknown>) => {
