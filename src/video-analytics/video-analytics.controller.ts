@@ -23,7 +23,7 @@ export class VideoAnalyticsController {
   constructor(private readonly analytics: VideoAnalyticsService) {}
 
   @Public()
-  @Throttle({ default: { limit: 300, ttl: 60000 } })
+  @Throttle({ default: { limit: 120, ttl: 60000 }, analytics: { limit: 300, ttl: 60000 } })
   @Post('events')
   @ApiOperation({ summary: 'Ingest one generic player event (guests allowed)' })
   ingest(@Body() dto: CreateVideoAnalyticsEventDto, @CurrentUser() user?: AuthenticatedUser) {
@@ -31,7 +31,7 @@ export class VideoAnalyticsController {
   }
 
   @Public()
-  @Throttle({ default: { limit: 300, ttl: 60000 } })
+  @Throttle({ default: { limit: 120, ttl: 60000 }, analytics: { limit: 300, ttl: 60000 } })
   @Post('events/batch')
   @ApiOperation({ summary: 'Ingest up to 50 buffered player events' })
   ingestBatch(@Body() dto: IngestVideoAnalyticsBatchDto, @CurrentUser() user?: AuthenticatedUser) {

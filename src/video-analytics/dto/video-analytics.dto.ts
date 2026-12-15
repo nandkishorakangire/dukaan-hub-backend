@@ -28,6 +28,14 @@ export class CreateVideoAnalyticsEventDto {
   @IsObject()
   payload: Record<string, unknown> = {};
 
+  /** Optional merged-event count (e.g. deduped errors). Defaults to 1. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(1000)
+  occurrence_count?: number;
+
   /** Ad targeted by this event; required with `tracking_token` for counters. */
   @IsOptional()
   @IsUUID()

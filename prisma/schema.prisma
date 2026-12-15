@@ -640,23 +640,30 @@ model EmailChangeRequest {
 }
 
 model ChatMessage {
-  id           String     @id @default(uuid()) @db.Uuid
-  order_id     String     @db.Uuid
-  sender_id    String?    @db.Uuid
-  sender       ChatSender
-  text         String     @default("")
-  image        String?
-  image_width  Int?
-  image_height Int?
-  reply_to     Json?
-  mentions     String[]   @default([])
-  priority     Boolean    @default(false)
-  read_at      DateTime?
-  created_at   DateTime   @default(now())
+  id                String     @id @default(uuid()) @db.Uuid
+  order_id          String     @db.Uuid
+  sender_id         String?    @db.Uuid
+  sender            ChatSender
+  client_message_id String?
+  text              String     @default("")
+  image             String?
+  image_width       Int?
+  image_height      Int?
+  attachment_url    String?
+  attachment_name   String?
+  attachment_mime   String?
+  attachment_size   Int?
+  attachment_kind   String?
+  reply_to          Json?
+  mentions          String[]   @default([])
+  priority          Boolean    @default(false)
+  read_at           DateTime?
+  created_at        DateTime   @default(now())
 
   order       Order @relation(fields: [order_id], references: [id], onDelete: Cascade)
   sender_user User? @relation(fields: [sender_id], references: [id], onDelete: SetNull)
 
+  @@unique([order_id, sender_id, client_message_id])
   @@index([order_id, created_at])
   @@map("chat_messages")
 }

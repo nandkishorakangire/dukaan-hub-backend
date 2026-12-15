@@ -20,6 +20,7 @@ const AD_EVENT_COSTS: Record<string, { field: string; cents: number }> = {
 
 /** Offline events may be delayed, but not far enough to skew historical reports. */
 const MAX_EVENT_SKEW_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_OCCURRENCE_COUNT = 1000;
 
 const rate = (numerator: number, denominator: number) =>
   denominator > 0 ? numerator / denominator : 0;
@@ -33,6 +34,19 @@ const countOf = (value: unknown): number => {
   }
   return 0;
 };
+
+const normalizeOccurrenceCount = (value: unknown): number => {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+  if (!Number.isFinite(n)) return 1;
+  return Math.min(MAX_OCCURRENCE_COUNT, Math.max(1, Math.trunc(n)));
+};
+
+// Safe SQL weight for merged/deduped events (defaults to 1). Guards against bad JSON values.
+const OCCURRENCE_COUNT_SQL = Prisma.sql`CASE
+  WHEN (payload->>'count') ~ '^[0-9]+$' THEN LEAST(GREATEST((payload->>'count')::int, 1), ${MAX_OCCURRENCE_COUNT})
+  WHEN (payload->>'occurrence_count') ~ '^[0-9]+$' THEN LEAST(GREATEST((payload->>'occurrence_count')::int, 1), ${MAX_OCCURRENCE_COUNT})
+  ELSE 1
+END`;
 
 @Injectable()
 export class VideoAnalyticsService {
@@ -60,7 +74,17 @@ export class VideoAnalyticsService {
       }
     }
 
+    const payload = (dto.payload ?? {}) as Record<string, unknown>;
+    const requestedCount = dto.occurrence_count ?? payload.count ?? payload.occurrence_count;
     const cost = AD_EVENT_COSTS[dto.event_name];
+    // Never merge/weight ad billing events; they carry spend/counter semantics.
+    const occurrenceCount = cost ? 1 : normalizeOccurrenceCount(requestedCount);
+    const normalizedPayload: Prisma.InputJsonValue = {
+      ...payload,
+      count: occurrenceCount,
+      occurrence_count: occurrenceCount,
+    } as Prisma.InputJsonValue;
+
     const adId = this.adIdFor(dto);
     // A missing/invalid token never charges the advertiser, but the event is
     // still recorded so player analytics remain complete for older clients.
@@ -75,7 +99,7 @@ export class VideoAnalyticsService {
         data: {
           event_id: eventId,
           event_name: dto.event_name.trim(),
-          payload: (dto.payload ?? {}) as Prisma.InputJsonValue,
+          payload: normalizedPayload,
           playback_id: dto.playback_id ?? null,
           source_id: dto.source_id ?? null,
           user_id: user?.id ?? null,
@@ -137,23 +161,21 @@ export class VideoAnalyticsService {
 
   async summary(days = 30) {
     const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
-    const [groups, total] = await this.db.transaction([
-      this.db.groupBy('videoAnalyticsEvent', {
-        by: ['event_name'],
-        where: { created_at: { gte: since } },
-        orderBy: { event_name: 'asc' },
-        _count: { _all: true },
-      }),
-      this.db.count('videoAnalyticsEvent', { where: { created_at: { gte: since } } }),
-    ]);
-
-    return {
-      since: since.toISOString(),
-      total,
-      byEvent: groups
-        .map((group: any) => ({ event: group.event_name, count: countOf(group._count) }))
-        .sort((a: any, b: any) => b.count - a.count),
-      sponsorTotals: await this.db.aggregate('ad', {
+    const [groups, totals, sponsorTotals] = await Promise.all([
+      this.db.$queryRaw<Array<{ event: string; count: number }>>(Prisma.sql`
+        SELECT event_name AS event,
+          COALESCE(SUM(${OCCURRENCE_COUNT_SQL}), 0)::int AS count
+        FROM video_analytics_events
+        WHERE created_at >= ${since}
+        GROUP BY event_name
+        ORDER BY count DESC
+      `),
+      this.db.$queryRaw<Array<{ total: number }>>(Prisma.sql`
+        SELECT COALESCE(SUM(${OCCURRENCE_COUNT_SQL}), 0)::int AS total
+        FROM video_analytics_events
+        WHERE created_at >= ${since}
+      `),
+      this.db.aggregate('ad', {
         _sum: {
           impression_count: true,
           completion_count: true,
@@ -161,6 +183,13 @@ export class VideoAnalyticsService {
           spent_cents: true,
         },
       }),
+    ]);
+
+    return {
+      since: since.toISOString(),
+      total: totals[0]?.total ?? 0,
+      byEvent: groups,
+      sponsorTotals,
     };
   }
 
@@ -208,20 +237,20 @@ export class VideoAnalyticsService {
         }>
       >(Prisma.sql`
           SELECT to_char(date_trunc('day', created_at), 'YYYY-MM-DD') AS date,
-            COUNT(*)::int AS total,
-            COUNT(*) FILTER (WHERE event_name = 'play')::int AS plays,
-            COUNT(*) FILTER (WHERE event_name = 'ended')::int AS ended,
-            COUNT(*) FILTER (WHERE event_name = 'error')::int AS errors,
-            COUNT(*) FILTER (WHERE event_name = 'buffering' AND payload->>'buffering' = 'true')::int AS buffers,
-            COUNT(*) FILTER (WHERE event_name = 'adImpression')::int AS impressions,
-            COUNT(*) FILTER (WHERE event_name = 'adClick')::int AS clicks,
-            COUNT(*) FILTER (WHERE event_name = 'adComplete')::int AS "adCompletes"
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}), 0)::int AS total,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'play'), 0)::int AS plays,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'ended'), 0)::int AS ended,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'error'), 0)::int AS errors,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'buffering' AND payload->>'buffering' = 'true'), 0)::int AS buffers,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'adImpression'), 0)::int AS impressions,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'adClick'), 0)::int AS clicks,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'adComplete'), 0)::int AS "adCompletes"
           ${scopedEvents}
           GROUP BY 1
           ORDER BY 1
         `),
       this.db.$queryRaw<Array<{ event: string; count: number }>>(Prisma.sql`
-          SELECT event_name AS event, COUNT(*)::int AS count
+          SELECT event_name AS event, COALESCE(SUM(${OCCURRENCE_COUNT_SQL}), 0)::int AS count
           ${scopedEvents}
           GROUP BY 1
           ORDER BY 2 DESC
@@ -241,16 +270,16 @@ export class VideoAnalyticsService {
         }>
       >(Prisma.sql`
           SELECT
-            COUNT(*) FILTER (WHERE event_name = 'play')::int AS plays,
-            COUNT(*) FILTER (WHERE event_name = 'ended')::int AS ended,
-            COUNT(*) FILTER (WHERE event_name = 'adImpression')::int AS impressions,
-            COUNT(*) FILTER (WHERE event_name = 'adStart')::int AS "adStarts",
-            COUNT(*) FILTER (WHERE event_name = 'adQuartile' AND payload->>'quartile' = '0.25')::int AS "quartile25",
-            COUNT(*) FILTER (WHERE event_name = 'adQuartile' AND payload->>'quartile' = '0.5')::int AS "quartile50",
-            COUNT(*) FILTER (WHERE event_name = 'adQuartile' AND payload->>'quartile' = '0.75')::int AS "quartile75",
-            COUNT(*) FILTER (WHERE event_name = 'adComplete')::int AS "adCompletes",
-            COUNT(*) FILTER (WHERE event_name = 'adSkip')::int AS "adSkips",
-            COUNT(*) FILTER (WHERE event_name = 'adClick')::int AS clicks
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'play'), 0)::int AS plays,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'ended'), 0)::int AS ended,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'adImpression'), 0)::int AS impressions,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'adStart'), 0)::int AS "adStarts",
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'adQuartile' AND payload->>'quartile' = '0.25'), 0)::int AS "quartile25",
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'adQuartile' AND payload->>'quartile' = '0.5'), 0)::int AS "quartile50",
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'adQuartile' AND payload->>'quartile' = '0.75'), 0)::int AS "quartile75",
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'adComplete'), 0)::int AS "adCompletes",
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'adSkip'), 0)::int AS "adSkips",
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'adClick'), 0)::int AS clicks
           ${scopedEvents}
         `),
       this.db.$queryRaw<
@@ -268,12 +297,12 @@ export class VideoAnalyticsService {
       >(Prisma.sql`
           SELECT
             COUNT(DISTINCT playback_id)::int AS sessions,
-            COUNT(*) FILTER (WHERE event_name = 'play')::int AS plays,
-            COUNT(*) FILTER (WHERE event_name = 'pause')::int AS pauses,
-            COUNT(*) FILTER (WHERE event_name IN ('seeking', 'seeked'))::int AS seeks,
-            COUNT(*) FILTER (WHERE event_name = 'qualityChanged')::int AS "qualityChanges",
-            COUNT(*) FILTER (WHERE event_name = 'buffering' AND payload->>'buffering' = 'true')::int AS buffers,
-            COUNT(*) FILTER (WHERE event_name = 'error')::int AS errors,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'play'), 0)::int AS plays,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'pause'), 0)::int AS pauses,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name IN ('seeking', 'seeked')), 0)::int AS seeks,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'qualityChanged'), 0)::int AS "qualityChanges",
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'buffering' AND payload->>'buffering' = 'true'), 0)::int AS buffers,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'error'), 0)::int AS errors,
             COALESCE(
               AVG(NULLIF(payload->>'watchedSeconds', '')::float8)
                 FILTER (WHERE event_name = 'adComplete'), 0
@@ -289,16 +318,16 @@ export class VideoAnalyticsService {
           ${scopedEvents}
         `),
       this.db.$queryRaw<Array<{ total: number; plays: number; ended: number }>>(Prisma.sql`
-          SELECT COUNT(*)::int AS total,
-            COUNT(*) FILTER (WHERE event_name = 'play')::int AS plays,
-            COUNT(*) FILTER (WHERE event_name = 'ended')::int AS ended
+          SELECT COALESCE(SUM(${OCCURRENCE_COUNT_SQL}), 0)::int AS total,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'play'), 0)::int AS plays,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'ended'), 0)::int AS ended
           FROM video_analytics_events
           WHERE created_at >= ${previousFrom} AND created_at < ${from}
             AND (${source}::text IS NULL OR source_id = ${source})
         `),
       this.db.$queryRaw<Array<{ code: string; count: number }>>(Prisma.sql`
           SELECT COALESCE(payload->'error'->>'code', payload->>'code', 'unknown') AS code,
-            COUNT(*)::int AS count
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}), 0)::int AS count
           ${scopedEvents}
           AND event_name = 'error'
           GROUP BY 1
@@ -307,7 +336,7 @@ export class VideoAnalyticsService {
         `),
       this.db.$queryRaw<Array<{ name: string; count: number }>>(Prisma.sql`
           SELECT COALESCE(NULLIF(payload->>'platform', ''), 'unknown') AS name,
-            COUNT(*)::int AS count
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}), 0)::int AS count
           ${scopedEvents}
           GROUP BY 1
           ORDER BY 2 DESC
@@ -324,10 +353,10 @@ export class VideoAnalyticsService {
         }>
       >(Prisma.sql`
           SELECT COALESCE(NULLIF(source_id, ''), '(unattributed)') AS source,
-            COUNT(*)::int AS events,
-            COUNT(*) FILTER (WHERE event_name = 'play')::int AS plays,
-            COUNT(*) FILTER (WHERE event_name = 'ended')::int AS completed,
-            COUNT(*) FILTER (WHERE event_name = 'error')::int AS errors,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}), 0)::int AS events,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'play'), 0)::int AS plays,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'ended'), 0)::int AS completed,
+            COALESCE(SUM(${OCCURRENCE_COUNT_SQL}) FILTER (WHERE event_name = 'error'), 0)::int AS errors,
             COALESCE(
               AVG(
                 CASE WHEN NULLIF(payload->>'duration', '')::float8 > 0

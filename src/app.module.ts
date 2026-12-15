@@ -136,8 +136,14 @@ function resolveNodeEnv(): string | undefined {
       inject: [ConfigService],
       useFactory: (config: ConfigService) => [
         {
+          name: 'default',
           ttl: (config.get<number>('throttle.ttl') ?? 60) * 1000,
           limit: config.get<number>('throttle.limit') ?? 120,
+        },
+        {
+          name: 'analytics',
+          ttl: 60_000,
+          limit: 300,
         },
       ],
     }),

@@ -111,17 +111,7 @@ export class RealtimeGateway
     return { ok: true };
   }
 
-  @SubscribeMessage('chat:typing')
-  typing(
-    @ConnectedSocket() client: Socket,
-    @MessageBody() body: { order_id?: string; typing?: boolean },
-  ) {
-    if (!body?.order_id || !client.rooms.has(`order:${body.order_id}`)) return;
-    client.to(`order:${body.order_id}`).emit('chat:typing', {
-      order_id: body.order_id,
-      typing: Boolean(body.typing),
-    });
-  }
+  // chat:typing is handled by ChatGateway (authenticated, same socket namespace).
 
   private async canAccessOrder(orderId: string, user: AuthenticatedUser): Promise<boolean> {
     const order = await this.db.findOne('order', {
