@@ -25,6 +25,7 @@ import { AuthModule } from './auth/auth.module';
 import { MarketplacesModule } from './marketplaces/marketplaces.module';
 import { CategoriesModule } from './categories/categories.module';
 import { SectionSlotsModule } from './section-slots/section-slots.module';
+import { ServiceBookingsModule } from './service-bookings/service-bookings.module';
 import { ClientPolicyModule } from './client-policy/client-policy.module';
 import { AppReleasesModule } from './app-releases/app-releases.module';
 import { ChatModule } from './chat/chat.module';
@@ -155,6 +156,7 @@ function resolveNodeEnv(): string | undefined {
     MarketplacesModule,
     CategoriesModule,
     SectionSlotsModule,
+    ServiceBookingsModule,
     ClientPolicyModule,
     AppReleasesModule,
     ProductsModule,

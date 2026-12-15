@@ -46,6 +46,21 @@ export class RealtimeService {
     this.emitToRoom(`marketplace:${marketplaceId}`, 'product:stock', payload);
   }
 
+  emitServiceBookingUpdate(payload: {
+    id: string;
+    marketplace_id: string;
+    buyer_id: string;
+    owner_id?: string | null;
+    product_id: string;
+    status: string;
+  }): void {
+    this.emitToRoom(`marketplace:${payload.marketplace_id}`, 'serviceBooking:update', payload);
+    this.emitToRoom(`user:${payload.buyer_id}`, 'serviceBooking:update', payload);
+    if (payload.owner_id) {
+      this.emitToRoom(`user:${payload.owner_id}`, 'serviceBooking:update', payload);
+    }
+  }
+
   emitNotification(userId: string, payload: unknown): void {
     this.emitToRoom(`user:${userId}`, 'notification:new', payload);
   }
