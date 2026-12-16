@@ -70,7 +70,10 @@ describe('order pricing', () => {
 
   it('allows valid status transitions only', () => {
     expect(canTransition('pending', 'confirmed')).toBe(true);
+    expect(canTransition('shipped', 'out_for_delivery')).toBe(true);
     expect(canTransition('shipped', 'delivered')).toBe(true);
+    expect(canTransition('out_for_delivery', 'delivered')).toBe(true);
+    expect(canTransition('out_for_delivery', 'shipped')).toBe(false);
     expect(canTransition('delivered', 'cancelled')).toBe(false);
     expect(canTransition('cancelled', 'pending')).toBe(false);
   });

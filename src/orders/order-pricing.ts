@@ -72,7 +72,8 @@ const TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   pending: ['confirmed', 'processing', 'cancelled'],
   confirmed: ['processing', 'shipped', 'cancelled'],
   processing: ['shipped', 'cancelled'],
-  shipped: ['delivered'],
+  shipped: ['out_for_delivery', 'delivered'],
+  out_for_delivery: ['delivered'],
   delivered: [],
   cancelled: [],
 };

@@ -1879,6 +1879,7 @@ async function seed(): Promise<void> {
             { order_id: kiranaOrderId, status: 'confirmed', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Payment confirmed (mock)', created_at: at(4) },
             { order_id: kiranaOrderId, status: 'processing', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Order marked processing', created_at: at(15) },
             { order_id: kiranaOrderId, status: 'shipped', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Order marked shipped', created_at: at(40) },
+            { order_id: kiranaOrderId, status: 'out_for_delivery', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Out for delivery', created_at: at(65) },
             { order_id: kiranaOrderId, status: 'delivered', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Order marked delivered', created_at: at(75) },
           ],
         });

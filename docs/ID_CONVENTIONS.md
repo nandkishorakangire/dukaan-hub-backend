@@ -22,7 +22,7 @@ e.g. DHSPUSKS-20261213-091696-1
 
 | Segment      | Values                                                                                     |
 | ------------ | ------------------------------------------------------------------------------------------ |
-| Status       | `N` pending · `C` confirmed · `R` processing · `S` shipped · `D` delivered · `X` cancelled |
+| Status       | `N` pending · `C` confirmed · `R` processing · `S` shipped · `O` out for delivery · `D` delivered · `X` cancelled |
 | Location     | `H` Home · `O` Office · `T` Other (from `delivery_address.label`; default `H`)              |
 | Delivery     | `S` standard · `F` fast                                                                    |
 | Pay status   | `P` paid · `U` unpaid · `F` failed · `R` refunded/partially refunded                       |

@@ -363,7 +363,11 @@ export class OrdersService {
     if (!isAdmin(user) && order.buyer_id !== user.id) {
       throw new ForbiddenException('Only the buyer can change the delivery address');
     }
-    if (order.status === OrderStatus.shipped || order.status === OrderStatus.delivered) {
+    if (
+      order.status === OrderStatus.shipped ||
+      order.status === OrderStatus.out_for_delivery ||
+      order.status === OrderStatus.delivered
+    ) {
       throw new BadRequestException('This order has already shipped');
     }
     if (order.status === OrderStatus.cancelled) {
@@ -669,6 +673,7 @@ export class OrdersService {
       confirmed: 'C',
       processing: 'R',
       shipped: 'S',
+      out_for_delivery: 'O',
       delivered: 'D',
       cancelled: 'X',
     };
