@@ -24,6 +24,7 @@ import {
   UpdateStockDto,
 } from './dto/product.dto';
 import { ProductsService } from './products.service';
+import { auditFieldChanges } from '../common/utils/audit-changes';
 
 @ApiTags('products')
 @Controller()
@@ -121,6 +122,7 @@ export class ProductsController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: UpdateProductDto,
   ) {
+    const before = await this.products.getById(id, user).catch(() => null);
     const result = await this.products.update(id, user, dto);
     await this.audit.log({
       actorId: user.id,
@@ -129,7 +131,12 @@ export class ProductsController {
       action: 'product.update',
       entityType: 'product',
       entityId: id,
-      details: dto as any,
+      details: {
+        ...dto,
+        changes: auditFieldChanges(before as any, dto as any, [
+          'name', 'price', 'mrp', 'duration_minutes', 'delivery_eta_minutes', 'stock_quantity', 'is_active', 'listing_type',
+        ]),
+      } as any,
     });
     return result;
   }
@@ -142,7 +149,7 @@ export class ProductsController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: UpdateStockDto,
   ) {
-    const result = await this.products.updateStock(id, user, dto.stock_quantity);
+    const result = await this.products.updateStock(id, user, dto.stock_quantity, dto.version);
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,

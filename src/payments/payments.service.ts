@@ -202,19 +202,17 @@ export class PaymentsService {
         },
         include: orderInclude,
       });
-      try {
-        await tx.orderStatusHistory?.create({
-          data: {
-            order_id: order.id,
-            status: updatedOrder.status,
-            payment_status: PaymentStatus.paid,
-            actor_id: user.id,
-            actor_role: isAdmin(user) ? 'admin' : isSeller ? 'seller' : 'buyer',
-            actor_name: user.name ?? null,
-            note: `Payment confirmed (${payment.provider})`,
-          },
-        });
-      } catch {}
+      await tx.orderStatusHistory?.create({
+        data: {
+          order_id: order.id,
+          status: updatedOrder.status,
+          payment_status: PaymentStatus.paid,
+          actor_id: user.id,
+          actor_role: isAdmin(user) ? 'admin' : isSeller ? 'seller' : 'buyer',
+          actor_name: user.name ?? null,
+          note: `Payment confirmed (${payment.provider})`,
+        },
+      });
       return updatedOrder;
     });
 
@@ -295,8 +293,27 @@ export class PaymentsService {
     try {
       await this.db.create('webhookEventLog', { data: { provider: slug, event_id: eventId, payload_hash: payloadHash, event_type: event?.event, status: 'received' } });
     } catch (e: any) {
-      if (e?.code === 'P2002') return { received: true }; // duplicate webhook
-      throw e;
+      if (e?.code === 'P2002') {
+        // Duplicate delivery: ack only when the first attempt finished.
+        // A log stuck in received/processing means processing may have
+        // crashed mid-flight — fall through and reprocess (handlers are
+        // idempotent: payment events recheck status under row lock).
+        let existingStatus: string | null = null;
+        try {
+          const existing = await this.db.findOne('webhookEventLog', {
+            where: { provider_event_id: { provider: slug, event_id: eventId } },
+            select: { status: true },
+          });
+          existingStatus = existing?.status ?? null;
+        } catch {
+          existingStatus = null;
+        }
+        if (existingStatus !== 'received' && existingStatus !== 'processing') {
+          return { received: true }; // duplicate webhook (already processed/ignored/rejected, or status unknown)
+        }
+      } else {
+        throw e;
+      }
     }
 
     if (!event) {
@@ -421,76 +438,102 @@ export class PaymentsService {
   }
 
   private async syncRefundPaymentStatus(paymentId: string) {
-    const payment = await this.db.findOne('payment', { where: { id: paymentId }, select: { id: true, order_id: true, amount: true, status: true } });
-    if (!payment) return;
-    const agg = await this.db.aggregate('refund', {
-      where: { payment_id: paymentId, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } },
-      _sum: { amount: true },
+    await this.db.transaction(async (tx: any) => {
+      if (typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw(Prisma.sql`SELECT id FROM "payments" WHERE id = ${paymentId} FOR UPDATE`);
+      }
+      const payment = await tx.payment.findUnique({ where: { id: paymentId }, select: { id: true, order_id: true, amount: true, status: true } });
+      if (!payment) return;
+      const agg = await tx.refund.aggregate({
+        where: { payment_id: paymentId, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } },
+        _sum: { amount: true },
+      });
+      const succeeded = Number(agg._sum.amount ?? 0);
+      const paymentAmount = Number(payment.amount);
+      let nextStatus = payment.status;
+      if (succeeded <= 0) {
+        if (payment.status === PaymentStatus.refunded || payment.status === PaymentStatus.partially_refunded) nextStatus = PaymentStatus.paid;
+      } else if (succeeded >= paymentAmount - 0.0001) {
+        nextStatus = PaymentStatus.refunded;
+      } else {
+        nextStatus = PaymentStatus.partially_refunded;
+      }
+      if (nextStatus !== payment.status) {
+        await tx.payment.update({ where: { id: paymentId }, data: { status: nextStatus } });
+        const updatedOrder = await tx.order.update({ where: { id: payment.order_id }, data: { payment_status: nextStatus } });
+        await tx.orderStatusHistory?.create({
+          data: {
+            order_id: payment.order_id,
+            status: updatedOrder?.status ?? '',
+            payment_status: String(nextStatus),
+            actor_id: null,
+            actor_role: 'system',
+            actor_name: null,
+            note: 'Payment status synced after refund',
+          },
+        });
+      }
     });
-    const succeeded = Number(agg._sum.amount ?? 0);
-    const paymentAmount = Number(payment.amount);
-    let nextStatus = payment.status;
-    if (succeeded <= 0) {
-      if (payment.status === PaymentStatus.refunded || payment.status === PaymentStatus.partially_refunded) nextStatus = PaymentStatus.paid;
-    } else if (succeeded >= paymentAmount - 0.0001) {
-      nextStatus = PaymentStatus.refunded;
-    } else {
-      nextStatus = PaymentStatus.partially_refunded;
-    }
-    if (nextStatus !== payment.status) {
-      await this.db.updateOne('payment', { where: { id: paymentId }, data: { status: nextStatus } });
-      const updatedOrder = await this.db.updateOne('order', { where: { id: payment.order_id }, data: { payment_status: nextStatus } });
-      await this.orders.recordHistory?.(
-        payment.order_id,
-        null,
-        'system',
-        updatedOrder?.status ?? '',
-        String(nextStatus),
-        'Payment status synced after refund',
-      );
-    }
   }
 
   private async applyPaymentEvent(payment: Payment, status: PaymentStatus, event: string, payloadPatch?: Record<string, unknown>) {
     if (payment.status === status) return { received: true as const };
-    const data: Prisma.PaymentUpdateInput = { status };
-    const merged = this.mergedPayload(payment.payload, { ...(payloadPatch ?? {}), last_event: event, last_event_at: new Date().toISOString() });
-    if (merged) data.payload = merged;
-    const updatedPayment = await this.db.updateOne('payment', { where: { id: payment.id }, data });
-    if (status === PaymentStatus.paid) {
-      const order = await this.db.updateOne('order', {
-        where: { id: payment.order_id },
-        data: { payment_status: PaymentStatus.paid, payment_reference: payment.reference, status: 'confirmed' },
+    const outcome = await this.db.transaction(async (tx: any) => {
+      if (typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw(Prisma.sql`SELECT id FROM "payments" WHERE id = ${payment.id} FOR UPDATE`);
+      }
+      const current = (await tx.payment.findUnique({ where: { id: payment.id } })) ?? payment;
+      if (current.status === status) return null;
+      const data: Prisma.PaymentUpdateInput = { status };
+      const merged = this.mergedPayload(current.payload, { ...(payloadPatch ?? {}), last_event: event, last_event_at: new Date().toISOString() });
+      if (merged) data.payload = merged;
+      const updatedPayment = await tx.payment.update({ where: { id: payment.id }, data });
+      if (status === PaymentStatus.paid) {
+        const order = await tx.order.update({
+          where: { id: current.order_id },
+          data: { payment_status: PaymentStatus.paid, payment_reference: current.reference, status: 'confirmed' },
+          include: orderInclude,
+        });
+        await tx.orderStatusHistory?.create({
+          data: {
+            order_id: order.id,
+            status: order.status,
+            payment_status: PaymentStatus.paid,
+            actor_id: null,
+            actor_role: 'system',
+            actor_name: null,
+            note: `Payment confirmed via ${event}`,
+          },
+        });
+        return { updatedPayment, orderId: order.id, paid: true };
+      }
+      const order = await tx.order.update({
+        where: { id: current.order_id },
+        data: { payment_status: status },
         include: orderInclude,
       });
-      await this.orders.recordHistory?.(
-        order.id,
-        null,
-        'system',
-        order.status,
-        PaymentStatus.paid,
-        `Payment confirmed via ${event}`,
-      );
-      const refreshed = await this.orders.refreshOrderNumber(order.id);
+      await tx.orderStatusHistory?.create({
+        data: {
+          order_id: order.id,
+          status: order.status,
+          payment_status: String(status),
+          actor_id: null,
+          actor_role: 'system',
+          actor_name: null,
+          note: `Payment ${status} via ${event}`,
+        },
+      });
+      return { updatedPayment, orderId: order.id, paid: false };
+    });
+
+    if (!outcome) return { received: true as const };
+    if (outcome.paid) {
+      const refreshed = await this.orders.refreshOrderNumber(outcome.orderId);
       if (refreshed.status === 'confirmed') {
         this.orders.broadcastOrder(refreshed, `Payment confirmed for ${refreshed.order_number}`);
       }
-    } else {
-      const order = await this.db
-        .updateOne('order', { where: { id: payment.order_id }, data: { payment_status: status }, include: orderInclude })
-        .catch(() => null);
-      if (order) {
-        await this.orders.recordHistory?.(
-          order.id,
-          null,
-          'system',
-          order.status,
-          String(status),
-          `Payment ${status} via ${event}`,
-        );
-      }
     }
-    return { received: true as const, payment: updatedPayment };
+    return { received: true as const, payment: outcome.updatedPayment };
   }
 
   async adminList(query: { page: number; limit: number; status?: PaymentStatus; provider?: PaymentProvider }) {

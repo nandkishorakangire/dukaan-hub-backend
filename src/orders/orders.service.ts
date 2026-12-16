@@ -14,6 +14,7 @@ import { DbService } from '../db/db.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { SettingsService } from '../settings/settings.service';
 import { AuditService } from '../audit/audit.service';
+import { OutboxService } from '../outbox/outbox.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
 import { UpdateOrderAddressDto } from './dto/update-order-address.dto';
@@ -42,6 +43,7 @@ export class OrdersService {
     private readonly config: ConfigService,
     private readonly settings: SettingsService,
     private readonly audit: AuditService,
+    private readonly outbox: OutboxService,
   ) {}
 
   async create(buyer: AuthenticatedUser, dto: CreateOrderDto): Promise<OrderWithRelations> {
@@ -138,10 +140,15 @@ export class OrdersService {
     });
 
     const order = await this.db.transaction(async (tx: any) => {
+      // Serialize per-marketplace order numbering: lock the marketplace row so
+      // concurrent creates cannot compute the same count+1 sequence.
+      if (typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw(Prisma.sql`SELECT id FROM "marketplaces" WHERE id = ${marketplace.id} FOR UPDATE`);
+      }
       for (const line of lines) {
         const updated = await tx.product.updateMany({
           where: { id: line.product_id, stock_quantity: { gte: line.quantity } },
-          data: { stock_quantity: { decrement: line.quantity } },
+          data: { stock_quantity: { decrement: line.quantity }, version: { increment: 1 } },
         });
         if (updated.count === 0) {
           throw new ConflictException(`Insufficient stock for ${line.name}`);
@@ -220,16 +227,53 @@ export class OrdersService {
           note: 'Order placed',
         },
       });
+      await this.outbox.enqueueOrderChanged(tx, order, [order.buyer_id, marketplace.owner_id], [
+        {
+          user_id: marketplace.owner_id,
+          payload: {
+            type: 'order:new',
+            order_id: order.id,
+            title: 'New order received',
+            body: `${order.order_number} · ₹${order.total}`,
+          },
+        },
+      ]);
+      if (dto.attribution?.anon_id || dto.attribution?.utm_source || dto.attribution?.utm_campaign) {
+        await tx.campaignEvent.create({
+          data: {
+            anon_id: dto.attribution?.anon_id ?? null,
+            user_id: buyer.id,
+            session_id: dto.attribution?.session_id ?? null,
+            event_type: 'order_placed',
+            utm_source: dto.attribution?.utm_source ?? null,
+            utm_medium: dto.attribution?.utm_medium ?? null,
+            utm_campaign: dto.attribution?.utm_campaign ?? null,
+            utm_term: dto.attribution?.utm_term ?? null,
+            utm_content: dto.attribution?.utm_content ?? null,
+            landing_path: dto.attribution?.landing_path ?? null,
+            referrer: dto.attribution?.referrer ?? null,
+            platform: dto.attribution?.platform ?? null,
+            app_version: dto.attribution?.app_version ?? null,
+            marketplace_id: order.marketplace_id,
+            order_id: order.id,
+            metadata: {
+              total: String(order.total ?? ''),
+              currency: order.currency ?? 'INR',
+              payment_mode: order.payment_mode,
+            },
+          },
+        });
+        if (dto.attribution?.anon_id) {
+          await tx.campaignEvent.updateMany({
+            where: { anon_id: dto.attribution.anon_id, user_id: null },
+            data: { user_id: buyer.id },
+          });
+        }
+      }
       return order;
     });
 
-    this.realtime.emitOrderUpdate(order.id, order, [order.buyer_id, marketplace.owner_id]);
-    this.realtime.emitNotification(marketplace.owner_id, {
-      type: 'order:new',
-      order_id: order.id,
-      title: 'New order received',
-      body: `${order.order_number} · ₹${order.total}`,
-    });
+    await this.outbox.processOnce();
     await this.broadcastStock(productIds);
 
     return order;
@@ -308,27 +352,52 @@ export class OrdersService {
       ...(status === OrderStatus.delivered ? { delivered_at: new Date() } : {}),
     };
 
-    let updated = await this.db.updateOne('order', {
-      where: { id },
-      data,
-      include: orderInclude,
+    // Atomic transition: lock the order row and apply the status change only
+    // if it still has the status we validated, with history in the same tx.
+    let updated = await this.db.transaction(async (tx: any) => {
+      if (typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw(Prisma.sql`SELECT id FROM "orders" WHERE id = ${id} FOR UPDATE`);
+      }
+      const conditional = await tx.order.updateMany({
+        where: { id, status: order.status },
+        data,
+      });
+      if (conditional.count === 0) {
+        throw new ConflictException(`Order status changed concurrently (expected ${order.status})`);
+      }
+      const fresh = await tx.order.findUnique({ where: { id }, include: orderInclude });
+      await tx.orderStatusHistory.create({
+        data: {
+          order_id: id,
+          status: String(status),
+          payment_status: order.payment_status,
+          actor_id: user.id,
+          actor_role: this.orderActorRole(order, user),
+          actor_name: user.name ?? null,
+          note: `Order marked ${status}`,
+        },
+      });
+      await this.outbox.enqueueOrderChanged(tx, fresh, [order.buyer_id, order.marketplace.owner_id], [
+        {
+          user_id: order.buyer_id,
+          payload: {
+            type: 'order:update',
+            order_id: id,
+            status: String(status),
+            title: 'Order updated',
+            body: `Order ${fresh.order_number} is now ${status}`,
+          },
+        },
+      ]);
+      return fresh;
     });
-
-    await this.recordHistory(
-      id,
-      user,
-      this.orderActorRole(order, user),
-      String(status),
-      order.payment_status,
-      `Order marked ${status}`,
-    );
     updated = await this.findOrder(id).catch(() => updated);
 
     if (status === OrderStatus.delivered) {
       updated = await this.refreshOrderNumber(id);
     }
 
-    this.emitOrderChanged(updated, `Order ${updated.order_number} is now ${status}`);
+    await this.outbox.processOnce();
     return updated;
   }
 
@@ -459,11 +528,20 @@ export class OrdersService {
     const autoMax = ownerPerms.max_amount != null ? Number(ownerPerms.max_amount) : autoMaxGlobal;
 
     let { updated, autoRefunds } = await this.db.transaction(async (tx: any) => {
+      // Lock + re-read inside the tx: a concurrent cancel/transition must not
+      // double-restock or double-refund based on the caller's stale snapshot.
+      if (typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw(Prisma.sql`SELECT id FROM "orders" WHERE id = ${order.id} FOR UPDATE`);
+      }
+      const freshStatus = (await tx.order.findUnique({ where: { id: order.id }, select: { status: true } }))?.status;
+      if (!freshStatus || !CANCELLABLE_STATUSES.includes(freshStatus as OrderStatus)) {
+        throw new BadRequestException(`An order that is ${freshStatus ?? 'missing'} cannot be cancelled`);
+      }
       for (const item of order.items) {
         if (!item.product_id) continue;
         await tx.product.update({
           where: { id: item.product_id },
-          data: { stock_quantity: { increment: item.quantity } },
+          data: { stock_quantity: { increment: item.quantity }, version: { increment: 1 } },
         });
       }
 
@@ -478,6 +556,12 @@ export class OrdersService {
       const refundablePayments = await tx.payment.findMany({
         where: { order_id: order.id, status: { in: [PaymentStatus.paid, PaymentStatus.partially_refunded] } },
       });
+      // Lock payment rows before aggregating remaining refundable amounts so
+      // a concurrent manual refund (which locks the same rows) cannot race
+      // this auto-refund calculation.
+      for (const locked of refundablePayments) {
+        await tx.$queryRaw(Prisma.sql`SELECT id FROM "payments" WHERE id = ${locked.id} FOR UPDATE`);
+      }
       for (const payment of refundablePayments) {
         if (payment.provider === 'cod' || disputeHold) continue;
         const counted = await tx.refund.aggregate({
@@ -526,29 +610,56 @@ export class OrdersService {
         paymentStatus = next;
       }
 
-      const updated = await tx.order.update({
-        where: { id: order.id },
+      const conditional = await tx.order.updateMany({
+        where: { id: order.id, status: freshStatus },
         data: {
           status: 'cancelled',
           payment_status: paymentStatus,
           notes: reason ? `${order.notes ? `${order.notes}\n` : ''}${reason}` : order.notes,
         },
-        include: orderInclude,
       });
-      try {
-        await tx.orderStatusHistory.create({
-          data: {
+      if (conditional.count === 0) {
+        throw new ConflictException('Order status changed concurrently during cancellation');
+      }
+      const updated = await tx.order.findUnique({ where: { id: order.id }, include: orderInclude });
+      if (!updated) throw new ConflictException('Order disappeared during cancellation');
+      await tx.orderStatusHistory.create({
+        data: {
+          order_id: order.id,
+          status: 'cancelled',
+          payment_status: paymentStatus,
+          actor_id: actor.id,
+          actor_role:
+            actor.id === order.buyer_id ? 'buyer' : isAdmin(actor) ? 'admin' : 'seller',
+          actor_name: actor.name ?? null,
+          note: reason,
+        },
+      });
+      await this.outbox.enqueueOrderChanged(tx, updated, [order.buyer_id, order.marketplace.owner_id], [
+        {
+          user_id: order.buyer_id,
+          payload: {
+            type: 'order:update',
             order_id: order.id,
             status: 'cancelled',
-            payment_status: paymentStatus,
-            actor_id: actor.id,
-            actor_role:
-              actor.id === order.buyer_id ? 'buyer' : isAdmin(actor) ? 'admin' : 'seller',
-            actor_name: actor.name ?? null,
-            note: reason,
+            title: 'Order updated',
+            body: `Order ${updated.order_number} was cancelled`,
           },
-        });
-      } catch {}
+        },
+        ...(actor.id === order.buyer_id
+          ? [
+              {
+                user_id: order.marketplace.owner_id,
+                payload: {
+                  type: 'order:cancelled',
+                  order_id: order.id,
+                  title: 'Buyer cancelled an order',
+                  body: `${updated.order_number}`,
+                },
+              },
+            ]
+          : []),
+      ]);
       return { updated, autoRefunds };
     });
 
@@ -556,15 +667,7 @@ export class OrdersService {
     for (const r of autoRefunds) {
       await this.audit.log({ actorId: actor.id, actorName: actor.name, actorType: 'system', source: 'order_cancel', action: 'refund.auto_create', entityType: 'refund', entityId: r.id, details: { order_id: updated.id, payment_id: r.payment_id, amount: r.amount, status: r.status } as any }).catch(() => undefined);
     }
-    this.emitOrderChanged(updated, `Order ${updated.order_number} was cancelled`);
-    if (actor.id === updated.buyer_id) {
-      this.realtime.emitNotification(updated.marketplace.owner_id, {
-        type: 'order:cancelled',
-        order_id: updated.id,
-        title: 'Buyer cancelled an order',
-        body: `${updated.order_number}`,
-      });
-    }
+    await this.outbox.processOnce();
     await this.broadcastStock(productIds);
     return updated;
   }

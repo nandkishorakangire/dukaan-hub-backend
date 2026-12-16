@@ -360,6 +360,10 @@ model Product {
   /// Dietary type for food listings: true = veg, false = non-veg, null = not applicable/unknown.
   is_veg               Boolean?
   stock_quantity   Int      @default(0)
+  /// Optimistic-lock version: incremented on every product mutation so a
+  /// stale seller edit (incl. absolute stock sets) conflicts instead of
+  /// silently overwriting concurrent order stock decrements.
+  version          Int      @default(1)
   image_url        String?
   image_asset_id   String?  @db.Uuid
   image_width      Int?
@@ -862,6 +866,25 @@ model VideoAnalyticsEvent {
   @@map("video_analytics_events")
 }
 
+
+/// Transactional outbox: rows written in the same tx as business changes,
+/// relayed at-least-once by OutboxService (realtime emits/notifications).
+model OutboxEvent {
+  id             String    @id @default(uuid()) @db.Uuid
+  event_type     String
+  aggregate_type String
+  aggregate_id   String?
+  payload        Json
+  status         String    @default("pending")
+  attempts       Int       @default(0)
+  last_error     String?
+  created_at     DateTime  @default(now())
+  updated_at     DateTime  @updatedAt
+  sent_at        DateTime?
+
+  @@index([status, created_at])
+  @@map("outbox_events")
+}
 model Coupon {
   id           String     @id @default(uuid()) @db.Uuid
   code         String     @unique

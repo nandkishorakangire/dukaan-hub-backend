@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -263,9 +264,7 @@ export class ProductsService {
 
     const imageUrl = dto.image_asset_id !== undefined ? await this.uploads.resolvePublicAssetUrl(dto.image_asset_id, user.id, user.role) : dto.image_url;
 
-    const updated = await this.db.updateOne('product', {
-      where: { id },
-      data: {
+    const data: Record<string, any> = {
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
         ...(dto.description !== undefined ? { description: dto.description } : {}),
         ...(dto.price !== undefined ? { price: dto.price } : {}),
@@ -299,9 +298,18 @@ export class ProductsService {
             : { category: { disconnect: true } }
           : {}),
         ...(dto.is_active !== undefined ? { is_active: dto.is_active } : {}),
-      } as any,
-      include: productInclude,
-    });
+      } as any;
+    data.version = { increment: 1 };
+    let updated: any;
+    if (dto.version !== undefined) {
+      const conditional = await this.db.updateMany('product', { where: { id, version: dto.version }, data });
+      if (conditional.count === 0) {
+        throw new ConflictException('Product was modified concurrently; reload and retry');
+      }
+      updated = await this.db.findOne('product', { where: { id }, include: productInclude });
+    } else {
+      updated = await this.db.updateOne('product', { where: { id }, data, include: productInclude });
+    }
 
     if (dto.stock_quantity !== undefined) {
       this.realtime.emitProductStock(updated.marketplace_id, {
@@ -313,14 +321,26 @@ export class ProductsService {
     return updated;
   }
 
-  async updateStock(id: string, user: AuthenticatedUser, stockQuantity: number) {
+  async updateStock(id: string, user: AuthenticatedUser, stockQuantity: number, expectedVersion?: number) {
     const product = await this.findProduct(id);
     await this.marketplaces.assertOwned(product.marketplace_id, user);
 
-    const updated = await this.db.updateOne('product', {
-      where: { id },
-      data: { stock_quantity: stockQuantity },
-    });
+    let updated: any;
+    if (expectedVersion !== undefined) {
+      const conditional = await this.db.updateMany('product', {
+        where: { id, version: expectedVersion },
+        data: { stock_quantity: stockQuantity, version: { increment: 1 } },
+      });
+      if (conditional.count === 0) {
+        throw new ConflictException('Product was modified concurrently; reload and retry');
+      }
+      updated = await this.db.findOne('product', { where: { id } });
+    } else {
+      updated = await this.db.updateOne('product', {
+        where: { id },
+        data: { stock_quantity: stockQuantity, version: { increment: 1 } },
+      });
+    }
 
     this.realtime.emitProductStock(updated.marketplace_id, {
       product_id: updated.id,

@@ -278,6 +278,33 @@ export class RazorpayPaymentGateway implements PaymentGatewayAdapter {
     }
 
     const authorization = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+
+    // Recovery: if a previous attempt crashed after Razorpay created the
+    // refund but before we persisted provider_refund_id, find it by our
+    // refund_id note instead of creating a second refund.
+    try {
+      const existingRes = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpayPaymentId)}/refunds`, {
+        method: 'GET',
+        headers: { Authorization: `Basic ${authorization}` },
+        signal: AbortSignal.timeout(RAZORPAY_TIMEOUT_MS),
+      });
+      if (existingRes.ok) {
+        const existingData: any = await existingRes.json().catch(() => null);
+        const items = Array.isArray(existingData?.items) ? existingData.items : [];
+        const found = items.find((r: any) => r?.notes?.refund_id === context.refund.id);
+        if (found?.id) {
+          const rpStatus = typeof found.status === 'string' ? found.status : 'pending';
+          return {
+            providerRefundId: found.id,
+            status: rpStatus === 'processed' ? 'succeeded' : rpStatus === 'failed' ? 'failed' : 'processing',
+            payloadPatch: { razorpay_refund: found, recovered_existing: true },
+          };
+        }
+      }
+    } catch {
+      // Fall through and create the refund as before.
+    }
+
     let response: Response;
     try {
       response = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpayPaymentId)}/refunds`, {

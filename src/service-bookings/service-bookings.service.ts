@@ -167,53 +167,78 @@ export class ServiceBookingsService {
       throw new BadRequestException('This listing cannot be booked as a service');
     }
 
-    const duration = product.duration_minutes ?? 60;
     const start = new Date(dto.scheduled_at);
     if (Number.isNaN(start.getTime())) throw new BadRequestException('Invalid scheduled_at');
     if (start.getTime() <= Date.now()) {
       throw new BadRequestException('scheduled_at must be in the future');
     }
-    const ends = new Date(start.getTime() + duration * 60_000);
 
-    const win = this.openingWindow(product.marketplace, start);
-    if (!win) throw new BadRequestException('The provider is closed on that day');
-    const startMinutes = start.getHours() * 60 + start.getMinutes();
-    if (startMinutes < win.open || startMinutes + duration > win.close) {
-      throw new BadRequestException('Selected time is outside opening hours');
-    }
+    // Serialize booking creation per product: lock the product row, then
+    // re-read it and run the conflict check + insert in one transaction so
+    // concurrent requests cannot double-book the same slot.
+    const booking = await this.db.transaction(async (tx: any) => {
+      if (typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "products" WHERE id = ${product.id} FOR UPDATE`;
+      }
+      const fresh = (await tx.product.findUnique({
+        where: { id: product.id },
+        include: { marketplace: true },
+      })) ?? product;
+      if (fresh.listing_type !== 'service' || !fresh.is_active) {
+        throw new BadRequestException('This listing cannot be booked as a service');
+      }
 
-    const conflicts = await this.db.findMany('serviceBooking', {
-      where: {
-        product_id: product.id,
-        status: { in: ['pending', 'confirmed'] },
-        scheduled_at: { lt: ends },
-        ends_at: { gt: start },
-      },
-      select: { id: true },
-    });
-    if (conflicts.length) {
-      throw new ConflictException('That time slot is already booked');
-    }
+      const duration = fresh.duration_minutes ?? 60;
+      const ends = new Date(start.getTime() + duration * 60_000);
 
-    const sequence = await this.bookingSequence(product.marketplace_id, start, false);
-    const bookingNumber = this.buildBookingNumber(
-      { status: 'pending', marketplaceName: product.marketplace?.name ?? '', scheduledAt: start },
-      sequence,
-    );
-    const booking = await this.db.create('serviceBooking', {
-      data: {
-        booking_number: bookingNumber,
-        product_id: product.id,
-        marketplace_id: product.marketplace_id,
-        buyer_id: user.id,
-        scheduled_at: start,
-        ends_at: ends,
-        duration_minutes: duration,
-        price: product.price,
-        status: 'pending',
-        notes: dto.notes?.trim() || null,
-      },
-      include: bookingInclude,
+      const win = this.openingWindow(fresh.marketplace, start);
+      if (!win) throw new BadRequestException('The provider is closed on that day');
+      const startMinutes = start.getHours() * 60 + start.getMinutes();
+      if (startMinutes < win.open || startMinutes + duration > win.close) {
+        throw new BadRequestException('Selected time is outside opening hours');
+      }
+
+      const conflicts = await tx.serviceBooking.findMany({
+        where: {
+          product_id: fresh.id,
+          status: { in: ['pending', 'confirmed'] },
+          scheduled_at: { lt: ends },
+          ends_at: { gt: start },
+        },
+        select: { id: true },
+      });
+      if (conflicts.length) {
+        throw new ConflictException('That time slot is already booked');
+      }
+
+      const yearStart = new Date(start.getFullYear(), 0, 1);
+      const yearEnd = new Date(start.getFullYear() + 1, 0, 1);
+      const sequence =
+        (await tx.serviceBooking.count({
+          where: {
+            marketplace_id: fresh.marketplace_id,
+            scheduled_at: { gte: yearStart, lt: yearEnd, lte: start },
+          },
+        })) + 1;
+      const bookingNumber = this.buildBookingNumber(
+        { status: 'pending', marketplaceName: fresh.marketplace?.name ?? '', scheduledAt: start },
+        sequence,
+      );
+      return tx.serviceBooking.create({
+        data: {
+          booking_number: bookingNumber,
+          product_id: fresh.id,
+          marketplace_id: fresh.marketplace_id,
+          buyer_id: user.id,
+          scheduled_at: start,
+          ends_at: ends,
+          duration_minutes: duration,
+          price: fresh.price,
+          status: 'pending',
+          notes: dto.notes?.trim() || null,
+        },
+        include: bookingInclude,
+      });
     });
     this.emitUpdate(booking);
     return booking;
@@ -294,11 +319,20 @@ export class ServiceBookingsService {
       throw new BadRequestException(`Cannot move a ${booking.status} booking to ${dto.status}`);
     }
 
-    let updated = await this.db.updateOne('serviceBooking', {
-      where: { id },
-      data: { status: dto.status },
-      include: bookingInclude,
+    let updated = await this.db.transaction(async (tx: any) => {
+      if (typeof tx.$queryRaw === 'function') {
+        await tx.$queryRaw`SELECT id FROM "service_bookings" WHERE id = ${id} FOR UPDATE`;
+      }
+      const conditional = await tx.serviceBooking.updateMany({
+        where: { id, status: booking.status },
+        data: { status: dto.status },
+      });
+      if (conditional.count === 0) {
+        throw new ConflictException('Booking status changed concurrently');
+      }
+      return tx.serviceBooking.findUnique({ where: { id }, include: bookingInclude });
     });
+    if (!updated) throw new NotFoundException('Booking not found');
     if (dto.status === 'confirmed' || dto.status === 'completed') {
       updated = await this.refreshBookingNumber(id);
     }

@@ -119,13 +119,26 @@ export class CreateProductDto {
   is_active?: boolean;
 }
 
-export class UpdateProductDto extends PartialType(CreateProductDto) {}
+export class UpdateProductDto extends PartialType(CreateProductDto) {
+  /** Optimistic-lock version from the last read; mismatch = concurrent edit conflict. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  version?: number;
+}
 
 export class UpdateStockDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
   stock_quantity: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  version?: number;
 }
 
 export class ListProductsQueryDto extends PaginationQueryDto {
