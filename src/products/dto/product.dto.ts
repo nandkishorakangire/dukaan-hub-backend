@@ -75,6 +75,10 @@ export class CreateProductDto {
   delivery_eta_minutes?: number;
 
   @IsOptional()
+  @IsBoolean()
+  is_veg?: boolean;
+
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(0)

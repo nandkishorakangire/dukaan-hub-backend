@@ -46,6 +46,7 @@ type ProductSeed = {
   listing_type?: 'product' | 'service';
   duration_minutes?: number;
   delivery_eta_minutes?: number;
+  is_veg?: boolean;
   stock_quantity: number;
   image_url?: string;
   image_width?: number;
@@ -617,6 +618,7 @@ const MARKETPLACES: MarketplaceSeed[] = [
     products: [
       {
         name: 'Chocolate Cake 1kg',
+        is_veg: true,
         description: 'Rich Belgian chocolate ganache.',
         price: 650,
         mrp: 800,
@@ -629,6 +631,7 @@ const MARKETPLACES: MarketplaceSeed[] = [
       },
       {
         name: 'Garlic Bread',
+        is_veg: true,
         price: 120,
         stock_quantity: 25,
         image_url: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=400',
@@ -639,6 +642,7 @@ const MARKETPLACES: MarketplaceSeed[] = [
       },
       {
         name: 'Margherita Pizza',
+        is_veg: true,
         description: 'Wood-fired pizza with fresh basil.',
         price: 299,
         mrp: 399,
@@ -651,6 +655,7 @@ const MARKETPLACES: MarketplaceSeed[] = [
       },
       {
         name: 'Pasta Bowl',
+        is_veg: true,
         description: 'Fresh pasta tossed in garden sauce.',
         price: 249,
         mrp: 329,
@@ -663,6 +668,7 @@ const MARKETPLACES: MarketplaceSeed[] = [
       },
       {
         name: 'Gourmet Burgers',
+        is_veg: false,
         description: 'Double smashed patties, brioche buns.',
         price: 199,
         mrp: 279,
@@ -1163,6 +1169,8 @@ async function seed(): Promise<void> {
           seedProduct.listing_type === 'service'
             ? null
             : (seedProduct.delivery_eta_minutes ?? null),
+        is_veg:
+          seedProduct.listing_type === 'service' ? null : (seedProduct.is_veg ?? null),
         stock_quantity: seedProduct.stock_quantity,
         image_url: seedProduct.image_url ?? null,
         image_width: seedProduct.image_width ?? null,

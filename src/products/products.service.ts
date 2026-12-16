@@ -232,6 +232,7 @@ export class ProductsService {
         duration_minutes:
           dto.listing_type === 'service' ? (dto.duration_minutes ?? null) : null,
         delivery_eta_minutes: dto.delivery_eta_minutes ?? null,
+        is_veg: dto.listing_type === 'service' ? null : (dto.is_veg ?? null),
         stock_quantity: dto.stock_quantity ?? 0,
         image_url: imageUrl,
         image_asset_id: dto.image_asset_id,
@@ -285,6 +286,7 @@ export class ProductsService {
         ...(dto.delivery_eta_minutes !== undefined
           ? { delivery_eta_minutes: dto.delivery_eta_minutes }
           : {}),
+        ...(dto.is_veg !== undefined ? { is_veg: dto.is_veg } : {}),
         ...(dto.stock_quantity !== undefined ? { stock_quantity: dto.stock_quantity } : {}),
         ...(imageUrl !== undefined ? { image_url: imageUrl } : {}),
         ...(dto.image_asset_id !== undefined ? { image_asset_id: dto.image_asset_id } : {}),

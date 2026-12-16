@@ -357,6 +357,8 @@ model Product {
   duration_minutes Int?
   /// Seller-set delivery time for this listing in minutes; null = marketplace default.
   delivery_eta_minutes Int?
+  /// Dietary type for food listings: true = veg, false = non-veg, null = not applicable/unknown.
+  is_veg               Boolean?
   stock_quantity   Int      @default(0)
   image_url        String?
   image_asset_id   String?  @db.Uuid
