@@ -56,9 +56,14 @@ describe('AuditService', () => {
     (db.findMany as jest.Mock).mockResolvedValue([{ id: 'a1' }]);
     (db.count as jest.Mock).mockResolvedValue(1);
 
-    const result = await service.list(adminUser, { page: 1, limit: 20, entityType: 'user' });
+    const result = await service.list(adminUser, { page: 1, limit: 20, entityType: 'user', entityId: 'u2', requestId: 'req-9' });
 
     expect(db.findMany).toHaveBeenCalled();
+    expect((db.findMany as jest.Mock).mock.calls[0][1].where).toMatchObject({
+      entity_type: 'user',
+      entity_id: 'u2',
+      request_id: 'req-9',
+    });
     expect(result.meta.total).toBe(1);
     expect(result.data).toHaveLength(1);
     expect(result.scope).toBe('all');

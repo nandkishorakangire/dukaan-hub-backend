@@ -1,6 +1,6 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { Prisma, Role } from '@prisma/client';
-import { currentRequestId } from '../common/request-context';
+import { currentRequestId, requestContext } from '../common/request-context';
 import { AuthenticatedUser, hasRole, isAdmin, isFullAdmin } from '../common/types/authenticated-user';
 import { DbService } from '../db/db.service';
 import { SettingsService } from '../settings/settings.service';
@@ -75,7 +75,7 @@ export class AuditService {
     entityId?: string | null;
     details?: Prisma.InputJsonValue;
   }) {
-    return this.db.create('auditLog', {
+    const row = await this.db.create('auditLog', {
       data: {
         actor_id: input.actorId ?? null,
         actor_name: input.actorName ?? null,
@@ -88,6 +88,9 @@ export class AuditService {
         details: (sanitizeAuditValue(input.details) as Prisma.InputJsonValue | undefined) ?? undefined,
       },
     });
+    const store = requestContext.getStore();
+    if (store) store.auditLogged = true;
+    return row;
   }
 
 
@@ -118,10 +121,12 @@ export class AuditService {
       page: number;
       limit: number;
       entityType?: string;
+      entityId?: string;
       actorId?: string;
       actorType?: string;
       source?: string;
       action?: string;
+      requestId?: string;
       dateFrom?: string;
       dateTo?: string;
     },
@@ -132,6 +137,8 @@ export class AuditService {
 
     const where: Prisma.AuditLogWhereInput = {
       ...(query.entityType ? { entity_type: query.entityType } : {}),
+      ...(query.entityId ? { entity_id: query.entityId } : {}),
+      ...(query.requestId ? { request_id: query.requestId } : {}),
       ...(query.actorId ? { actor_id: query.actorId } : {}),
       ...(query.actorType ? { actor_type: query.actorType } : {}),
       ...(query.source ? { source: query.source } : {}),
@@ -184,13 +191,15 @@ export class AuditService {
 
   async export(
     user: AuthenticatedUser,
-    query: { entityType?: string; actorId?: string; actorType?: string; source?: string; action?: string; dateFrom?: string; dateTo?: string; format?: 'csv' | 'json' },
+    query: { entityType?: string; entityId?: string; actorId?: string; actorType?: string; source?: string; action?: string; requestId?: string; dateFrom?: string; dateTo?: string; format?: 'csv' | 'json' },
   ) {
     const cfg = await this.settings.list().catch(() => ({} as Record<string, string>));
     const scope = resolveScope(user, cfg.admin_role_assignments);
     if (scope === 'none') throw new ForbiddenException('Audit access denied');
     const where: Prisma.AuditLogWhereInput = {
       ...(query.entityType ? { entity_type: query.entityType } : {}),
+      ...(query.entityId ? { entity_id: query.entityId } : {}),
+      ...(query.requestId ? { request_id: query.requestId } : {}),
       ...(query.actorId ? { actor_id: query.actorId } : {}),
       ...(query.actorType ? { actor_type: query.actorType } : {}),
       ...(query.source ? { source: query.source } : {}),

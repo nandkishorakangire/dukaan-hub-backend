@@ -94,4 +94,18 @@ describe('PaymentsService gateway webhook dedupe/idempotency', () => {
     expect((svc as any).applyPaymentEvent).toHaveBeenCalledWith({ id: 'p1', reference: 'ref1' }, 'paid', 'payment.captured', { gateway: 'rzp' });
     expect(prisma.webhookEventLog.update).toHaveBeenCalled();
   });
+
+  it('resumes processing when a duplicate delivery finds the first attempt stuck in received', async () => {
+    const { svc, prisma, gateways } = build();
+    gateways.webhook.mockReturnValue({ normalizeWebhook: jest.fn().mockResolvedValue({ eventId: 'evt_stuck', event: 'payment.captured', status: 'paid', reference: 'ref1' }) });
+    prisma.webhookEventLog.create.mockRejectedValue({ code: 'P2002' });
+    (prisma.webhookEventLog as any).findUnique = jest.fn().mockResolvedValue({ status: 'received' });
+    prisma.payment.findUnique.mockResolvedValue({ id: 'p1', reference: 'ref1' });
+    (svc as any).applyPaymentEvent = jest.fn().mockResolvedValue({ received: true });
+
+    const res = await svc.handleGatewayWebhook('razorpay', Buffer.from('{}'), 'sig');
+
+    expect(res).toEqual({ received: true });
+    expect((svc as any).applyPaymentEvent).toHaveBeenCalledWith({ id: 'p1', reference: 'ref1' }, 'paid', 'payment.captured', undefined);
+  });
 });

@@ -1,4 +1,5 @@
-import { HttpException, HttpStatus, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
 import { JobDefinition, JobRunResult, JobStatus, JobTrigger } from './jobs.types';
 
 type Runtime = {
@@ -18,6 +19,8 @@ type Runtime = {
 export class JobsService implements OnModuleDestroy {
   private readonly logger = new Logger(JobsService.name);
   private readonly jobs = new Map<string, Runtime>();
+
+  constructor(@Optional() private readonly audit?: AuditService) {}
 
   onModuleDestroy() {
     for (const job of this.jobs.values()) {
@@ -166,12 +169,43 @@ export class JobsService implements OnModuleDestroy {
     if (r.history.length > 50) r.history.length = 50;
   }
 
+  private async recordAudit(r: Runtime, result: JobRunResult): Promise<void> {
+    if (!this.audit) return;
+    const action = result.skipped ? 'job.run.skipped' : result.ok ? 'job.run.success' : 'job.run.failure';
+    const data: any = (result as any).data;
+    const details: Record<string, unknown> = {
+      trigger: result.trigger,
+      ok: result.ok,
+      skipped: !!result.skipped,
+      took_ms: result.tookMs,
+    };
+    if (result.attempt !== undefined) details.attempt = result.attempt;
+    if (result.reason) details.reason = result.reason;
+    if (result.error) details.error = String(result.error).slice(0, 500);
+    if (data !== undefined) {
+      details.data_type = Array.isArray(data) ? 'array' : typeof data;
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
+        details.data_keys = Object.keys(data).slice(0, 50);
+      }
+    }
+    await this.audit
+      .log({
+        actorType: 'system',
+        source: result.trigger,
+        action,
+        entityType: 'job',
+        entityId: r.def.id,
+        details: details as any,
+      })
+      .catch(() => undefined);
+  }
+
   private async run(r: Runtime, trigger: JobTrigger): Promise<JobRunResult> {
     if (r.inFlight) return r.inFlight;
     // Manual runs are explicit; scheduled/automatic triggers respect the enabled flag.
     if (!r.def.enabled && trigger !== 'manual') {
       const skipped: JobRunResult = { ok: false, skipped: true, reason: 'disabled', trigger, startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(), tookMs: 0 };
-      this.pushHistory(r, skipped); r.totalSkipped++; return skipped;
+      this.pushHistory(r, skipped); r.totalSkipped++; await this.recordAudit(r, skipped); return skipped;
     }
 
     r.inFlight = (async () => {
@@ -181,7 +215,7 @@ export class JobsService implements OnModuleDestroy {
         try {
           const data = await this.withTimeout(r.def.run({ trigger, attempt }), Math.max(1000, r.def.timeoutMs), `Job ${r.def.id}`);
           const result: JobRunResult = { ok: true, trigger, startedAt: new Date(started).toISOString(), finishedAt: new Date().toISOString(), tookMs: Date.now() - started, attempt, data };
-          this.pushHistory(r, result); r.totalRuns++; return result;
+          this.pushHistory(r, result); r.totalRuns++; await this.recordAudit(r, result); return result;
         } catch (e: any) {
           lastErr = e;
           if (attempt < Math.max(0, r.def.maxRetries)) {
@@ -191,7 +225,7 @@ export class JobsService implements OnModuleDestroy {
         }
       }
       const result: JobRunResult = { ok: false, trigger, startedAt: new Date(started).toISOString(), finishedAt: new Date().toISOString(), tookMs: Date.now() - started, error: lastErr?.message || String(lastErr) };
-      this.pushHistory(r, result); r.totalRuns++; r.totalFailures++; this.logger.warn(`Job ${r.def.id} failed (${trigger}): ${result.error}`); return result;
+      this.pushHistory(r, result); r.totalRuns++; r.totalFailures++; this.logger.warn(`Job ${r.def.id} failed (${trigger}): ${result.error}`); await this.recordAudit(r, result); return result;
     })().finally(() => { r.inFlight = null; });
 
     return r.inFlight;

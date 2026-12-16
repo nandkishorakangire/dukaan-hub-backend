@@ -19,6 +19,27 @@ interface DiskInfo {
   usedPercent: number;
 }
 
+interface FileEntry {
+  name: string;
+  path: string;
+  type: 'directory' | 'file' | 'other';
+  size: number;
+  modifiedAt: string;
+}
+
+interface FileListResponse {
+  path: string;
+  parent: string;
+  entries: FileEntry[];
+  truncated: boolean;
+}
+
+interface FileContentResponse {
+  path: string;
+  size: number;
+  content: string;
+}
+
 interface StorageProviderStatus {
   driver: string;
   configured: boolean;
@@ -48,6 +69,14 @@ interface UtilityHealthResponse {
       external: number;
       arrayBuffers: number;
     };
+    host?: {
+      totalMemBytes: number;
+      freeMemBytes: number;
+      loadAverage: number[];
+      cpuCount: number;
+      cpuModel: string;
+      osUptimeSeconds: number;
+    };
   };
   dependencies: Record<string, string>;
   storage?: {
@@ -73,6 +102,12 @@ export default function ServerUtilitiesPage() {
   const [data, setData] = useState<UtilityHealthResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [files, setFiles] = useState<FileListResponse | null>(null);
+  const [fileContent, setFileContent] = useState<FileContentResponse | null>(null);
+  const [cleanupResult, setCleanupResult] = useState('');
+  const [cleanupLimit, setCleanupLimit] = useState('200');
+  const [quarantineMissing, setQuarantineMissing] = useState(false);
+  const [maintenanceBusy, setMaintenanceBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -93,6 +128,53 @@ export default function ServerUtilitiesPage() {
     const timer = window.setInterval(() => void load(), 30_000);
     return () => window.clearInterval(timer);
   }, [load]);
+
+  const loadFiles = useCallback(async (path: string) => {
+    try {
+      const res = await monitorFetch(`/monitor/utilities/files?path=${encodeURIComponent(path)}`);
+      if (!res.ok) throw new Error(`Files endpoint returned ${res.status}`);
+      setFiles((await res.json()) as FileListResponse);
+      setFileContent(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to list files');
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadFiles('');
+  }, [loadFiles]);
+
+  const viewFile = async (path: string) => {
+    try {
+      const res = await monitorFetch(`/monitor/utilities/files/content?path=${encodeURIComponent(path)}`);
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.message || `Could not view file (status ${res.status}). Viewing requires system_admin.`);
+      setFileContent(body as FileContentResponse);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to view file');
+    }
+  };
+
+  const runCleanup = async (dryRun: boolean) => {
+    if (!dryRun && !window.confirm('Run media orphan cleanup now? This deletes storage objects for already-deleted media assets. Use Dry run first if unsure.')) return;
+    setMaintenanceBusy(true);
+    try {
+      const res = await monitorFetch('/monitor/utilities/maintenance/media-cleanup', {
+        method: 'POST',
+        body: JSON.stringify({ dryRun, limit: Number(cleanupLimit) || 200, quarantineMissing }),
+      });
+      const body = await res.json().catch(() => ({}));
+      setCleanupResult(JSON.stringify(body, null, 2));
+      if (!res.ok) setError(`Media cleanup failed (status ${res.status}): ${body?.message || 'system_admin required'}`);
+      else setError(null);
+      void load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Media cleanup failed');
+    } finally {
+      setMaintenanceBusy(false);
+    }
+  };
 
   const checksOk = data?.checks.filter((check) => check.state === 'ok').length ?? 0;
   const checkCount = data?.checks.length ?? 0;
@@ -224,7 +306,7 @@ export default function ServerUtilitiesPage() {
       </Panel>
 
       <div className="split">
-        <Panel title="Disk space" subtitle="Application directory, uploads and temporary files">
+        <Panel title="Disk space" subtitle="Application host filesystem (app directory, uploads, temp) — not the managed DB VM">
           <div className="panel-body">
             {data ? (
               data.disk.map((disk) => (
@@ -292,6 +374,26 @@ export default function ServerUtilitiesPage() {
                   <span>Array buffers</span>
                   <strong>{formatBytes(data.runtime.memory.arrayBuffers)}</strong>
                 </div>
+                {data.runtime.host ? (
+                  <>
+                    <div className="kv">
+                      <span>Host CPUs</span>
+                      <strong>{data.runtime.host.cpuCount} · {data.runtime.host.cpuModel}</strong>
+                    </div>
+                    <div className="kv">
+                      <span>Host memory free</span>
+                      <strong>{formatBytes(data.runtime.host.freeMemBytes)} / {formatBytes(data.runtime.host.totalMemBytes)}</strong>
+                    </div>
+                    <div className="kv">
+                      <span>Load average (1/5/15m)</span>
+                      <strong>{data.runtime.host.loadAverage.map((v) => v.toFixed(2)).join(' · ')}</strong>
+                    </div>
+                    <div className="kv">
+                      <span>Host uptime</span>
+                      <strong>{formatUptime(data.runtime.host.osUptimeSeconds)}</strong>
+                    </div>
+                  </>
+                ) : null}
               </>
             ) : (
               <div className="skeleton" />
@@ -299,6 +401,87 @@ export default function ServerUtilitiesPage() {
           </div>
         </Panel>
       </div>
+
+      <Panel title="Server files" subtitle="Read-only browser inside the application directory (`.git`/`node_modules` hidden; viewing text files requires system_admin)">
+        <div className="panel-body">
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
+            <span className="chip"><Icon name="server" size={14} /> {files ? (files.path || '.') : '…'}</span>
+            {files && files.path ? (
+              <button type="button" className="ghost-btn" onClick={() => void loadFiles(files.parent)}>Up one level</button>
+            ) : null}
+            <button type="button" className="ghost-btn" onClick={() => void loadFiles(files?.path ?? '')}>
+              <Icon name="refresh" size={14} /> Refresh
+            </button>
+            {files?.truncated ? <span className="muted">Showing first 500 entries</span> : null}
+          </div>
+          {files ? (
+            <div className="table-wrap">
+              <table className="req-table">
+                <thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Modified</th></tr></thead>
+                <tbody>
+                  {files.entries.map((entry) => (
+                    <tr key={entry.path}>
+                      <td>
+                        {entry.type === 'directory' ? (
+                          <button type="button" className="ghost-btn" style={{ padding: '4px 10px' }} onClick={() => void loadFiles(entry.path)}>
+                            <Icon name="server" size={13} /> {entry.name}
+                          </button>
+                        ) : entry.type === 'file' ? (
+                          <button type="button" className="ghost-btn" style={{ padding: '4px 10px' }} onClick={() => void viewFile(entry.path)}>
+                            <Icon name="requests" size={13} /> {entry.name}
+                          </button>
+                        ) : (
+                          <span className="muted">{entry.name}</span>
+                        )}
+                      </td>
+                      <td className="muted">{entry.type}</td>
+                      <td className="muted">{entry.type === 'file' ? formatBytes(entry.size) : '—'}</td>
+                      <td className="muted">{formatClock(entry.modifiedAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {files.entries.length === 0 ? <p className="empty" style={{ margin: 0, padding: '16px 18px' }}>Empty directory.</p> : null}
+            </div>
+          ) : (
+            <div className="skeleton" />
+          )}
+          {fileContent ? (
+            <div style={{ marginTop: 16 }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+                <strong className="mono">{fileContent.path}</strong>
+                <span className="muted">{formatBytes(fileContent.size)}</span>
+                <button type="button" className="ghost-btn" onClick={() => setFileContent(null)}>Close</button>
+              </div>
+              <pre className="metrics-output">{fileContent.content}</pre>
+            </div>
+          ) : null}
+        </div>
+      </Panel>
+
+      <Panel title="Daily maintenance" subtitle="Media orphan cleanup (also schedulable as the `media-cleanup` job in the Jobs tab; disabled by default)">
+        <div className="panel-body">
+          <p className="empty" style={{ margin: '0 0 12px' }}>
+            Deletes storage objects left behind by already-deleted media assets. Always Dry run first — dry run changes nothing.
+          </p>
+          <div className="metrics-toolbar">
+            <input type="number" value={cleanupLimit} onChange={(e) => setCleanupLimit(e.target.value)} placeholder="Limit (1–2000)" aria-label="Cleanup limit" style={{ maxWidth: 180 }} />
+            <label style={{ display: 'inline-flex', gap: 8, alignItems: 'center', color: 'var(--muted)' }}>
+              <input type="checkbox" checked={quarantineMissing} onChange={(e) => setQuarantineMissing(e.target.checked)} />
+              Also quarantine active assets whose objects are missing
+            </label>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" className="ghost-btn" disabled={maintenanceBusy} onClick={() => void runCleanup(true)}>
+              <Icon name="play" size={14} /> Dry run
+            </button>
+            <button type="button" className="run-btn" disabled={maintenanceBusy} onClick={() => void runCleanup(false)}>
+              <Icon name="play" size={14} /> {maintenanceBusy ? 'Running…' : 'Run cleanup'}
+            </button>
+          </div>
+          {cleanupResult ? <pre className="metrics-output" style={{ marginTop: 14 }}>{cleanupResult}</pre> : null}
+        </div>
+      </Panel>
 
       <Panel
         title="Storage providers"

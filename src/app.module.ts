@@ -13,12 +13,16 @@ import { AdsModule } from './ads/ads.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { AutomatedTestingModule } from './automated-testing/automated-testing.module';
 import { MonitoringModule } from './monitoring/monitoring.module';
+import { OutboxModule } from './outbox/outbox.module';
 import { MonitorToolsModule } from './monitor-tools/monitor-tools.module';
 import { MonitorAuthModule } from './monitor-auth/monitor-auth.module';
 import { AdminPersonalModule } from './admin-personal/admin-personal.module';
 import { JobsModule } from './jobs/jobs.module';
 import { DbGatewayModule } from './db-gateway/db-gateway.module';
 import { RequestStatsMiddleware } from './monitoring/request-stats.middleware';
+import { ActivityAuditMiddleware } from './audit/activity-audit.middleware';
+import { IpBlocklistMiddleware } from './monitoring/ip-blocklist.middleware';
+import { CustomPolicyGuard } from './monitoring/custom-policy.guard';
 import { AddressesModule } from './addresses/addresses.module';
 import { AppController } from './app.controller';
 import { AuthModule } from './auth/auth.module';
@@ -33,7 +37,6 @@ import { ChatModule } from './chat/chat.module';
 import { CouponsModule } from './coupons/coupons.module';
 import { SettingsModule } from './settings/settings.module';
 import { AuditModule } from './audit/audit.module';
-import { OutboxModule } from './outbox/outbox.module';
 import { RefundsModule } from './refunds/refunds.module';
 import { DisputesModule } from './disputes/disputes.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
@@ -151,6 +154,7 @@ function resolveNodeEnv(): string | undefined {
     }),
     DatabaseModule,
     MonitoringModule,
+    OutboxModule,
     AutomatedTestingModule,
     MonitorAuthModule,
     JobsModule,
@@ -184,7 +188,6 @@ function resolveNodeEnv(): string | undefined {
     CouponsModule,
     SettingsModule,
     AuditModule,
-    OutboxModule,
     RefundsModule,
     DisputesModule,
   ],
@@ -194,6 +197,7 @@ function resolveNodeEnv(): string | undefined {
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
     { provide: APP_GUARD, useClass: AdminScopeGuard },
+    { provide: APP_GUARD, useClass: CustomPolicyGuard },
     {
       provide: APP_PIPE,
       useValue: new ValidationPipe({
@@ -210,7 +214,7 @@ function resolveNodeEnv(): string | undefined {
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
     consumer
-      .apply(RequestStatsMiddleware)
+      .apply(RequestStatsMiddleware, ActivityAuditMiddleware, IpBlocklistMiddleware)
       .forRoutes('{*path}');
   }
 }

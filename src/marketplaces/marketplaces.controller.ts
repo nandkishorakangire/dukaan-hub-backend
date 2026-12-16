@@ -18,6 +18,7 @@ import { AdminScopes } from '../common/decorators/admin-scope.decorator';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { AuditService } from '../audit/audit.service';
 import { MarketplacesService } from './marketplaces.service';
+import { auditFieldChanges } from '../common/utils/audit-changes';
 import {
   CreateMarketplaceDto,
   ListMarketplacesQueryDto,
@@ -110,6 +111,7 @@ export class MarketplacesController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: UpdateMarketplaceDto,
   ) {
+    const before = await this.marketplaces.getById(id).catch(() => null);
     const result = await this.marketplaces.update(id, user, dto);
     await this.audit.log({
       actorId: user.id,
@@ -118,7 +120,10 @@ export class MarketplacesController {
       action: 'marketplace.update',
       entityType: 'marketplace',
       entityId: id,
-      details: dto as any,
+      details: {
+        ...dto,
+        changes: auditFieldChanges(before as any, dto as any, ['name', 'delivery_eta_minutes', 'is_published', 'published']),
+      } as any,
     });
     return result;
   }
@@ -180,6 +185,7 @@ export class AdminMarketplacesController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: UpdateMarketplaceDto,
   ) {
+    const before = await this.marketplaces.getById(id).catch(() => null);
     const result = await this.marketplaces.update(id, user, dto);
     await this.audit.log({
       actorId: user.id,
@@ -188,7 +194,10 @@ export class AdminMarketplacesController {
       action: 'marketplace.update',
       entityType: 'marketplace',
       entityId: id,
-      details: dto as any,
+      details: {
+        ...dto,
+        changes: auditFieldChanges(before as any, dto as any, ['name', 'delivery_eta_minutes', 'is_published', 'published']),
+      } as any,
     });
     return result;
   }

@@ -23,10 +23,12 @@ export class AuditController {
     @Query('page') page = '1',
     @Query('limit') limit = '20',
     @Query('entityType') entityType?: string,
+    @Query('entityId') entityId?: string,
     @Query('actorId') actorId?: string,
     @Query('actorType') actorType?: string,
     @Query('source') source?: string,
     @Query('action') action?: string,
+    @Query('requestId') requestId?: string,
     @Query('dateFrom') dateFrom?: string,
     @Query('dateTo') dateTo?: string,
   ) {
@@ -34,14 +36,16 @@ export class AuditController {
       page: Math.max(1, Number(page) || 1),
       limit: Math.min(100, Math.max(1, Number(limit) || 20)),
       entityType,
+      entityId,
       actorId,
       actorType,
       source,
       action,
+      requestId,
       dateFrom,
       dateTo,
     });
-    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'audit.read', entityType: 'audit_log', details: { entityType, actorId, actorType, action } as any });
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'audit.read', entityType: 'audit_log', details: { entityType, entityId, actorId, actorType, action, requestId } as any });
     return result;
   }
 
@@ -51,16 +55,18 @@ export class AuditController {
   async export(
     @CurrentUser() user: AuthenticatedUser,
     @Query('entityType') entityType?: string,
+    @Query('entityId') entityId?: string,
     @Query('actorId') actorId?: string,
     @Query('actorType') actorType?: string,
     @Query('source') source?: string,
     @Query('action') action?: string,
+    @Query('requestId') requestId?: string,
     @Query('dateFrom') dateFrom?: string,
     @Query('dateTo') dateTo?: string,
     @Query('format') format: 'csv' | 'json' = 'csv',
   ) {
-    const result = await this.audit.export(user, { entityType, actorId, actorType, source, action, dateFrom, dateTo, format: format === 'json' ? 'json' : 'csv' });
-    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'audit.export', entityType: 'audit_log', details: { format, entityType, actorId, actorType } as any });
+    const result = await this.audit.export(user, { entityType, entityId, actorId, actorType, source, action, requestId, dateFrom, dateTo, format: format === 'json' ? 'json' : 'csv' });
+    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'audit.export', entityType: 'audit_log', details: { format, entityType, entityId, actorId, actorType, requestId } as any });
     return result;
   }
 

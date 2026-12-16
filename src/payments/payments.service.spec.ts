@@ -54,8 +54,10 @@ const razorpayPayment = {
 
 function buildService() {
   const tx = {
-    payment: { update: jest.fn() },
+    $queryRaw: jest.fn().mockResolvedValue([]),
+    payment: { update: jest.fn(), findUnique: jest.fn() },
     order: { update: jest.fn() },
+    orderStatusHistory: { create: jest.fn().mockResolvedValue({}) },
   };
   const prisma = {
     payment: {
@@ -79,6 +81,7 @@ function buildService() {
   const orders = {
     findOrder: jest.fn().mockResolvedValue(order),
     broadcastOrder: jest.fn(),
+    refreshOrderNumber: jest.fn().mockResolvedValue(order),
     getById: jest.fn(),
   };
   const config = {

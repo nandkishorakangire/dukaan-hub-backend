@@ -9,6 +9,8 @@ const TABS = [
   { key: 'utilities', label: 'Utilities', href: '/utilities/', icon: 'pulse' },
   { key: 'shell', label: 'Shell', href: '/shell/', icon: 'terminal' },
   { key: 'routes', label: 'API Routes', href: '/routes/', icon: 'requests' },
+  { key: 'activity', label: 'Activity Logs', href: '/activity-logs/', icon: 'activity' },
+  { key: 'policies', label: 'Policies', href: '/policies/', icon: 'settings' },
 ] as const;
 
 export type MonitorTab = (typeof TABS)[number]['key'];

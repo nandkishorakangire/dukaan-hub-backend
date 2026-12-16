@@ -1,13 +1,16 @@
-import { Injectable, RequestMethod } from '@nestjs/common';
+import { BadRequestException, Injectable, OnModuleInit, Optional, RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { ConfigService } from '@nestjs/config';
 import { DiscoveryService, Reflector } from '@nestjs/core';
 import { accessSync, constants, existsSync, readFileSync, statfsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { readFile, readdir, stat } from 'node:fs/promises';
+import { cpus, freemem, loadavg, tmpdir, totalmem, uptime as osUptime } from 'node:os';
+import { basename, extname, relative, resolve, sep } from 'node:path';
 import { IS_PUBLIC_KEY } from '../common/decorators/public.decorator';
 import { DbService } from '../db/db.service';
 import { StorageService } from '../storage/storage.service';
+import { JobsService } from '../jobs/jobs.service';
+import { UploadsService } from '../uploads/uploads.service';
 
 export interface HealthCheck {
   name: string;
@@ -33,6 +36,14 @@ export interface UtilityHealthResponse {
     pid: number;
     uptimeSeconds: number;
     memory: NodeJS.MemoryUsage;
+    host: {
+      totalMemBytes: number;
+      freeMemBytes: number;
+      loadAverage: number[];
+      cpuCount: number;
+      cpuModel: string;
+      osUptimeSeconds: number;
+    };
   };
   dependencies: Record<string, string>;
   storage: any;
@@ -71,15 +82,115 @@ function normalizePath(value: string | string[] | undefined): string {
     .join('/');
 }
 
+const HIDDEN_ENTRIES = new Set(['.git', 'node_modules']);
+const READABLE_EXTENSIONS = new Set(['.txt', '.log', '.json', '.md', '.csv', '.html', '.css', '.js', '.ts', '.tsx', '.yml', '.yaml', '.xml', '.sql', '.prisma']);
+const DENIED_EXTENSIONS = new Set(['.pem', '.key', '.p12', '.pfx', '.keystore', '.jks']);
+const MAX_TEXT_FILE_BYTES = 256 * 1024;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 @Injectable()
-export class ServerUtilitiesService {
+export class ServerUtilitiesService implements OnModuleInit {
   constructor(
     private readonly config: ConfigService,
     private readonly db: DbService,
     private readonly discovery: DiscoveryService,
     private readonly reflector: Reflector,
     private readonly storage: StorageService,
+    @Optional() private readonly jobs?: JobsService,
+    @Optional() private readonly uploads?: UploadsService,
   ) {}
+
+  onModuleInit(): void {
+    try {
+      if (this.jobs && this.uploads) {
+        this.jobs.register({
+          id: 'media-cleanup',
+          name: 'Media orphan cleanup',
+          description: 'Delete storage objects left behind by deleted media assets. Disabled by default; enable/schedule from the Jobs tab.',
+          enabled: false,
+          scheduleType: 'interval',
+          intervalMinutes: 1440,
+          timeoutMs: 180000,
+          maxRetries: 0,
+          retryDelayMs: 1000,
+          rateLimitPerMinute: 6,
+          run: async () => this.uploads!.cleanupOrphanedMediaAssets({ dryRun: false, limit: 200, actorRole: 'system' }),
+        });
+      }
+    } catch {
+      // Job already registered elsewhere (e.g. duplicate module init in tests).
+    }
+  }
+
+  async runMediaCleanup(
+    actor: { id?: string; role?: string },
+    options: { dryRun?: boolean; limit?: number; quarantineMissing?: boolean },
+  ) {
+    if (!this.uploads) throw new BadRequestException('Uploads service is unavailable in this module context');
+    return this.uploads.cleanupOrphanedMediaAssets({
+      dryRun: options?.dryRun === true,
+      limit: options?.limit,
+      quarantineMissing: options?.quarantineMissing === true,
+      actorId: actor?.id && UUID_RE.test(String(actor.id)) ? String(actor.id) : undefined,
+      actorRole: actor?.role,
+    });
+  }
+
+  /** Read-only listing inside the application directory (no traversal, no secrets content). */
+  async listFiles(relPath = '') {
+    const root = process.cwd();
+    const abs = this.resolveWithinRoot(root, relPath || '');
+    const info = await stat(abs).catch(() => null);
+    if (!info?.isDirectory()) throw new BadRequestException(`Path is not a directory: ${relPath || '.'}`);
+    const dirents = await readdir(abs, { withFileTypes: true });
+    const visible = dirents.filter((d) => !HIDDEN_ENTRIES.has(d.name));
+    const entries: Array<{ name: string; path: string; type: 'directory' | 'file' | 'other'; size: number; modifiedAt: string }> = [];
+    for (const dirent of visible.slice(0, 500)) {
+      try {
+        const entryAbs = resolve(abs, dirent.name);
+        const entryStat = await stat(entryAbs);
+        entries.push({
+          name: dirent.name,
+          path: relative(root, entryAbs).split(sep).join('/'),
+          type: entryStat.isDirectory() ? 'directory' : entryStat.isFile() ? 'file' : 'other',
+          size: entryStat.size,
+          modifiedAt: entryStat.mtime.toISOString(),
+        });
+      } catch {
+        // Broken symlink / permission race — skip the entry.
+      }
+    }
+    entries.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'directory' ? -1 : 1));
+    const rel = relative(root, abs).split(sep).join('/');
+    const parent = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+    return { path: rel, parent, entries, truncated: visible.length > 500 };
+  }
+
+  async readTextFile(relPath: string) {
+    const root = process.cwd();
+    const abs = this.resolveWithinRoot(root, relPath || '');
+    const name = basename(abs);
+    if (name.startsWith('.env') || DENIED_EXTENSIONS.has(extname(name).toLowerCase())) {
+      throw new BadRequestException('Reading environment or key files is not allowed');
+    }
+    if (!READABLE_EXTENSIONS.has(extname(name).toLowerCase())) {
+      throw new BadRequestException(`File type is not viewable as text: ${name}`);
+    }
+    const info = await stat(abs).catch(() => null);
+    if (!info?.isFile()) throw new BadRequestException(`Path is not a file: ${relPath}`);
+    if (info.size > MAX_TEXT_FILE_BYTES) throw new BadRequestException('File is too large to view (max 256KB)');
+    const content = await readFile(abs, 'utf8');
+    if (content.includes('\0')) throw new BadRequestException('File appears to be binary');
+    return { path: relative(root, abs).split(sep).join('/'), size: info.size, content };
+  }
+
+  private resolveWithinRoot(root: string, relPath: string): string {
+    const abs = resolve(root, String(relPath || '.'));
+    if (abs !== root && !abs.startsWith(root + sep)) {
+      throw new BadRequestException('Path is outside the application directory');
+    }
+    return abs;
+  }
 
   async getHealth(): Promise<UtilityHealthResponse> {
     const cwd = process.cwd();
@@ -145,6 +256,14 @@ export class ServerUtilitiesService {
         pid: process.pid,
         uptimeSeconds: Math.floor(process.uptime()),
         memory: process.memoryUsage(),
+        host: {
+          totalMemBytes: totalmem(),
+          freeMemBytes: freemem(),
+          loadAverage: loadavg(),
+          cpuCount: cpus().length,
+          cpuModel: cpus()[0]?.model ?? 'unknown',
+          osUptimeSeconds: Math.floor(osUptime()),
+        },
       },
       dependencies: this.dependencyVersions(),
       storage,
