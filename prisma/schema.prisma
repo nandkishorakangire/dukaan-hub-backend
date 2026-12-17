@@ -903,6 +903,58 @@ model Coupon {
   @@map("coupons")
 }
 
+/// Marketing attribution events (UTM campaigns, share/download/signup/order).
+model CampaignEvent {
+  id             String   @id @default(uuid()) @db.Uuid
+  campaign_link_id String? @db.Uuid
+  anon_id        String?
+  user_id        String?  @db.Uuid
+  session_id     String?
+  event_type     String
+  utm_source     String?
+  utm_medium     String?
+  utm_campaign   String?
+  utm_term       String?
+  utm_content    String?
+  landing_path   String?
+  referrer       String?
+  platform       String?
+  app_version    String?
+  marketplace_id String?  @db.Uuid
+  order_id       String?  @db.Uuid
+  metadata       Json?
+  created_at     DateTime @default(now())
+
+  @@index([utm_campaign, created_at])
+  @@index([utm_source, utm_medium, created_at])
+  @@index([anon_id, created_at])
+  @@index([user_id, created_at])
+  @@index([event_type, created_at])
+  @@index([order_id])
+  @@map("campaign_events")
+}
+
+/// Admin-managed short campaign links / UTM builder entries.
+model CampaignLink {
+  id               String   @id @default(uuid()) @db.Uuid
+  code             String   @unique
+  name             String
+  destination_path String
+  utm_source       String?
+  utm_medium       String?
+  utm_campaign     String?
+  utm_term         String?
+  utm_content      String?
+  is_active        Boolean  @default(true)
+  created_by       String?  @db.Uuid
+  created_at       DateTime @default(now())
+  updated_at       DateTime @updatedAt
+
+  @@index([created_at])
+  @@index([is_active, created_at])
+  @@map("campaign_links")
+}
+
 model AuditLog {
   id          String   @id @default(uuid()) @db.Uuid
   actor_id    String?  @db.Uuid
