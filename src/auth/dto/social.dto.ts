@@ -6,7 +6,10 @@ import {
   MaxLength,
   MinLength,
   ValidateIf,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
+import { AttributionDto } from '../../campaigns/dto/attribution.dto';
 
 export type SocialProvider = 'google' | 'apple';
 
@@ -73,4 +76,9 @@ export class SocialLoginDto {
   @ValidateIf((dto: SocialLoginDto) => dto.provider === 'google')
   @IsUUID()
   challenge_id?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AttributionDto)
+  attribution?: AttributionDto;
 }

@@ -1,5 +1,6 @@
-import { IsEmail, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
-import { Transform } from 'class-transformer';
+import { IsEmail, IsOptional, IsString, MaxLength, MinLength, ValidateNested } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { AttributionDto } from '../../campaigns/dto/attribution.dto';
 
 export class LoginDto {
   @Transform(({ value }: { value: string }) => value?.toLowerCase().trim())
@@ -16,4 +17,9 @@ export class LoginDto {
   @MinLength(1)
   @MaxLength(5000)
   captchaToken?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AttributionDto)
+  attribution?: AttributionDto;
 }

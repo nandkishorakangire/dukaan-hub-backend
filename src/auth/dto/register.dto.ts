@@ -1,5 +1,6 @@
-import { IsEmail, IsOptional, IsString, Length, Matches, MaxLength, MinLength } from 'class-validator';
-import { Transform } from 'class-transformer';
+import { IsEmail, IsOptional, IsString, Length, Matches, MaxLength, MinLength, ValidateNested } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { AttributionDto } from '../../campaigns/dto/attribution.dto';
 
 export class RegisterDto {
   @IsString()
@@ -47,4 +48,9 @@ export class RegisterDto {
   @MinLength(1)
   @MaxLength(5000)
   captchaToken?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AttributionDto)
+  attribution?: AttributionDto;
 }

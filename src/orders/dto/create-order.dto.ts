@@ -18,6 +18,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { PaymentMode, DeliverySpeed } from '@prisma/client';
+import { AttributionDto } from '../../campaigns/dto/attribution.dto';
 
 export class OrderItemInputDto {
   @IsUUID()
@@ -141,4 +142,9 @@ export class CreateOrderDto {
   @ValidateNested()
   @Type(() => DeliveryAddressDto)
   delivery_address?: DeliveryAddressDto;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AttributionDto)
+  attribution?: AttributionDto;
 }

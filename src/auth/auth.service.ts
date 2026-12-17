@@ -28,6 +28,7 @@ import { PhoneOtpProviderService } from './providers/phone-otp.provider';
 import { SocialProviderName, SocialProviderService } from './providers/social.provider';
 import { CaptchaService } from './captcha.service';
 import { DbService } from '../db/db.service';
+import { CampaignsService } from '../campaigns/campaigns.service';
 import { PublicUser } from '../users/user.select';
 import { UsersService } from '../users/users.service';
 import { LoginDto } from './dto/login.dto';
@@ -101,6 +102,7 @@ export class AuthService {
     private readonly firebaseAdmin: FirebaseAdminProviderService,
     private readonly social: SocialProviderService,
     private readonly captcha: CaptchaService,
+    private readonly campaigns: CampaignsService,
   ) {}
 
   async register(dto: RegisterDto): Promise<AuthResponse> {
@@ -152,7 +154,9 @@ export class AuthService {
       phone,
     });
 
-    return { user, ...(await this.issueTokens(user)) };
+    const response = { user, ...(await this.issueTokens(user)) };
+    await this.campaigns.recordAuthEvent('signup', user.id, dto.attribution).catch(() => undefined);
+    return response;
   }
 
   async login(dto: LoginDto): Promise<AuthResponse> {
@@ -174,7 +178,9 @@ export class AuthService {
     if (!passwordCheck.valid) throw new UnauthorizedException('Invalid email or password');
 
     const publicUser = await this.users.getById(user.id);
-    return { user: publicUser, ...(await this.issueTokens(publicUser)) };
+    const response = { user: publicUser, ...(await this.issueTokens(publicUser)) };
+    await this.campaigns.recordAuthEvent('login', publicUser.id, dto.attribution).catch(() => undefined);
+    return response;
   }
 
   async refresh(refreshToken: string): Promise<AuthResponse> {
@@ -668,12 +674,16 @@ export class AuthService {
 
     if (!user) throw new UnauthorizedException('Unable to resolve social account');
     const publicUser = await this.users.getById(user.id);
-    return {
+    const response = {
       user: publicUser,
       created,
       needs_profile: isPlaceholderName(publicUser.name),
       ...(await this.issueTokens(publicUser)),
     };
+    await this.campaigns
+      .recordAuthEvent(created ? 'signup' : 'login', publicUser.id, dto.attribution)
+      .catch(() => undefined);
+    return response;
   }
 
   /* ------------------------------------------------------------------ */
