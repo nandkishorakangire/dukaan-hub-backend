@@ -73,6 +73,13 @@ const databases = {
     urlKeys: ['MONITOR_PRIMARY_DATABASE_URL', 'MONITOR_LOCAL_DATABASE_URL'],
     fallbackUrl: MONITOR_LOCAL_DATABASE_URL,
   },
+  streaming: {
+    label: 'Streaming / OTT',
+    config: './prisma.streaming.config.ts',
+    schema: './prisma/streaming/streaming.schema.prisma',
+    migrations: './prisma/streaming/migrations',
+    urlKeys: ['STREAMING_DATABASE_URL'],
+  },
 };
 
 const operations = {

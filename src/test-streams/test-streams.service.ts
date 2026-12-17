@@ -1,41 +1,111 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { StreamingPrismaService } from '../db/streaming-prisma.service';
 import type { ListTestStreamsQueryDto } from './dto/list-test-streams.dto';
-import {
-  REFERENCE_ONLY_TEST_STREAMS,
-  TEST_STREAMS,
-  TEST_STREAM_RESOURCES,
-  TEST_STREAM_VERIFIED_AT,
-  type TestStream,
-} from './test-streams.data';
+import type { TestStream, TestStreamResource } from './test-streams.data';
+
+type TestStreamRow = {
+  id: string;
+  title: string;
+  protocol: string;
+  url: string;
+  features: string[];
+  provider: string;
+  note: string | null;
+  isLive: boolean;
+  drmType: string | null;
+  drmLicenseServer: string | null;
+  drmHeaders: unknown;
+  drmCertificateUrl: string | null;
+  drmContentId: string | null;
+  referenceOnly: boolean;
+  sortOrder: number;
+};
+
+type TestStreamResourceRow = {
+  id: string;
+  title: string;
+  url: string;
+  note: string;
+  sortOrder: number;
+};
 
 @Injectable()
 export class TestStreamsService {
-  list(query: ListTestStreamsQueryDto = {}) {
-    const streams = TEST_STREAMS.filter(
-      (stream) =>
-        (!query.protocol || stream.protocol === query.protocol) &&
-        (!query.feature || stream.features.includes(query.feature)),
-    );
+  constructor(private readonly prisma: StreamingPrismaService) {}
+
+  private mapStream(row: TestStreamRow): TestStream {
+    const drmHeaders =
+      row.drmHeaders && typeof row.drmHeaders === 'object' && !Array.isArray(row.drmHeaders)
+        ? (row.drmHeaders as Record<string, string>)
+        : undefined;
 
     return {
-      verifiedAt: TEST_STREAM_VERIFIED_AT,
-      streams,
-      referenceOnly: REFERENCE_ONLY_TEST_STREAMS,
-      resources: TEST_STREAM_RESOURCES,
+      id: row.id,
+      title: row.title,
+      protocol: row.protocol as TestStream['protocol'],
+      url: row.url,
+      features: row.features as TestStream['features'],
+      provider: row.provider,
+      ...(row.note ? { note: row.note } : {}),
+      ...(row.isLive ? { isLive: true } : {}),
+      ...(row.drmType && row.drmLicenseServer
+        ? {
+            drm: {
+              type: row.drmType as NonNullable<TestStream['drm']>['type'],
+              licenseServer: row.drmLicenseServer,
+              ...(drmHeaders ? { headers: drmHeaders } : {}),
+              ...(row.drmCertificateUrl ? { certificateUrl: row.drmCertificateUrl } : {}),
+              ...(row.drmContentId ? { contentId: row.drmContentId } : {}),
+            },
+          }
+        : {}),
     };
   }
 
-  resources() {
-    return TEST_STREAM_RESOURCES;
+  private mapResource(row: { id: string; title: string; url: string; note: string; sortOrder: number }): TestStreamResource {
+    return { id: row.id, title: row.title, url: row.url, note: row.note };
   }
 
-  findOne(id: string): TestStream {
-    const stream = [...TEST_STREAMS, ...REFERENCE_ONLY_TEST_STREAMS].find(
-      (entry) => entry.id === id,
-    );
-    if (!stream) {
+  async list(query: ListTestStreamsQueryDto = {}) {
+    const [meta, streams, referenceOnly, resources] = await Promise.all([
+      this.prisma.testStreamCatalogMeta.findUnique({ where: { id: 'default' } }),
+      this.prisma.testStream.findMany({
+        where: {
+          referenceOnly: false,
+          ...(query.protocol ? { protocol: query.protocol } : {}),
+          ...(query.feature ? { features: { has: query.feature } } : {}),
+        },
+        orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+      }),
+      this.prisma.testStream.findMany({
+        where: { referenceOnly: true },
+        orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+      }),
+      this.prisma.testStreamResource.findMany({
+        orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+      }),
+    ]);
+
+    return {
+      verifiedAt: meta?.verifiedAt ?? '2026-11-28',
+      streams: streams.map((row: TestStreamRow) => this.mapStream(row)),
+      referenceOnly: referenceOnly.map((row: TestStreamRow) => this.mapStream(row)),
+      resources: resources.map((row: TestStreamResourceRow) => this.mapResource(row)),
+    };
+  }
+
+  async resources() {
+    const rows = await this.prisma.testStreamResource.findMany({
+      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map((row: TestStreamResourceRow) => this.mapResource(row));
+  }
+
+  async findOne(id: string): Promise<TestStream> {
+    const row = await this.prisma.testStream.findUnique({ where: { id } });
+    if (!row) {
       throw new NotFoundException(`Test stream "${id}" not found`);
     }
-    return stream;
+    return this.mapStream(row);
   }
 }

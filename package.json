@@ -52,6 +52,10 @@
     "prisma:reset:monitor": "node scripts/prisma.js migrate reset --config prisma.monitor.config.ts",
     "prisma:reset:admin-personal-local": "node scripts/prisma.js migrate reset --config prisma.admin-personal.local.config.ts",
     "prisma:reset:admin-personal": "node scripts/prisma.js migrate reset --config prisma.admin-personal.config.ts",
+    "prisma:generate:streaming": "node scripts/prisma-generate.js --config prisma.streaming.config.ts",
+    "prisma:migrate:streaming": "node scripts/prisma.js migrate dev --config prisma.streaming.config.ts",
+    "prisma:seed:streaming": "node scripts/prisma.js db seed --config prisma.streaming.config.ts",
+    "prisma:reset:streaming": "node scripts/prisma.js migrate reset --config prisma.streaming.config.ts",
     "prisma:reset:all": "node scripts/prisma-reset-all.js",
     "postinstall": "npm run prisma:generate:all"
   },

@@ -1,0 +1,49 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../node_modules/.prisma/streaming-postgres-client"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model TestStream {
+  id               String   @id
+  title            String
+  protocol         String
+  url              String
+  features         String[]
+  provider         String
+  note             String?
+  isLive           Boolean  @default(false) @map("is_live")
+  drmType          String?  @map("drm_type")
+  drmLicenseServer String?  @map("drm_license_server")
+  drmHeaders       Json?    @map("drm_headers")
+  drmCertificateUrl String? @map("drm_certificate_url")
+  drmContentId     String?  @map("drm_content_id")
+  referenceOnly    Boolean  @default(false) @map("reference_only")
+  sortOrder        Int      @default(0) @map("sort_order")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([protocol, referenceOnly, sortOrder])
+  @@map("test_streams")
+}
+
+model TestStreamResource {
+  id        String @id
+  title     String
+  url       String
+  note      String
+  sortOrder Int    @default(0) @map("sort_order")
+
+  @@map("test_stream_resources")
+}
+
+model TestStreamCatalogMeta {
+  id         String   @id @default("default")
+  verifiedAt String   @map("verified_at")
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("test_stream_catalog_meta")
+}
