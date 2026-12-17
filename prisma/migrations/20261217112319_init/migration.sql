@@ -8,7 +8,7 @@ CREATE TYPE "SavedPaymentMethodKind" AS ENUM ('upi', 'card', 'netbanking', 'wall
 CREATE TYPE "EmailChangeStatus" AS ENUM ('pending', 'approved', 'rejected');
 
 -- CreateEnum
-CREATE TYPE "OrderStatus" AS ENUM ('pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled');
+CREATE TYPE "OrderStatus" AS ENUM ('pending', 'confirmed', 'processing', 'shipped', 'out_for_delivery', 'delivered', 'cancelled');
 
 -- CreateEnum
 CREATE TYPE "PaymentMode" AS ENUM ('internal', 'external');
@@ -176,6 +176,15 @@ CREATE TABLE "marketplaces" (
     "video_orientations" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "amenities" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "category" TEXT,
+    "template" TEXT,
+    "ownership" TEXT NOT NULL DEFAULT 'company',
+    "operation" TEXT NOT NULL DEFAULT 'self_operated',
+    "seller_model" TEXT NOT NULL DEFAULT 'single_vendor',
+    "business_model" TEXT NOT NULL DEFAULT 'retailer',
+    "customer_segment" TEXT NOT NULL DEFAULT 'b2c',
+    "transaction_model" TEXT NOT NULL DEFAULT 'direct',
+    "sales_channel" TEXT NOT NULL DEFAULT 'online',
+    "delivery_eta_minutes" INTEGER,
     "address" TEXT,
     "latitude" DOUBLE PRECISION,
     "longitude" DOUBLE PRECISION,
@@ -209,6 +218,11 @@ CREATE TABLE "categories" (
     "image_asset_id" UUID,
     "image_width" INTEGER,
     "image_height" INTEGER,
+    "deals_title" TEXT,
+    "top_picks_title" TEXT,
+    "savings_title" TEXT,
+    "recommended_title" TEXT,
+    "show_in_nav" BOOLEAN NOT NULL DEFAULT true,
     "parent_id" UUID,
     "sort_order" INTEGER NOT NULL DEFAULT 0,
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -237,7 +251,12 @@ CREATE TABLE "products" (
     "weight" TEXT,
     "discount_percent" INTEGER,
     "currency" TEXT NOT NULL DEFAULT 'INR',
+    "listing_type" TEXT NOT NULL DEFAULT 'product',
+    "duration_minutes" INTEGER,
+    "delivery_eta_minutes" INTEGER,
+    "is_veg" BOOLEAN,
     "stock_quantity" INTEGER NOT NULL DEFAULT 0,
+    "version" INTEGER NOT NULL DEFAULT 1,
     "image_url" TEXT,
     "image_asset_id" UUID,
     "image_width" INTEGER,
@@ -275,6 +294,8 @@ CREATE TABLE "orders" (
     "pay_later_due_at" TIMESTAMP(3),
     "status" "OrderStatus" NOT NULL DEFAULT 'pending',
     "notes" TEXT,
+    "promised_by_at" TIMESTAMP(3),
+    "delivered_at" TIMESTAMP(3),
     "delivery_address" JSONB,
     "seen_at" TIMESTAMP(3),
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -294,6 +315,40 @@ CREATE TABLE "order_items" (
     "subtotal" DECIMAL(12,2) NOT NULL,
 
     CONSTRAINT "order_items_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "order_status_history" (
+    "id" UUID NOT NULL,
+    "order_id" UUID NOT NULL,
+    "status" TEXT NOT NULL,
+    "payment_status" TEXT,
+    "actor_id" UUID,
+    "actor_role" TEXT NOT NULL,
+    "actor_name" TEXT,
+    "note" TEXT,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "order_status_history_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "service_bookings" (
+    "id" UUID NOT NULL,
+    "booking_number" TEXT,
+    "product_id" UUID NOT NULL,
+    "marketplace_id" UUID NOT NULL,
+    "buyer_id" UUID NOT NULL,
+    "scheduled_at" TIMESTAMP(3) NOT NULL,
+    "ends_at" TIMESTAMP(3) NOT NULL,
+    "duration_minutes" INTEGER NOT NULL,
+    "price" DECIMAL(12,2) NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'pending',
+    "notes" TEXT,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "service_bookings_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -445,10 +500,16 @@ CREATE TABLE "chat_messages" (
     "order_id" UUID NOT NULL,
     "sender_id" UUID,
     "sender" "ChatSender" NOT NULL,
+    "client_message_id" TEXT,
     "text" TEXT NOT NULL DEFAULT '',
     "image" TEXT,
     "image_width" INTEGER,
     "image_height" INTEGER,
+    "attachment_url" TEXT,
+    "attachment_name" TEXT,
+    "attachment_mime" TEXT,
+    "attachment_size" INTEGER,
+    "attachment_kind" TEXT,
     "reply_to" JSONB,
     "mentions" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "priority" BOOLEAN NOT NULL DEFAULT false,
@@ -485,6 +546,8 @@ CREATE TABLE "ads" (
     "thumbnail_urls" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "video_orientation" TEXT,
     "link_url" TEXT,
+    "category" TEXT,
+    "placement" TEXT,
     "sort_order" INTEGER NOT NULL DEFAULT 0,
     "duration_ms" INTEGER,
     "pausable" BOOLEAN NOT NULL DEFAULT true,
@@ -505,6 +568,32 @@ CREATE TABLE "ads" (
     "updated_at" TIMESTAMP(3) NOT NULL,
 
     CONSTRAINT "ads_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "feature_permissions" (
+    "id" UUID NOT NULL,
+    "template_key" TEXT NOT NULL,
+    "feature_key" TEXT NOT NULL,
+    "enabled" BOOLEAN NOT NULL DEFAULT true,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "feature_permissions_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "section_slots" (
+    "id" UUID NOT NULL,
+    "category" TEXT,
+    "slot" TEXT NOT NULL,
+    "title" TEXT,
+    "enabled" BOOLEAN NOT NULL DEFAULT true,
+    "sort_order" INTEGER NOT NULL DEFAULT 0,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "section_slots_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -559,6 +648,67 @@ CREATE TABLE "coupons" (
     "updated_at" TIMESTAMP(3) NOT NULL,
 
     CONSTRAINT "coupons_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "outbox_events" (
+    "id" UUID NOT NULL,
+    "event_type" TEXT NOT NULL,
+    "aggregate_type" TEXT NOT NULL,
+    "aggregate_id" TEXT,
+    "payload" JSONB NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'pending',
+    "attempts" INTEGER NOT NULL DEFAULT 0,
+    "last_error" TEXT,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TIMESTAMP(3) NOT NULL,
+    "sent_at" TIMESTAMP(3),
+
+    CONSTRAINT "outbox_events_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "campaign_events" (
+    "id" UUID NOT NULL,
+    "campaign_link_id" UUID,
+    "anon_id" TEXT,
+    "user_id" UUID,
+    "session_id" TEXT,
+    "event_type" TEXT NOT NULL,
+    "utm_source" TEXT,
+    "utm_medium" TEXT,
+    "utm_campaign" TEXT,
+    "utm_term" TEXT,
+    "utm_content" TEXT,
+    "landing_path" TEXT,
+    "referrer" TEXT,
+    "platform" TEXT,
+    "app_version" TEXT,
+    "marketplace_id" UUID,
+    "order_id" UUID,
+    "metadata" JSONB,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "campaign_events_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "campaign_links" (
+    "id" UUID NOT NULL,
+    "code" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "destination_path" TEXT NOT NULL,
+    "utm_source" TEXT,
+    "utm_medium" TEXT,
+    "utm_campaign" TEXT,
+    "utm_term" TEXT,
+    "utm_content" TEXT,
+    "is_active" BOOLEAN NOT NULL DEFAULT true,
+    "created_by" UUID,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "campaign_links_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
@@ -742,6 +892,9 @@ CREATE INDEX "products_marketplace_id_idx" ON "products"("marketplace_id");
 CREATE INDEX "products_category_id_idx" ON "products"("category_id");
 
 -- CreateIndex
+CREATE INDEX "products_listing_type_idx" ON "products"("listing_type");
+
+-- CreateIndex
 CREATE INDEX "products_is_active_idx" ON "products"("is_active");
 
 -- CreateIndex
@@ -764,6 +917,21 @@ CREATE INDEX "order_items_order_id_idx" ON "order_items"("order_id");
 
 -- CreateIndex
 CREATE INDEX "order_items_product_id_idx" ON "order_items"("product_id");
+
+-- CreateIndex
+CREATE INDEX "order_status_history_order_id_created_at_idx" ON "order_status_history"("order_id", "created_at");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "service_bookings_booking_number_key" ON "service_bookings"("booking_number");
+
+-- CreateIndex
+CREATE INDEX "service_bookings_buyer_id_scheduled_at_idx" ON "service_bookings"("buyer_id", "scheduled_at");
+
+-- CreateIndex
+CREATE INDEX "service_bookings_marketplace_id_status_scheduled_at_idx" ON "service_bookings"("marketplace_id", "status", "scheduled_at");
+
+-- CreateIndex
+CREATE INDEX "service_bookings_product_id_scheduled_at_idx" ON "service_bookings"("product_id", "scheduled_at");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "payments_reference_key" ON "payments"("reference");
@@ -835,6 +1003,9 @@ CREATE INDEX "email_change_requests_status_idx" ON "email_change_requests"("stat
 CREATE INDEX "chat_messages_order_id_created_at_idx" ON "chat_messages"("order_id", "created_at");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "chat_messages_order_id_sender_id_client_message_id_key" ON "chat_messages"("order_id", "sender_id", "client_message_id");
+
+-- CreateIndex
 CREATE INDEX "marketplace_pages_marketplace_id_idx" ON "marketplace_pages"("marketplace_id");
 
 -- CreateIndex
@@ -845,6 +1016,21 @@ CREATE INDEX "ads_is_active_sort_order_idx" ON "ads"("is_active", "sort_order");
 
 -- CreateIndex
 CREATE INDEX "ads_marketplace_id_idx" ON "ads"("marketplace_id");
+
+-- CreateIndex
+CREATE INDEX "ads_category_placement_idx" ON "ads"("category", "placement");
+
+-- CreateIndex
+CREATE INDEX "feature_permissions_template_key_idx" ON "feature_permissions"("template_key");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "feature_permissions_template_key_feature_key_key" ON "feature_permissions"("template_key", "feature_key");
+
+-- CreateIndex
+CREATE INDEX "section_slots_category_enabled_sort_order_idx" ON "section_slots"("category", "enabled", "sort_order");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "section_slots_category_slot_key" ON "section_slots"("category", "slot");
 
 -- CreateIndex
 CREATE INDEX "pre_app_ads_is_active_sort_order_idx" ON "pre_app_ads"("is_active", "sort_order");
@@ -866,6 +1052,36 @@ CREATE UNIQUE INDEX "video_analytics_events_event_id_key" ON "video_analytics_ev
 
 -- CreateIndex
 CREATE UNIQUE INDEX "coupons_code_key" ON "coupons"("code");
+
+-- CreateIndex
+CREATE INDEX "outbox_events_status_created_at_idx" ON "outbox_events"("status", "created_at");
+
+-- CreateIndex
+CREATE INDEX "campaign_events_utm_campaign_created_at_idx" ON "campaign_events"("utm_campaign", "created_at");
+
+-- CreateIndex
+CREATE INDEX "campaign_events_utm_source_utm_medium_created_at_idx" ON "campaign_events"("utm_source", "utm_medium", "created_at");
+
+-- CreateIndex
+CREATE INDEX "campaign_events_anon_id_created_at_idx" ON "campaign_events"("anon_id", "created_at");
+
+-- CreateIndex
+CREATE INDEX "campaign_events_user_id_created_at_idx" ON "campaign_events"("user_id", "created_at");
+
+-- CreateIndex
+CREATE INDEX "campaign_events_event_type_created_at_idx" ON "campaign_events"("event_type", "created_at");
+
+-- CreateIndex
+CREATE INDEX "campaign_events_order_id_idx" ON "campaign_events"("order_id");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "campaign_links_code_key" ON "campaign_links"("code");
+
+-- CreateIndex
+CREATE INDEX "campaign_links_created_at_idx" ON "campaign_links"("created_at");
+
+-- CreateIndex
+CREATE INDEX "campaign_links_is_active_created_at_idx" ON "campaign_links"("is_active", "created_at");
 
 -- CreateIndex
 CREATE INDEX "audit_logs_created_at_idx" ON "audit_logs"("created_at");
@@ -983,6 +1199,21 @@ ALTER TABLE "order_items" ADD CONSTRAINT "order_items_order_id_fkey" FOREIGN KEY
 
 -- AddForeignKey
 ALTER TABLE "order_items" ADD CONSTRAINT "order_items_product_id_fkey" FOREIGN KEY ("product_id") REFERENCES "products"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "order_status_history" ADD CONSTRAINT "order_status_history_order_id_fkey" FOREIGN KEY ("order_id") REFERENCES "orders"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "order_status_history" ADD CONSTRAINT "order_status_history_actor_id_fkey" FOREIGN KEY ("actor_id") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "service_bookings" ADD CONSTRAINT "service_bookings_product_id_fkey" FOREIGN KEY ("product_id") REFERENCES "products"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "service_bookings" ADD CONSTRAINT "service_bookings_marketplace_id_fkey" FOREIGN KEY ("marketplace_id") REFERENCES "marketplaces"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "service_bookings" ADD CONSTRAINT "service_bookings_buyer_id_fkey" FOREIGN KEY ("buyer_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "payments" ADD CONSTRAINT "payments_order_id_fkey" FOREIGN KEY ("order_id") REFERENCES "orders"("id") ON DELETE CASCADE ON UPDATE CASCADE;
