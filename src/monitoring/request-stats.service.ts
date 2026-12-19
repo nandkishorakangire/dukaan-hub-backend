@@ -1,5 +1,16 @@
 import { Injectable } from '@nestjs/common';
-import { Counter, Gauge, register } from 'prom-client';
+import { Counter, Gauge, Histogram, register } from 'prom-client';
+
+/** Collapses high-cardinality ids so metric labels stay bounded. */
+function normalizeRoute(path: string): string {
+  return (path.split('?')[0] ?? path)
+    .replace(
+      /\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/gi,
+      '/:id',
+    )
+    .replace(/\/\d+(?=\/|$)/g, '/:id')
+    .slice(0, 160);
+}
 
 export interface RecentRequest {
   method: string;
@@ -44,6 +55,14 @@ export class RequestStatsService {
     registers: [register],
   });
 
+  private readonly latencyHistogram = new Histogram({
+    name: 'http_request_duration_seconds',
+    help: 'HTTP request duration in seconds (for API latency panels and p95/p99 alerts).',
+    labelNames: ['method', 'route', 'status'],
+    buckets: [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30],
+    registers: [register],
+  });
+
   /** Called when a request enters the pipeline. */
   begin(): void {
     this.active += 1;
@@ -71,6 +90,10 @@ export class RequestStatsService {
     }
 
     this.requestsCounter.inc({ method, status: String(status) });
+    this.latencyHistogram.observe(
+      { method, route: normalizeRoute(path), status: String(status) },
+      durationMs / 1000,
+    );
 
     this.recent.unshift({
       method,

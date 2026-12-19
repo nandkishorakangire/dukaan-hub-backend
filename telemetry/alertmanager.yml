@@ -1,0 +1,29 @@
+# Minimal Alertmanager config.
+#
+# The default receiver intentionally has no destination: alerts are visible in
+# Alertmanager and Grafana, but nothing is sent until you configure one.
+#
+# Slack example:
+#   receivers:
+#     - name: default
+#       slack_configs:
+#         - api_url: ${SLACK_WEBHOOK_URL}
+#           channel: '#alerts'
+#
+# Email example:
+#   receivers:
+#     - name: default
+#       email_configs:
+#         - to: devops@example.com
+#
+# Alertmanager does not expand env vars in YAML by default; use a template or
+# `amtool` if you need secret injection.
+route:
+  receiver: default
+  group_by: ["alertname", "path"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: default

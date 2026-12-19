@@ -8,6 +8,7 @@ export class RequestStatsMiddleware implements NestMiddleware {
 
   use(req: Request, res: Response, next: NextFunction): void {
     const started = Date.now();
+    (req as any)._requestStartedAt = started;
     this.stats.begin();
 
     let completed = false;

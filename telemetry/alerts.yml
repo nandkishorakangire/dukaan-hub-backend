@@ -1,0 +1,77 @@
+groups:
+  - name: dukaanhub-api
+    rules:
+      - alert: DukaanHubApiHighErrorRate
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[5m]))
+            /
+          clamp_min(sum(rate(http_requests_total[5m])), 0.001)
+            > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          service: dukaanhub-backend
+        annotations:
+          summary: API 5xx rate above 5%
+          description: 5xx ratio is {{ $value | humanizePercentage }} over the last 5 minutes.
+
+      - alert: DukaanHubApiHighLatencyP95
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(http_request_duration_seconds_bucket[5m])) by (le)
+          ) > 1
+        for: 10m
+        labels:
+          severity: warning
+          service: dukaanhub-backend
+        annotations:
+          summary: API p95 latency above 1s
+          description: p95 request duration is {{ $value | humanizeDuration }}.
+
+      - alert: DukaanHubBackendDown
+        expr: up{job="dukaanhub-backend"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: dukaanhub-backend
+        annotations:
+          summary: DukaanHub backend is not scrapeable
+          description: Prometheus has failed to scrape the API for more than 2 minutes.
+
+      - alert: DukaanHubDbSlowQueries
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(prisma_client_queries_duration_seconds_bucket[5m])) by (le)
+          ) > 0.5
+        for: 10m
+        labels:
+          severity: warning
+          service: dukaanhub-backend
+        annotations:
+          summary: Database p95 query latency above 500ms
+          description: Prisma p95 query duration is {{ $value | humanizeDuration }}.
+
+      - alert: DukaanHubApiErrorBurst
+        expr: increase(api_errors_total[5m]) > 20
+        for: 0m
+        labels:
+          severity: warning
+          service: dukaanhub-backend
+        annotations:
+          summary: More than 20 API errors in 5 minutes
+          description: '{{ $value }} errors were recorded in the last 5 minutes.'
+
+      - alert: DukaanHubApiHighErrorRateByRoute
+        expr: |
+          topk(3,
+            sum by (path) (rate(api_errors_total{status=~"5.."}[10m]))
+          ) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+          service: dukaanhub-backend
+        annotations:
+          summary: Route {{ $labels.path }} is failing
+          description: '{{ $labels.path }} is producing {{ $value }} server errors per second.'

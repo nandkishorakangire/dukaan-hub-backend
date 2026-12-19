@@ -44,8 +44,9 @@ import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 import { AdminScopeGuard } from './common/guards/admin-scope.guard';
 import { AppThrottlerGuard } from './common/guards/throttler.guard';
-import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
+import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { DecimalSerializerInterceptor } from './common/interceptors/decimal-serializer.interceptor';
+import { TelemetryModule } from './common/telemetry/telemetry.module';
 import configuration from './config/configuration';
 import { envValidationSchema } from './config/env.validation';
 import { HealthController } from './health/health.controller';
@@ -154,6 +155,7 @@ function resolveNodeEnv(): string | undefined {
       ],
     }),
     DatabaseModule,
+    TelemetryModule,
     MonitoringModule,
     OutboxModule,
     AutomatedTestingModule,
@@ -209,7 +211,7 @@ function resolveNodeEnv(): string | undefined {
         transformOptions: { enableImplicitConversion: false },
       }),
     },
-    { provide: APP_FILTER, useClass: PrismaExceptionFilter },
+    { provide: APP_FILTER, useClass: AllExceptionsFilter },
     { provide: APP_INTERCEPTOR, useClass: DecimalSerializerInterceptor },
   ],
 })

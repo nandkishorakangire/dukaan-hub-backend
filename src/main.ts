@@ -1,3 +1,7 @@
+// Must stay first: registers error tracking + OpenTelemetry instrumentation
+// before Nest (or any instrumented dependency) is imported.
+import './telemetry/instrument';
+
 import { ensureDatabaseUrlEnv } from './config/database-url';
 ensureDatabaseUrlEnv();
 
@@ -15,6 +19,7 @@ import { randomUUID } from 'node:crypto';
 import { AppModule } from './app.module';
 import { ROUTES } from './common/constants/routes';
 import { requestContext } from './common/request-context';
+import { captureException, shutdownTelemetry } from './telemetry/telemetry';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -364,5 +369,11 @@ async function bootstrap(): Promise<void> {
   logger.log(`Monitoring dashboard at http://localhost:${port}${ROUTES.monitor}`);
 }
 
-void bootstrap();
+void bootstrap().catch((error: unknown) => {
+  // A bootstrap crash takes down every API, so report it with full context
+  // before exiting (Vercel otherwise only shows FUNCTION_INVOCATION_FAILED).
+  captureException(error, { phase: 'bootstrap' });
+  console.error('[bootstrap] fatal error', error);
+  void shutdownTelemetry().finally(() => process.exit(1));
+});
 

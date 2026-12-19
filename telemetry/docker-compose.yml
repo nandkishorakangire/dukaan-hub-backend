@@ -1,0 +1,144 @@
+# Self-hosted observability stack for DukaanHub Backend (all open source).
+#
+#   cd telemetry
+#   docker compose up -d
+#   # in DukaanHub-Backend:  OTEL_ENABLED=true  (exports to http://localhost:4318)
+#   # open Grafana:          http://localhost:3000  (anonymous admin in this dev setup)
+#
+# Optional profiles:
+#   docker compose --profile elastic up -d   # OpenSearch log storage (+ collector on :4320)
+#   docker compose --profile datadog up -d   # Datadog agent (needs DD_API_KEY)
+#
+# Retention (override with env vars):
+#   PROMETHEUS_RETENTION=15d  LOKI_RETENTION=168h  TEMPO_RETENTION=168h
+#
+# The backend exports OTLP to this collector:
+#   OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+services:
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    command: ["--config=/etc/otel/config.yaml"]
+    volumes:
+      - ./otel-collector-config.yaml:/etc/otel/config.yaml:ro
+    ports:
+      - "4317:4317" # OTLP gRPC
+      - "4318:4318" # OTLP HTTP
+      - "8889:8889" # Prometheus metrics from the collector
+    depends_on:
+      - tempo
+      - loki
+
+  prometheus:
+    image: prom/prometheus:latest
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-15d}"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - alertmanager
+
+  alertmanager:
+    image: prom/alertmanager:latest
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml"]
+    volumes:
+      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      - "9093:9093"
+
+  tempo:
+    image: grafana/tempo:latest
+    command: ["-config.file=/etc/tempo.yml", "-config.expand-env=true"]
+    environment:
+      TEMPO_RETENTION: ${TEMPO_RETENTION:-168h}
+    volumes:
+      - ./tempo.yml:/etc/tempo.yml:ro
+      - tempo-data:/var/tempo
+    ports:
+      - "3200:3200"
+
+  loki:
+    image: grafana/loki:latest
+    command: ["-config.file=/etc/loki.yml", "-config.expand-env=true"]
+    environment:
+      LOKI_RETENTION: ${LOKI_RETENTION:-168h}
+    volumes:
+      - ./loki.yml:/etc/loki.yml:ro
+      - loki-data:/loki
+    ports:
+      - "3100:3100"
+
+  grafana:
+    image: grafana/grafana:latest
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+      - loki
+      - tempo
+
+  # ---------------------------------------------------------------- OpenSearch
+  # Optional profile: store logs in OpenSearch instead of Loki.
+  # Start the backend collector with:
+  #   OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4320
+  opensearch:
+    image: opensearchproject/opensearch:latest
+    profiles: ["elastic"]
+    environment:
+      - discovery.type=single-node
+      - plugins.security.disabled=true
+      - OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    ports:
+      - "9200:9200"
+
+  otel-collector-elastic:
+    image: otel/opentelemetry-collector-contrib:latest
+    profiles: ["elastic"]
+    command: ["--config=/etc/otel/config.yaml"]
+    volumes:
+      - ./otel-collector-elastic.yaml:/etc/otel/config.yaml:ro
+    ports:
+      - "4320:4318" # alternate OTLP HTTP port for OpenSearch-backed logs
+    depends_on:
+      - opensearch
+
+  # ------------------------------------------------------------------- Datadog
+  # Optional profile: requires DD_API_KEY (never commit it).
+  datadog-agent:
+    image: gcr.io/datadoghq/agent:latest
+    profiles: ["datadog"]
+    pid: host
+    environment:
+      - DD_API_KEY=${DD_API_KEY:-}
+      - DD_SITE=${DD_SITE:-datadoghq.com}
+      - DD_APM_ENABLED=true
+      - DD_LOGS_ENABLED=true
+      - DD_OTLP_CONFIG_RECEIVER_PROTOCOLS_HTTP_ENDPOINT=0.0.0.0:4318
+    ports:
+      - "8126:8126" # APM
+      - "4319:4318" # OTLP HTTP (host port 4319 to avoid the collector)
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+
+volumes:
+  tempo-data:
+  loki-data:
+  grafana-data:
+  prometheus-data:
+  opensearch-data:

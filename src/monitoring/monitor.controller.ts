@@ -13,6 +13,7 @@ import { DbService } from '../db/db.service';
 import { RequestStatsService } from './request-stats.service';
 import { AdminPersonalDbContext } from '../admin-personal/admin-personal-db-context';
 import { AdminPersonalService } from '../admin-personal/admin-personal.service';
+import { TelemetryService } from '../common/telemetry/telemetry.service';
 
 @ApiTags('monitor')
 @ApiBearerAuth()
@@ -30,6 +31,7 @@ export class MonitorController {
     private readonly ipBlocklist: IpBlocklistService,
     private readonly audit: AuditService,
     private readonly customPolicies: CustomPoliciesService,
+    private readonly telemetry: TelemetryService,
   ) {}
 
   @Get('status')
@@ -58,6 +60,15 @@ export class MonitorController {
         pid: process.pid,
       },
       analytics,
+    };
+  }
+
+  @Get('errors')
+  async errors() {
+    return {
+      status: 'ok',
+      generated_at: new Date().toISOString(),
+      ...this.telemetry.snapshot(),
     };
   }
 

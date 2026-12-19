@@ -1,7 +1,31 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
+import { Histogram, register } from 'prom-client';
 import { Pool } from 'pg';
+
+/** DB latency metric (p50/p95/p99 per model+action) for Grafana/Datadog dashboards. */
+const dbQueryHistogram =
+  (register.getSingleMetric('prisma_client_queries_duration_seconds') as
+    | Histogram<'model' | 'action' | 'status'>
+    | undefined) ??
+  new Histogram({
+    name: 'prisma_client_queries_duration_seconds',
+    help: 'Prisma query duration in seconds.',
+    labelNames: ['model', 'action', 'status'],
+    buckets: [0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10],
+    registers: [register],
+  });
+
+function observeDbQuery(
+  model: string,
+  action: string,
+  status: 'ok' | 'error',
+  startedAt: bigint,
+): void {
+  const seconds = Number(process.hrtime.bigint() - startedAt) / 1e9;
+  dbQueryHistogram.observe({ model, action, status }, seconds);
+}
 
 /**
  * SINGLE DB GATEWAY (future ORM/ODM swap point).
@@ -39,9 +63,13 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       const maxAttempts = isRead ? 2 : (idempotentWrite ? 2 : 1);
       let lastErr: any;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const startedAt = process.hrtime.bigint();
         try {
-          return await next(params);
+          const result = await next(params);
+          observeDbQuery(String(params?.model ?? 'raw'), action, 'ok', startedAt);
+          return result;
         } catch (e: any) {
+          observeDbQuery(String(params?.model ?? 'raw'), action, 'error', startedAt);
           lastErr = e;
           const canRetry = (isRead || idempotentWrite) && this.isTransientConnectionError(e) && attempt < maxAttempts;
           if (!canRetry) throw e;
