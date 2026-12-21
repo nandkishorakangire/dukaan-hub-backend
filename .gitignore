@@ -11,7 +11,9 @@ coverage/
 # Runtime uploads at the repo root only (not the src/uploads NestJS module)
 /uploads/
 /public/media/
-/public/assets/
+# Seeded public assets are versioned so `sync:public-assets` can upload them.
+/public/assets/*
+!/public/assets/grocery-demo-banner.svg
 /private/
 /files/
 

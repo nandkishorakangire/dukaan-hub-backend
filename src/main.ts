@@ -28,6 +28,10 @@ async function bootstrap(): Promise<void> {
 
   const config = app.get(ConfigService);
   const port = config.get<number>('port') ?? 4000;
+  // Needed for req.ip (rate limits, IP-bound manifest tokens) to be the client
+  // address behind a load balancer. Keep false when the app is directly exposed.
+  app.set('trust proxy', config.get('trustProxy') ?? false);
+  app.disable('x-powered-by');
   const configuredLocalRoot = (config.get<string>('storage.localRoot') ?? '').trim();
   const resolveWritableRoot = (preferred: string): string => {
     const candidates = [preferred, resolve(tmpdir(), 'dukaanhub-storage')];
@@ -354,6 +358,13 @@ async function bootstrap(): Promise<void> {
   SwaggerModule.setup(ROUTES.docsEvents.replace(/^\//, ''), app, eventsDoc, {
     swaggerOptions: { persistAuthorization: true },
   });
+
+  // Bound slow clients and idle sockets. Without these Node keeps headers and
+  // keep-alive connections open far longer than a healthy client needs.
+  const httpServer = app.getHttpServer();
+  httpServer.requestTimeout = 30_000;
+  httpServer.headersTimeout = 15_000;
+  httpServer.keepAliveTimeout = 5_000;
 
   await app.listen(port, '0.0.0.0');
 

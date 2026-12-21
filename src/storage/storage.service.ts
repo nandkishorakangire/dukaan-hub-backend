@@ -1,14 +1,50 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { mkdirSync, writeFileSync, unlinkSync } from 'node:fs';
 import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { encodeFileToken, decodeFileToken } from './file-token';
+import { isRetryableStorageError, storageErrorCode } from './storage-errors';
+import {
+  createRedisSharedState,
+  MemoryLimiter,
+  MemoryStatusStore,
+  type SharedStorageState,
+  type StorageLimiter,
+  type StorageStatusEntry,
+  type StorageStatusStore,
+} from './storage-shared';
+import { configuredS3Drivers, emptyS3ConfigMap, isS3Driver, resolveS3Configs, EMPTY_S3_CONFIG, type S3ConfigMap, type S3Driver, type S3StorageConfig } from './storage-providers';
 
 export type StorageDriver = 'local' | 's3' | 'r2' | 'b2' | 'supabase' | 'gcs' | 'uploadthing';
 
 export type MediaVisibility = 'public' | 'private';
+
+const ALL_STORAGE_DRIVERS: StorageDriver[] = [
+  'local',
+  's3',
+  'r2',
+  'b2',
+  'supabase',
+  'gcs',
+  'uploadthing',
+];
+
+export interface StorageReplica {
+  driver: StorageDriver;
+  bucket: string;
+  key: string;
+  url: string | null;
+  status: 'ok' | 'failed';
+  error?: string;
+}
 
 export interface StoredFile {
   filename: string;
@@ -20,6 +56,12 @@ export interface StoredFile {
   key: string;
   driver: StorageDriver;
   visibility: MediaVisibility;
+  /** Bucket that accepted the write, when the driver has several. */
+  bucket?: string;
+  /** Stable alias of that bucket (for metadata/status). */
+  bucketAlias?: string;
+  /** Best-effort copies written to STORAGE_REPLICATE_TO targets. */
+  replicas?: StorageReplica[];
 }
 
 export interface StorageProviderStatus {
@@ -42,21 +84,20 @@ export interface StorageFailureEvent {
 }
 
 @Injectable()
-export class StorageService {
+export class StorageService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(StorageService.name);
   private readonly preferredDriver: StorageDriver;
   private readonly localRoot: string;
   private readonly publicBaseUrl: string;
   private readonly privateAccessTtlSeconds: number;
-  private readonly s3: {
-    bucket: string; region: string; endpoint: string; accessKeyId: string; secretAccessKey: string;
-    forcePathStyle: boolean; publicBaseUrl: string; prefix: string; setObjectAcl: boolean;
-  };
+  private readonly s3Compatible: S3ConfigMap;
+  private readonly unknownBucketPolicy: 'warn' | 'fail';
+  private readonly replicateTo: string[];
   private readonly gcs: {
     bucket: string; projectId: string; clientEmail: string; privateKey: string; publicBaseUrl: string; prefix: string;
   };
   private readonly uploadthing: { token: string; appId: string; publicBaseUrl: string };
-  private s3Client: any = null;
+  private s3Clients = new Map<string, any>();
   private gcsBucket: any = null;
   private readonly status = new Map<StorageDriver, StorageProviderStatus>();
   private readonly failures: StorageFailureEvent[] = [];
@@ -70,7 +111,13 @@ export class StorageService {
     gcs: { rps: 50, concurrency: 10, maxRetries: 3, baseBackoffMs: 300 },
     uploadthing: { rps: 8, concurrency: 4, maxRetries: 3, baseBackoffMs: 500 }, // burst protection ~10/sec
   };
-  private readonly limiterState = new Map<StorageDriver, { active: number; tokens: number; lastRefill: number }>();
+  private limiter: StorageLimiter = new MemoryLimiter();
+  private statusStore: StorageStatusStore = new MemoryStatusStore();
+  private sharedState?: SharedStorageState;
+  private readonly localActive = new Map<string, number>();
+  private readonly sharedStateMode: 'memory' | 'redis';
+  private readonly sharedStateFailOpen: boolean;
+  private readonly redisUrl: string;
 
   constructor(private readonly config: ConfigService) {
     const driver = this.config.get<string>('storage.driver');
@@ -79,17 +126,10 @@ export class StorageService {
     const configuredRoot = (this.config.get<string>('storage.localRoot') || '').trim();
     this.publicBaseUrl = (this.config.get<string>('publicBaseUrl') ?? '').replace(/\/$/, '');
     this.privateAccessTtlSeconds = Math.max(60, Number(this.config.get<number>('storage.privateAccessTtlSeconds') ?? 300));
-    this.s3 = {
-      bucket: this.config.get<string>('storage.s3.bucket') ?? '',
-      region: this.config.get<string>('storage.s3.region') ?? '',
-      endpoint: this.config.get<string>('storage.s3.endpoint') ?? '',
-      accessKeyId: this.config.get<string>('storage.s3.accessKeyId') ?? '',
-      secretAccessKey: this.config.get<string>('storage.s3.secretAccessKey') ?? '',
-      forcePathStyle: this.config.get<boolean>('storage.s3.forcePathStyle') === true,
-      publicBaseUrl: (this.config.get<string>('storage.s3.publicBaseUrl') ?? '').replace(/\/$/, ''),
-      prefix: (this.config.get<string>('storage.s3.prefix') ?? '').replace(/^\/+|\/+$/g, ''),
-      setObjectAcl: this.config.get<boolean>('storage.s3.setObjectAcl') === true,
-    };
+    this.s3Compatible = this.config.get<S3ConfigMap>('storage.s3Compatible') ?? emptyS3ConfigMap();
+    this.unknownBucketPolicy =
+      this.config.get<string>('storage.unknownBucketPolicy') === 'warn' ? 'warn' : 'fail';
+    this.replicateTo = this.config.get<string[]>('storage.replicateTo') ?? [];
     this.gcs = {
       bucket: this.config.get<string>('storage.gcs.bucket') ?? '',
       projectId: this.config.get<string>('storage.gcs.projectId') ?? '',
@@ -104,11 +144,63 @@ export class StorageService {
       publicBaseUrl: (this.config.get<string>('storage.uploadthing.publicBaseUrl') ?? '').replace(/\/$/, ''),
     };
     this.localRoot = this.resolveLocalRoot(configuredRoot);
+    this.sharedStateMode =
+      this.config.get<string>('storage.sharedState') === 'redis' ? 'redis' : 'memory';
+    this.sharedStateFailOpen = this.config.get<boolean>('storage.sharedStateFailOpen') === true;
+    this.redisUrl = this.config.get<string>('storage.redisUrl') ?? '';
     this.initStatus();
   }
 
   getDriver() { return this.preferredDriver; }
   getLocalRoot() { return this.localRoot; }
+
+  /** Configured bucket names for an S3-compatible driver. */
+  getBuckets(driver: StorageDriver): string[] {
+    return isS3Driver(driver) ? this.s3Configs(driver).map((config) => config.bucket) : [];
+  }
+
+  /** Best-effort bucket name for a stored public URL. */
+  bucketFromUrl(url?: string | null): string {
+    if (!url) return '';
+    for (const driver of ['s3', 'r2', 'b2', 'supabase'] as S3Driver[]) {
+      for (const config of this.s3Configs(driver)) {
+        if (config.publicBaseUrl && url.startsWith(`${config.publicBaseUrl}/`)) {
+          return config.bucket;
+        }
+      }
+    }
+    return '';
+  }
+
+  /** Stable alias configured for a bucket (empty when unknown). */
+  aliasForBucket(driver: StorageDriver, bucket?: string | null): string {
+    if (!isS3Driver(driver) || !bucket) return '';
+    return this.s3Configs(driver).find((config) => config.bucket === bucket)?.alias ?? '';
+  }
+
+  async onModuleInit(): Promise<void> {
+    if (this.sharedStateMode !== 'redis') return;
+    if (!this.redisUrl) {
+      const message = 'REDIS_URL is required when STORAGE_SHARED_STATE=redis';
+      if (!this.sharedStateFailOpen) throw new Error(message);
+      this.logger.error(`${message}; falling back to in-memory state`);
+      return;
+    }
+    try {
+      this.sharedState = await createRedisSharedState(this.redisUrl);
+      this.limiter = this.sharedState.limiter;
+      this.statusStore = this.sharedState.status;
+    } catch (error: any) {
+      if (!this.sharedStateFailOpen) throw error;
+      this.logger.error(
+        `Shared Redis state unavailable; using in-memory state: ${error?.message || error}`,
+      );
+    }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.sharedState?.close();
+  }
 
   private initStatus() {
     for (const driver of ['local', 's3', 'r2', 'b2', 'supabase', 'gcs', 'uploadthing'] as StorageDriver[]) {
@@ -119,26 +211,55 @@ export class StorageService {
 
   private isConfigured(driver: StorageDriver): boolean {
     if (driver === 'local') return true;
-    if (['s3', 'r2', 'b2', 'supabase'].includes(driver)) return !!this.s3.bucket;
+    if (isS3Driver(driver)) {
+      return configuredS3Drivers(this.s3Compatible, this.preferredDriver).includes(driver);
+    }
     if (driver === 'gcs') return !!this.gcs.bucket;
     if (driver === 'uploadthing') return !!this.uploadthing.token;
     return false;
   }
 
   getConfiguredProviders(): StorageDriver[] {
-    const all: StorageDriver[] = ['local', 's3', 'r2', 'b2', 'supabase', 'gcs', 'uploadthing'];
+    const all: StorageDriver[] = ALL_STORAGE_DRIVERS;
     const configured = all.filter((d) => this.isConfigured(d));
-    // preferred first, then others, local last as final fallback unless preferred
+    // preferred first, then other providers; local stays the final fallback
+    // unless it is the selected driver.
     const ordered = [this.preferredDriver, ...configured.filter((d) => d !== this.preferredDriver)];
-    // ensure local is included as ultimate fallback
+    if (this.preferredDriver !== 'local') {
+      const localIndex = ordered.indexOf('local');
+      if (localIndex >= 0) {
+        ordered.splice(localIndex, 1);
+        ordered.push('local');
+      }
+    }
     if (!ordered.includes('local')) ordered.push('local');
     return [...new Set(ordered)].filter((d) => this.isConfigured(d));
   }
 
-  getStatusReport() {
-    const providers = (['local', 's3', 'r2', 'b2', 'supabase', 'gcs', 'uploadthing'] as StorageDriver[]).map((d) => ({
+  async getStatusReport() {
+    const shared: Record<string, StorageStatusEntry> = await this.statusStore
+      .snapshot()
+      .catch(() => ({}));
+    const providers = ALL_STORAGE_DRIVERS.map((d) => ({
       ...this.status.get(d),
       limits: this.providerLimits[d],
+      buckets: isS3Driver(d) ? this.s3Configs(d).length : this.isConfigured(d) ? 1 : 0,
+      instances: isS3Driver(d)
+        ? this.s3Configs(d).map((config, index) => {
+            const entry = shared[`${d}:${index}`];
+            return {
+              index,
+              bucket: config.bucket,
+              alias: config.alias,
+              successes: entry?.successes ?? 0,
+              failures: entry?.failures ?? 0,
+              available: entry?.available ?? true,
+              lastSuccessAt: entry?.lastSuccessAt,
+              lastFailureAt: entry?.lastFailureAt,
+              lastError: entry?.lastError,
+            };
+          })
+        : undefined,
     }));
     return {
       preferredDriver: this.preferredDriver,
@@ -149,44 +270,37 @@ export class StorageService {
     };
   }
 
-  private getLimiter(driver: StorageDriver) {
-    let s = this.limiterState.get(driver);
-    if (!s) { s = { active: 0, tokens: this.providerLimits[driver].rps, lastRefill: Date.now() }; this.limiterState.set(driver, s); }
-    return s;
-  }
-
-  private async acquireLimit(driver: StorageDriver): Promise<void> {
-    const lim = this.providerLimits[driver];
-    const state = this.getLimiter(driver);
-    while (true) {
-      const now = Date.now();
-      const elapsed = Math.max(0, now - state.lastRefill);
-      if (elapsed >= 1000) { state.tokens = lim.rps; state.lastRefill = now; }
-      if (state.active < lim.concurrency && state.tokens > 0) {
-        state.active += 1;
-        state.tokens -= 1;
+  private async acquireConcurrency(key: string, limit: number): Promise<void> {
+    for (;;) {
+      const active = this.localActive.get(key) ?? 0;
+      if (active < limit) {
+        this.localActive.set(key, active + 1);
         return;
       }
-      const waitMs = state.tokens <= 0 ? Math.max(25, 1000 - elapsed) : 25;
-      await this.sleep(Math.min(waitMs, 250));
+      await this.sleep(25);
     }
   }
 
-  private releaseLimit(driver: StorageDriver) {
-    const state = this.getLimiter(driver);
-    state.active = Math.max(0, state.active - 1);
+  private releaseConcurrency(key: string): void {
+    const active = this.localActive.get(key) ?? 0;
+    this.localActive.set(key, Math.max(0, active - 1));
   }
 
-  private async withRateLimit<T>(driver: StorageDriver, fn: () => Promise<T>): Promise<T> {
-    await this.acquireLimit(driver);
-    try { return await fn(); } finally { this.releaseLimit(driver); }
-  }
-
-  private isRetryableStorageError(err: any): boolean {
-    const msg = String(err?.message || err || '').toLowerCase();
-    const code = String(err?.code || err?.statusCode || err?.$metadata?.httpStatusCode || '');
-    return ['429', '503', '500', '502', '504'].includes(code) ||
-      /rate.?limit|too many|slowdown|throttl|timeout|temporar|econnreset|enotfound|eai_again|quota|storage.?full|insufficient.?storage|enospc/.test(msg);
+  /**
+   * Shared token bucket (Redis or memory) for provider RPS, plus a per-process
+   * concurrency cap. The shared bucket coordinates instances; concurrency
+   * stays local because cross-process leases are not tracked.
+   */
+  private async withRateLimit<T>(driver: StorageDriver, fn: () => Promise<T>, index = 0): Promise<T> {
+    const key = `${driver}:${index}`;
+    const limits = this.providerLimits[driver];
+    await this.limiter.acquire(key, limits.rps);
+    await this.acquireConcurrency(key, limits.concurrency);
+    try {
+      return await fn();
+    } finally {
+      this.releaseConcurrency(key);
+    }
   }
 
   private async sleep(ms: number) { await new Promise((r) => setTimeout(r, ms)); }
@@ -205,6 +319,28 @@ export class StorageService {
     this.failures.push(event);
     if (this.failures.length > this.maxFailures) this.failures.splice(0, this.failures.length - this.maxFailures);
     this.logger.warn(`Storage ${operation} failed for ${driver}: ${message}`);
+  }
+
+  private instanceKey(driver: StorageDriver, index: number) {
+    return `${driver}:${index}`;
+  }
+
+  private async recordInstanceSuccess(driver: StorageDriver, index: number) {
+    const key = this.instanceKey(driver, index);
+    const bucket = isS3Driver(driver) ? this.s3Config(driver, index).bucket : '';
+    await this.statusStore.success(key, bucket).catch((error) => {
+      this.logger.warn(`Could not record storage success: ${error?.message || error}`);
+    });
+  }
+
+  private async recordInstanceFailure(driver: StorageDriver, index: number, err: any) {
+    const key = this.instanceKey(driver, index);
+    const bucket = isS3Driver(driver) ? this.s3Config(driver, index).bucket : '';
+    await this.statusStore
+      .failure(key, bucket, err?.message || String(err))
+      .catch((error) => {
+        this.logger.warn(`Could not record storage failure: ${error?.message || error}`);
+      });
   }
 
   private resolveLocalRoot(configuredRoot: string): string {
@@ -252,8 +388,12 @@ export class StorageService {
     const errors: string[] = [];
     for (const driver of providers) {
       const lim = this.providerLimits[driver];
+      // With several buckets, one pass already tries every bucket; cap the
+      // outer retries so attempts cannot multiply (buckets × retries).
+      const bucketCount = isS3Driver(driver) ? this.s3Configs(driver).length : 1;
+      const maxAttempts = bucketCount > 1 ? Math.min(lim.maxRetries + 1, 2) : lim.maxRetries + 1;
       let lastErr: any;
-      for (let attempt = 0; attempt <= lim.maxRetries; attempt++) {
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
         if (!meta?.creatorId) throw new Error('creatorId is required for file metadata encoding');
         const token = encodeFileToken({
           v: 1,
@@ -269,16 +409,21 @@ export class StorageService {
         const filename = `${token}${ext}`;
         const key = `${visibility}/media/${kind}/${filename}`;
         try {
-          const stored = await this.withRateLimit(driver, () =>
-            this.saveToDriver(driver, file, key, filename, visibility),
-          );
+          // S3-compatible writes apply the limiter per bucket inside
+          // saveToS3Compatible; other drivers acquire it once here.
+          const stored = isS3Driver(driver)
+            ? await this.saveToDriver(driver, file, key, filename, visibility)
+            : await this.withRateLimit(driver, () =>
+                this.saveToDriver(driver, file, key, filename, visibility),
+              );
           this.recordSuccess(driver);
-          return stored;
+          const replicas = await this.replicate(file, key, filename, visibility, stored);
+          return { ...stored, replicas };
         } catch (err: any) {
           lastErr = err;
           this.recordFailure(driver, 'save', err);
-          const retryable = this.isRetryableStorageError(err);
-          if (attempt < lim.maxRetries && retryable) {
+          const retryable = isRetryableStorageError(err);
+          if (attempt < maxAttempts - 1 && retryable) {
             const backoff = lim.baseBackoffMs * Math.pow(2, attempt);
             await this.sleep(Math.min(backoff, 5000));
             continue;
@@ -298,10 +443,112 @@ export class StorageService {
     filename: string,
     visibility: MediaVisibility,
   ): Promise<StoredFile> {
-    if (['s3', 'r2', 'b2', 'supabase'].includes(driver)) return this.saveToS3Compatible(driver, file, key, filename, visibility);
+    if (isS3Driver(driver)) return this.saveToS3Compatible(driver, file, key, filename, visibility);
     if (driver === 'gcs') return this.saveToGcs(file, key, filename, visibility);
     if (driver === 'uploadthing') return this.saveToUploadThing(file, key, filename, visibility);
     return this.saveToLocal(file, key, filename, visibility);
+  }
+
+  /** Writes to one concrete target; `index` matters only for S3 drivers. */
+  private async saveToTarget(
+    driver: StorageDriver,
+    index: number,
+    file: Express.Multer.File,
+    key: string,
+    filename: string,
+    visibility: MediaVisibility,
+  ): Promise<StoredFile> {
+    if (isS3Driver(driver)) {
+      return this.saveToS3Compatible(driver, file, key, filename, visibility, index);
+    }
+    return this.withRateLimit(
+      driver,
+      () => this.saveToDriver(driver, file, key, filename, visibility),
+      0,
+    );
+  }
+
+  /** Resolves `STORAGE_REPLICATE_TO` entries (`driver` or `driver:alias`). */
+  private replicationTargets(primary: StoredFile): Array<{ driver: StorageDriver; index: number }> {
+    const targets: Array<{ driver: StorageDriver; index: number }> = [];
+    for (const raw of this.replicateTo) {
+      const [name, selector] = raw.split(':');
+      const driver = name.trim() as StorageDriver;
+      if (!ALL_STORAGE_DRIVERS.includes(driver)) {
+        this.logger.warn(`Ignoring replica target "${raw}": unknown driver`);
+        continue;
+      }
+
+      let index = 0;
+      if (isS3Driver(driver) && selector) {
+        const configs = this.s3Configs(driver);
+        const numeric = Number(selector);
+        index = Number.isInteger(numeric)
+          ? numeric
+          : configs.findIndex((config) => config.alias === selector);
+        if (index < 0 || index >= configs.length) {
+          this.logger.warn(`Ignoring replica target "${raw}": bucket/alias not configured`);
+          continue;
+        }
+      }
+
+      if (!this.isConfigured(driver)) {
+        this.logger.warn(`Ignoring replica target "${raw}": driver not configured`);
+        continue;
+      }
+
+      const bucket = isS3Driver(driver) ? this.s3Config(driver, index).bucket : '';
+      if (driver === primary.driver && bucket === (primary.bucket ?? '')) continue;
+      targets.push({ driver, index });
+    }
+    return targets;
+  }
+
+  /** Best-effort copies; a replica failure is reported, never fatal. */
+  private async replicate(
+    file: Express.Multer.File,
+    key: string,
+    filename: string,
+    visibility: MediaVisibility,
+    primary: StoredFile,
+  ): Promise<StorageReplica[]> {
+    const results: StorageReplica[] = [];
+    for (const target of this.replicationTargets(primary)) {
+      const bucket = isS3Driver(target.driver)
+        ? this.s3Config(target.driver, target.index).bucket
+        : '';
+      try {
+        const stored = await this.saveToTarget(
+          target.driver,
+          target.index,
+          file,
+          key,
+          filename,
+          visibility,
+        );
+        results.push({
+          driver: target.driver,
+          bucket: stored.bucket ?? bucket,
+          key: stored.key,
+          url: stored.url,
+          status: 'ok',
+        });
+      } catch (error: any) {
+        await this.recordInstanceFailure(target.driver, target.index, error);
+        this.logger.warn(
+          `Replica ${target.driver}:${bucket || target.index} failed: ${error?.message || error}`,
+        );
+        results.push({
+          driver: target.driver,
+          bucket,
+          key,
+          url: null,
+          status: 'failed',
+          error: error?.message || String(error),
+        });
+      }
+    }
+    return results;
   }
 
   private extFromMime(mime: string): string {
@@ -338,54 +585,137 @@ export class StorageService {
     };
   }
 
-  private async getS3Client() {
-    if (this.s3Client) return this.s3Client;
-    const { bucket, region, endpoint, accessKeyId, secretAccessKey, forcePathStyle } = this.s3;
-    if (!bucket) throw new Error('STORAGE_S3_BUCKET is required for S3-compatible storage drivers');
+  /** Effective S3-compatible configs for one driver (own block, then legacy shared). */
+  private s3Configs(driver: S3Driver): S3StorageConfig[] {
+    return resolveS3Configs(this.s3Compatible, this.preferredDriver, driver);
+  }
+
+  /**
+   * Config for one bucket index. Reads use index 0 until the bucket is persisted
+   * alongside the asset; writes walk every index.
+   */
+  private s3Config(driver: S3Driver, index = 0): S3StorageConfig {
+    return this.s3Configs(driver)[index] ?? EMPTY_S3_CONFIG;
+  }
+
+  /** Bucket index for a persisted bucket name; unknown buckets follow policy. */
+  private s3Index(driver: S3Driver, bucket?: string | null): number {
+    if (!bucket) return 0;
+    const index = this.s3Configs(driver).findIndex((config) => config.bucket === bucket);
+    if (index < 0) {
+      const message = `Bucket "${bucket}" is not configured for ${driver}`;
+      if (this.unknownBucketPolicy === 'warn') {
+        this.logger.warn(`${message}; using bucket 0`);
+        return 0;
+      }
+      throw new NotFoundException(message);
+    }
+    return index;
+  }
+
+  private async getS3Client(driver: S3Driver, index = 0) {
+    const instanceKey = `${driver}:${index}`;
+    const existing = this.s3Clients.get(instanceKey);
+    if (existing) return existing;
+    const { bucket, region, endpoint, accessKeyId, secretAccessKey, forcePathStyle } =
+      this.s3Config(driver, index);
+    if (!bucket) {
+      throw new Error(
+        `No bucket configured for "${driver}". Set STORAGE_${driver.toUpperCase()}_BUCKET (or STORAGE_S3_BUCKET for the active driver).`,
+      );
+    }
     try {
       const dynamicImport = new Function('specifier', 'return import(specifier)') as (s: string) => Promise<any>;
       const s3Mod = await dynamicImport('@aws-sdk/client-s3');
       const S3Client = s3Mod.S3Client;
-      this.s3Client = new S3Client({
+      const client = new S3Client({
         region: region || 'auto',
         ...(endpoint ? { endpoint } : {}),
         ...(accessKeyId && secretAccessKey ? { credentials: { accessKeyId, secretAccessKey } } : {}),
         forcePathStyle,
       });
-      this.s3Client._PutObjectCommand = s3Mod.PutObjectCommand;
-      return this.s3Client;
+      client._PutObjectCommand = s3Mod.PutObjectCommand;
+      this.s3Clients.set(instanceKey, client);
+      return client;
     } catch (err: any) {
       throw new Error('S3-compatible storage driver requires @aws-sdk/client-s3. ' + (err?.message || err));
     }
   }
 
   private async saveToS3Compatible(
-    driver: StorageDriver,
+    driver: S3Driver,
     file: Express.Multer.File,
     key: string,
     filename: string,
     visibility: MediaVisibility,
+    onlyIndex?: number,
   ): Promise<StoredFile> {
-    const client = await this.getS3Client();
-    const PutObjectCommand = client._PutObjectCommand;
-    const prefixedKey = this.s3.prefix ? `${this.s3.prefix}/${key}` : key;
-    await client.send(
-      new PutObjectCommand({
-        Bucket: this.s3.bucket,
-        Key: prefixedKey,
-        Body: file.buffer,
-        ContentType: file.mimetype,
-        ...(this.s3.setObjectAcl ? { ACL: visibility === 'public' ? 'public-read' : 'private' } : {}),
-      }),
-    );
-    const path = `/${key}`;
-    const url =
-      visibility === 'public'
-        ? this.s3.publicBaseUrl
-          ? `${this.s3.publicBaseUrl}/${prefixedKey}`
-          : `${this.publicBaseUrl}${path}`
-        : null;
-    return { filename, original_name: file.originalname, mime_type: file.mimetype, size: file.size, url, path, key: prefixedKey, driver, visibility };
+    const configs = this.s3Configs(driver);
+    if (configs.length === 0) {
+      throw new Error(
+        `No bucket configured for "${driver}". Set STORAGE_${driver.toUpperCase()}_BUCKET (or STORAGE_S3_BUCKET for the active driver).`,
+      );
+    }
+
+    const indices =
+      onlyIndex !== undefined ? [onlyIndex] : configs.map((_config, index) => index);
+    let lastError: unknown;
+    for (const index of indices) {
+      const s3 = configs[index];
+      try {
+        const client = await this.getS3Client(driver, index);
+        const PutObjectCommand = client._PutObjectCommand;
+        const prefixedKey = s3.prefix ? `${s3.prefix}/${key}` : key;
+        await this.withRateLimit(
+          driver,
+          () =>
+            client.send(
+              new PutObjectCommand({
+                Bucket: s3.bucket,
+                Key: prefixedKey,
+                Body: file.buffer,
+                ContentType: file.mimetype,
+                ...(s3.setObjectAcl ? { ACL: visibility === 'public' ? 'public-read' : 'private' } : {}),
+              }),
+            ),
+          index,
+        );
+        const path = `/${key}`;
+        const url =
+          visibility === 'public'
+            ? s3.publicBaseUrl
+              ? `${s3.publicBaseUrl}/${prefixedKey}`
+              : `${this.publicBaseUrl}${path}`
+            : null;
+        await this.recordInstanceSuccess(driver, index);
+        return {
+          filename,
+          original_name: file.originalname,
+          mime_type: file.mimetype,
+          size: file.size,
+          url,
+          path,
+          key: prefixedKey,
+          driver,
+          visibility,
+          bucket: s3.bucket,
+          bucketAlias: s3.alias,
+        };
+      } catch (error) {
+        lastError = error;
+        await this.recordInstanceFailure(driver, index, error);
+        const retryable = isRetryableStorageError(error);
+        const code = storageErrorCode(error) || 'error';
+        this.logger.warn(
+          `Bucket "${s3.bucket}" failed for ${driver} (${code}): ${(error as any)?.message || error}${
+            retryable || s3.failoverOnAnyError ? '' : ' - not retrying'
+          }`,
+        );
+        if (!retryable && !s3.failoverOnAnyError) throw error;
+      }
+    }
+
+    throw lastError instanceof Error ? lastError : new Error(`All ${driver} buckets failed`);
   }
 
   private async getGcsBucket() {
@@ -459,15 +789,17 @@ export class StorageService {
     }
   }
 
-  async readObject(driver: StorageDriver, key: string): Promise<Buffer> {
+  async readObject(driver: StorageDriver, key: string, bucket?: string | null): Promise<Buffer> {
     if (driver === 'local') {
       return readFile(resolve(this.localRoot, key));
     }
-    if (['s3', 'r2', 'b2', 'supabase'].includes(driver)) {
-      const client = await this.getS3Client();
+    if (isS3Driver(driver)) {
+      const index = this.s3Index(driver, bucket);
+      const s3 = this.s3Config(driver, index);
+      const client = await this.getS3Client(driver, index);
       const dynamicImport = new Function('specifier', 'return import(specifier)') as (s: string) => Promise<any>;
       const s3Mod = await dynamicImport('@aws-sdk/client-s3');
-      const cmd = new s3Mod.GetObjectCommand({ Bucket: this.s3.bucket, Key: key });
+      const cmd = new s3Mod.GetObjectCommand({ Bucket: s3.bucket, Key: key });
       const res = await client.send(cmd);
       const body = res.Body;
       if (!body) throw new Error('Empty storage object body');
@@ -486,11 +818,12 @@ export class StorageService {
     throw new Error(`Reading objects from driver "${driver}" is not supported yet`);
   }
 
-  async getAccessUrl(driver: StorageDriver, key: string, visibility: MediaVisibility): Promise<string | null> {
+  async getAccessUrl(driver: StorageDriver, key: string, visibility: MediaVisibility, bucket?: string | null): Promise<string | null> {
     if (visibility === 'public') {
       if (driver === 'local') return `${this.publicBaseUrl}/${key}`;
-      if (['s3', 'r2', 'b2', 'supabase'].includes(driver)) {
-        if (this.s3.publicBaseUrl) return `${this.s3.publicBaseUrl}/${key}`;
+      if (isS3Driver(driver)) {
+        const s3 = this.s3Config(driver, this.s3Index(driver, bucket));
+        if (s3.publicBaseUrl) return `${s3.publicBaseUrl}/${key}`;
         return `${this.publicBaseUrl}/${key}`;
       }
       if (driver === 'gcs') {
@@ -500,13 +833,15 @@ export class StorageService {
       return null;
     }
 
-    if (['s3', 'r2', 'b2', 'supabase'].includes(driver)) {
+    if (isS3Driver(driver)) {
       try {
-        const client = await this.getS3Client();
+        const index = this.s3Index(driver, bucket);
+        const s3 = this.s3Config(driver, index);
+        const client = await this.getS3Client(driver, index);
         const dynamicImport = new Function('specifier', 'return import(specifier)') as (s: string) => Promise<any>;
         const s3Mod = await dynamicImport('@aws-sdk/client-s3');
         const presigner = await dynamicImport('@aws-sdk/s3-request-presigner');
-        const cmd = new s3Mod.GetObjectCommand({ Bucket: this.s3.bucket, Key: key });
+        const cmd = new s3Mod.GetObjectCommand({ Bucket: s3.bucket, Key: key });
         return await presigner.getSignedUrl(client, cmd, { expiresIn: this.privateAccessTtlSeconds });
       } catch {
         return null;
@@ -530,16 +865,18 @@ export class StorageService {
     return null;
   }
 
-  async deleteObject(driver: StorageDriver, key: string): Promise<void> {
+  async deleteObject(driver: StorageDriver, key: string, bucket?: string | null): Promise<void> {
     if (driver === 'local') {
       await unlink(resolve(this.localRoot, key)).catch(() => undefined);
       return;
     }
-    if (['s3', 'r2', 'b2', 'supabase'].includes(driver)) {
-      const client = await this.getS3Client();
+    if (isS3Driver(driver)) {
+      const index = this.s3Index(driver, bucket);
+      const s3 = this.s3Config(driver, index);
+      const client = await this.getS3Client(driver, index);
       const dynamicImport = new Function('specifier', 'return import(specifier)') as (s: string) => Promise<any>;
       const s3Mod = await dynamicImport('@aws-sdk/client-s3');
-      await client.send(new s3Mod.DeleteObjectCommand({ Bucket: this.s3.bucket, Key: key }));
+      await client.send(new s3Mod.DeleteObjectCommand({ Bucket: s3.bucket, Key: key }));
       return;
     }
     if (driver === 'gcs') {
@@ -553,7 +890,7 @@ export class StorageService {
     }
   }
 
-  async objectExists(driver: StorageDriver, key: string): Promise<boolean> {
+  async objectExists(driver: StorageDriver, key: string, bucket?: string | null): Promise<boolean> {
     if (driver === 'local') {
       try {
         await stat(resolve(this.localRoot, key));
@@ -562,12 +899,14 @@ export class StorageService {
         return false;
       }
     }
-    if (['s3', 'r2', 'b2', 'supabase'].includes(driver)) {
+    if (isS3Driver(driver)) {
       try {
-        const client = await this.getS3Client();
+        const index = this.s3Index(driver, bucket);
+        const s3 = this.s3Config(driver, index);
+        const client = await this.getS3Client(driver, index);
         const dynamicImport = new Function('specifier', 'return import(specifier)') as (s: string) => Promise<any>;
         const s3Mod = await dynamicImport('@aws-sdk/client-s3');
-        await client.send(new s3Mod.HeadObjectCommand({ Bucket: this.s3.bucket, Key: key }));
+        await client.send(new s3Mod.HeadObjectCommand({ Bucket: s3.bucket, Key: key }));
         return true;
       } catch {
         return false;

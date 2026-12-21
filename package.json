@@ -57,6 +57,10 @@
     "prisma:seed:streaming": "node scripts/prisma.js db seed --config prisma.streaming.config.ts",
     "prisma:reset:streaming": "node scripts/prisma.js migrate reset --config prisma.streaming.config.ts",
     "prisma:reset:all": "node scripts/prisma-reset-all.js",
+    "sync:public-assets": "ts-node scripts/sync-public-assets.ts",
+    "storage:backfill-buckets": "ts-node scripts/backfill-storage-buckets.ts",
+    "load:test": "node scripts/load-test.mjs",
+    "test:integration:storage": "jest src/storage/storage.integration.spec.ts --runInBand",
     "postinstall": "npm run prisma:generate:all"
   },
   "prisma": {
@@ -107,12 +111,14 @@
     "prom-client": "^15.1.3",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
+    "sharp": "^0.35.5",
     "socket.io": "^4.8.1",
     "socket.io-client": "^4.8.4",
     "web-push": "^4.0.0"
   },
   "optionalDependencies": {
     "@google-cloud/storage": "^7.0.0",
+    "ioredis": "^5.11.1",
     "uploadthing": "^7.0.0"
   },
   "devDependencies": {

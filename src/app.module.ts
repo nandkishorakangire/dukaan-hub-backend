@@ -38,6 +38,7 @@ import { CouponsModule } from './coupons/coupons.module';
 import { SettingsModule } from './settings/settings.module';
 import { AuditModule } from './audit/audit.module';
 import { CampaignsModule } from './campaigns/campaigns.module';
+import { CdnModule } from './cdn/cdn.module';
 import { RefundsModule } from './refunds/refunds.module';
 import { DisputesModule } from './disputes/disputes.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
@@ -178,6 +179,7 @@ function resolveNodeEnv(): string | undefined {
     ProductsModule,
     OrdersModule,
     CampaignsModule,
+    CdnModule,
     PaymentsModule,
     PaymentMethodsModule,
     ChatModule,

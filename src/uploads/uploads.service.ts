@@ -185,11 +185,15 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
         visibility: visibility as MediaVisibility,
         status: 'active',
         storage_driver: stored.driver,
+        storage_bucket: stored.bucket ?? '',
+        storage_alias: stored.bucketAlias ?? '',
         storage_key: stored.key,
         path: stored.path,
         url: stored.url,
         metadata: {
           uploadedAt: new Date().toISOString(),
+          storageAlias: stored.bucketAlias ?? '',
+          replicas: stored.replicas ?? [],
         },
       },
     });
@@ -220,7 +224,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     const asset = await this.getAuthorizedAsset(id, userId, role);
     const accessUrl =
       asset.visibility === 'public'
-        ? asset.url || (await this.storage.getAccessUrl(asset.storage_driver as any, asset.storage_key, 'public'))
+        ? asset.url || (await this.storage.getAccessUrl(asset.storage_driver as any, asset.storage_key, 'public', asset.storage_bucket))
         : null;
     return { ...asset, access_url: accessUrl };
   }
@@ -229,7 +233,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     const asset = await this.getAuthorizedAsset(id, userId, role);
     const visibility = asset.visibility as 'public' | 'private';
     const driver = asset.storage_driver as any;
-    const accessUrl = await this.storage.getAccessUrl(driver, asset.storage_key, visibility);
+    const accessUrl = await this.storage.getAccessUrl(driver, asset.storage_key, visibility, asset.storage_bucket);
 
     if (visibility === 'private') {
       await this.audit.log({
@@ -242,6 +246,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
         details: {
           owner_id: asset.owner_id,
           storage_driver: asset.storage_driver,
+          storage_bucket: asset.storage_bucket,
           kind: asset.kind,
           visibility,
         } as any,
@@ -253,7 +258,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (driver === 'local' || driver === 's3' || driver === 'r2' || driver === 'b2' || driver === 'supabase' || driver === 'gcs') {
-      const buffer = await this.storage.readObject(driver, asset.storage_key);
+      const buffer = await this.storage.readObject(driver, asset.storage_key, asset.storage_bucket);
       return { type: 'buffer' as const, buffer, mimeType: asset.mime_type, visibility };
     }
 
@@ -288,7 +293,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
       if (asset.visibility === 'private' && !isOwner && !isAdmin) continue;
       const accessUrl =
         asset.visibility === 'public'
-          ? asset.url || (await this.storage.getAccessUrl(asset.storage_driver as any, asset.storage_key, 'public'))
+          ? asset.url || (await this.storage.getAccessUrl(asset.storage_driver as any, asset.storage_key, 'public', asset.storage_bucket))
           : null;
       items.push({ ...asset, access_url: accessUrl });
     }
@@ -304,7 +309,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     if (asset.visibility !== 'public') {
       throw new BadRequestException('Only public media assets can be used for public display fields');
     }
-    return asset.url || (await this.storage.getAccessUrl(asset.storage_driver as any, asset.storage_key, 'public')) || asset.path;
+    return asset.url || (await this.storage.getAccessUrl(asset.storage_driver as any, asset.storage_key, 'public', asset.storage_bucket)) || asset.path;
   }
 
   async resolvePreferredPublicUrl(assetId?: string | null, fallbackUrl?: string | null): Promise<string | null | undefined> {
@@ -312,7 +317,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     try {
       const asset = await this.db.findOne('mediaAsset', { where: { id: assetId } });
       if (!asset || asset.status !== 'active' || asset.visibility !== 'public') return fallbackUrl;
-      return asset.url || (await this.storage.getAccessUrl(asset.storage_driver as any, asset.storage_key, 'public')) || fallbackUrl || asset.path;
+      return asset.url || (await this.storage.getAccessUrl(asset.storage_driver as any, asset.storage_key, 'public', asset.storage_bucket)) || fallbackUrl || asset.path;
     } catch {
       return fallbackUrl;
     }
@@ -324,7 +329,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     if (ids.length === 0) return out;
     const assets = await this.db.findMany('mediaAsset', { where: { id: { in: ids }, status: 'active', visibility: 'public' } });
     for (const asset of assets) {
-      const url = asset.url || (await this.storage.getAccessUrl(asset.storage_driver as any, asset.storage_key, 'public')) || asset.path;
+      const url = asset.url || (await this.storage.getAccessUrl(asset.storage_driver as any, asset.storage_key, 'public', asset.storage_bucket)) || asset.path;
       if (url) out.set(asset.id, url);
     }
     return out;
@@ -343,7 +348,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     });
 
     try {
-      await this.storage.deleteObject(asset.storage_driver as any, asset.storage_key);
+      await this.storage.deleteObject(asset.storage_driver as any, asset.storage_key, asset.storage_bucket);
     } catch {
       // Best-effort: DB is source of truth; orphan cleanup can retry later.
     }
@@ -361,10 +366,11 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     return { id: updated.id, status: updated.status };
   }
 
-  private extractManagedStorageRef(url: string | null | undefined): { driver: 'local'; key: string; visibility: MediaVisibility } | null {
+  private extractManagedStorageRef(url: string | null | undefined): { driver: 'local'; key: string; visibility: MediaVisibility; bucket: string } | null {
     if (!url) return null;
     const raw = String(url).trim();
     if (!raw) return null;
+    const bucket = this.storage.bucketFromUrl(raw);
     let path = raw;
     try {
       if (/^https?:\/\//i.test(raw)) path = new URL(raw).pathname;
@@ -375,17 +381,17 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     const publicIdx = path.indexOf('/public/media/');
     if (publicIdx >= 0) {
       const key = path.slice(publicIdx + 1).replace(/^\/+/, '');
-      return key ? { driver: 'local', key, visibility: 'public' } : null;
+      return key ? { driver: 'local', key, visibility: 'public', bucket } : null;
     }
     const privateIdx = path.indexOf('/private/media/');
     if (privateIdx >= 0) {
       const key = path.slice(privateIdx + 1).replace(/^\/+/, '');
-      return key ? { driver: 'local', key, visibility: 'private' } : null;
+      return key ? { driver: 'local', key, visibility: 'private', bucket } : null;
     }
     const filesIdx = path.indexOf('/files/');
     if (filesIdx >= 0) {
       const key = path.slice(filesIdx + 1).replace(/^\/+/, '');
-      return key ? { driver: 'local', key, visibility: 'public' } : null;
+      return key ? { driver: 'local', key, visibility: 'public', bucket } : null;
     }
     return null;
   }
@@ -408,7 +414,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     if (!ref) return { created: false, skipped: true, reason: 'unmanaged_url' as const, id: undefined as string | undefined };
 
     const existing = await this.db.findFirst('mediaAsset', {
-      where: { storage_driver: ref.driver, storage_key: ref.key, status: { not: 'deleted' } },
+      where: { storage_driver: ref.driver, storage_bucket: ref.bucket, storage_key: ref.key, status: { not: 'deleted' } },
       select: { id: true },
     });
     if (existing) return { created: false, skipped: true, reason: 'exists' as const, id: existing.id };
@@ -430,10 +436,11 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
         visibility,
         status: 'active',
         storage_driver: ref.driver,
+        storage_bucket: ref.bucket,
         storage_key: ref.key,
         path: `/${ref.key}`,
         url: visibility === 'public' ? params.url : null,
-        metadata: { backfilled: true, source: params.label } as any,
+        metadata: { backfilled: true, source: params.label, storageAlias: this.storage.aliasForBucket(ref.driver, ref.bucket) } as any,
       },
       select: { id: true },
     });
@@ -452,7 +459,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
       const ref = this.extractManagedStorageRef(url);
       if (!ref) { stats.skipped++; return null; }
       if (dryRun) {
-        const exists = await this.db.findFirst('mediaAsset', { where: { storage_driver: ref.driver, storage_key: ref.key, status: { not: 'deleted' } }, select: { id: true } });
+        const exists = await this.db.findFirst('mediaAsset', { where: { storage_driver: ref.driver, storage_bucket: ref.bucket, storage_key: ref.key, status: { not: 'deleted' } }, select: { id: true } });
         if (exists) { stats.existing++; return exists.id; }
         stats.created++; if (stats.samples.length < 20) stats.samples.push({ url, ...meta, ref }); return null;
       }
@@ -524,7 +531,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
 
     const deletedAssets = await this.db.findMany('mediaAsset', {
       where: { status: 'deleted' },
-      select: { id: true, storage_driver: true, storage_key: true },
+      select: { id: true, storage_driver: true, storage_bucket: true, storage_key: true },
       take: limit,
       orderBy: { created_at: 'asc' },
     });
@@ -543,9 +550,9 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     for (const asset of deletedAssets) {
       if (dryRun) { result.deletedIds.push(asset.id); continue; }
       try {
-        const exists = await this.storage.objectExists(asset.storage_driver as any, asset.storage_key);
+        const exists = await this.storage.objectExists(asset.storage_driver as any, asset.storage_key, asset.storage_bucket);
         if (exists) {
-          await this.storage.deleteObject(asset.storage_driver as any, asset.storage_key);
+          await this.storage.deleteObject(asset.storage_driver as any, asset.storage_key, asset.storage_bucket);
           result.removedObjects++;
         } else {
           result.missingObjects++;
@@ -559,13 +566,13 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     if (quarantineMissing) {
       const activeAssets = await this.db.findMany('mediaAsset', {
         where: { status: 'active' },
-        select: { id: true, storage_driver: true, storage_key: true },
+        select: { id: true, storage_driver: true, storage_bucket: true, storage_key: true },
         take: limit,
         orderBy: { created_at: 'asc' },
       });
       for (const asset of activeAssets) {
         try {
-          const exists = await this.storage.objectExists(asset.storage_driver as any, asset.storage_key);
+          const exists = await this.storage.objectExists(asset.storage_driver as any, asset.storage_key, asset.storage_bucket);
           if (!exists) {
             if (!dryRun) {
               await this.db.updateOne('mediaAsset', { where: { id: asset.id }, data: { status: 'quarantined' } });
@@ -621,7 +628,7 @@ export class UploadsService implements OnModuleInit, OnModuleDestroy {
     if (actorRole !== 'admin') throw new ForbiddenException('Admin access required');
     const asset = await this.db.findOne('mediaAsset', { where: { id } });
     if (!asset) throw new NotFoundException('Media asset not found');
-    const exists = await this.storage.objectExists(asset.storage_driver as any, asset.storage_key).catch(() => false);
+    const exists = await this.storage.objectExists(asset.storage_driver as any, asset.storage_key, asset.storage_bucket).catch(() => false);
     const updated = await this.db.updateOne('mediaAsset', {
       where: { id },
       data: { status: 'active', metadata: { ...(asset.metadata as any || {}), restored_at: new Date().toISOString(), restored_by: actorId, restored_object_exists: exists } as any },

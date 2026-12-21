@@ -211,10 +211,10 @@ export class AppReleasesService {
     return stored;
   }
 
-  private async deleteStoredObject(stored: { driver: any; key: string } | null | undefined) {
+  private async deleteStoredObject(stored: { driver: any; key: string; bucket?: string } | null | undefined) {
     if (!stored?.driver || !stored?.key) return;
     try {
-      await this.storage.deleteObject(stored.driver as any, stored.key);
+      await this.storage.deleteObject(stored.driver as any, stored.key, stored.bucket);
     } catch (err) {
       this.logger.warn(`Failed to delete stored object ${stored.driver}:${stored.key}: ${(err as Error).message}`);
     }
@@ -225,7 +225,7 @@ export class AppReleasesService {
     try {
       const asset = await (this.prisma as any).mediaAsset.findUnique({ where: { id: assetId } });
       if (!asset) return;
-      await this.storage.deleteObject(asset.storage_driver as any, asset.storage_key).catch(() => undefined);
+      await this.storage.deleteObject(asset.storage_driver as any, asset.storage_key, asset.storage_bucket).catch(() => undefined);
       await (this.prisma as any).mediaAsset.update({ where: { id: assetId }, data: { status: 'deleted', url: null } }).catch(() => undefined);
     } catch (err) {
       this.logger.warn(`Failed to delete media asset ${assetId}: ${(err as Error).message}`);
@@ -244,6 +244,8 @@ export class AppReleasesService {
         visibility: 'private',
         status: 'active',
         storage_driver: stored.driver,
+        storage_bucket: stored.bucket ?? '',
+        storage_alias: stored.bucketAlias ?? '',
         storage_key: stored.key,
         path: stored.path,
         url: stored.url,
@@ -502,6 +504,8 @@ export class AppReleasesService {
               visibility: 'private',
               status: 'active',
               storage_driver: stored.driver,
+              storage_bucket: stored.bucket ?? '',
+              storage_alias: stored.bucketAlias ?? '',
               storage_key: stored.key,
               path: stored.path,
               url: stored.url,
@@ -599,6 +603,8 @@ export class AppReleasesService {
               visibility: 'private',
               status: 'active',
               storage_driver: stored.driver,
+              storage_bucket: stored.bucket ?? '',
+              storage_alias: stored.bucketAlias ?? '',
               storage_key: stored.key,
               path: stored.path,
               url: stored.url,
@@ -778,6 +784,8 @@ export class AppReleasesService {
               visibility: 'private',
               status: 'active',
               storage_driver: stored.driver,
+              storage_bucket: stored.bucket ?? '',
+              storage_alias: stored.bucketAlias ?? '',
               storage_key: stored.key,
               path: stored.path,
               url: stored.url,
@@ -860,7 +868,7 @@ export class AppReleasesService {
     if (row.file_asset_id) {
       const asset = await (this.prisma as any).mediaAsset.findUnique({ where: { id: row.file_asset_id } });
       if (!asset || asset.status !== 'active') throw new NotFoundException('Release file not found');
-      const accessUrl = await this.storage.getAccessUrl(asset.storage_driver as any, asset.storage_key, asset.visibility as any);
+      const accessUrl = await this.storage.getAccessUrl(asset.storage_driver as any, asset.storage_key, asset.visibility as any, asset.storage_bucket);
       // Track download before redirect/stream.
       await (this.prisma as any).appRelease.update({
         where: { id: row.id },
@@ -872,7 +880,7 @@ export class AppReleasesService {
       if (accessUrl) {
         return res.redirect(accessUrl);
       }
-      const buffer = await this.storage.readObject(asset.storage_driver as any, asset.storage_key);
+      const buffer = await this.storage.readObject(asset.storage_driver as any, asset.storage_key, asset.storage_bucket);
       res.setHeader('Content-Type', row.mime_type || asset.mime_type || 'application/octet-stream');
       const name = row.file_name || asset.original_name || asset.filename || 'app-release';
       res.setHeader('Content-Disposition', `attachment; filename="${name.replace(/"/g, '')}"`);
@@ -923,7 +931,7 @@ export class AppReleasesService {
     const asset = await (this.prisma as any).mediaAsset.findUnique({ where: { id: assetId } });
     if (!asset) throw new NotFoundException('Asset not found');
     try {
-      const buf = await this.storage.readObject(asset.storage_driver as any, asset.storage_key);
+      const buf = await this.storage.readObject(asset.storage_driver as any, asset.storage_key, asset.storage_bucket);
       return createHash('sha256').update(buf).digest('hex');
     } catch {
       return null;

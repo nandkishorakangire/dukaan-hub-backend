@@ -81,9 +81,9 @@ describe('TestStreams', () => {
   });
 
   it('filters by protocol and feature', async () => {
-    expect((await service.list({ protocol: 'dash' as any })).streams.every((s) => s.protocol === 'dash')).toBe(true);
+    expect((await service.list({ protocol: 'dash' as any })).streams.every((s: { protocol: string }) => s.protocol === 'dash')).toBe(true);
     expect(
-      (await service.list({ feature: 'multi-audio' as any })).streams.every((s) => s.features.includes('multi-audio')),
+      (await service.list({ feature: 'multi-audio' as any })).streams.every((s: { features: string[] }) => s.features.includes('multi-audio')),
     ).toBe(true);
   });
 

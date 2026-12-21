@@ -31,4 +31,16 @@ export class PublicLegalController {
       updatedAt: this.config.get<string>('legal.termsUpdatedAt') || null,
     };
   }
+
+  @Public()
+  @Get('streaming-terms')
+  @ApiOperation({ summary: 'Public/embed streaming terms of service (no CORS)' })
+  streamingTerms() {
+    return {
+      type: 'streaming-terms',
+      url: this.config.get<string>('legal.streamingTermsUrl') || null,
+      content: this.config.get<string>('legal.streamingTermsContent') || null,
+      updatedAt: this.config.get<string>('legal.streamingTermsUpdatedAt') || null,
+    };
+  }
 }

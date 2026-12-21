@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { DiscoveryService, Reflector } from '@nestjs/core';
 import { AuditModule } from '../audit/audit.module';
+import { MonitorAuthModule } from '../monitor-auth/monitor-auth.module';
 import { SettingsModule } from '../settings/settings.module';
 import { StorageModule } from '../storage/storage.module';
 import { UploadsModule } from '../uploads/uploads.module';
@@ -16,7 +17,7 @@ import { ManagedServicesController } from './managed-services.controller';
 import { ManagedServicesService } from './managed-services.service';
 
 @Module({
-  imports: [SettingsModule, AuditModule, StorageModule, UploadsModule],
+  imports: [SettingsModule, AuditModule, StorageModule, UploadsModule, MonitorAuthModule],
   controllers: [ServerSettingsController, ServerUtilitiesController, ServerShellController, ManagedServicesController],
   providers: [ServerSettingsService, ServerUtilitiesService, ServerShellService, ServerShellSessionService, MonitorShellGateway, ManagedServicesService, DiscoveryService, Reflector],
   exports: [ServerSettingsService, ServerUtilitiesService, ServerShellService, ServerShellSessionService, ManagedServicesService],

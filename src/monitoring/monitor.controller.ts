@@ -532,7 +532,7 @@ export class MonitorController {
 
   @Get('storage')
   async storageStatus() {
-    const storage = this.storage.getStatusReport();
+    const storage = await this.storage.getStatusReport();
     let mediaAssets: any = { status: 'unknown' };
     try {
       const [total, active, deleted, quarantined, missingUrl, byVisibility, byKind] = await Promise.all([

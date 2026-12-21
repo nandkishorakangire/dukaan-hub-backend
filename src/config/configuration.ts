@@ -98,6 +98,16 @@ export interface AppConfig {
     failoverOrigins: string[];
     /** Coordinate cache fills across instances (requires a shared cache dir). */
     sharedCache: boolean;
+    /** Maximum simultaneous sharp transforms per process. */
+    maxConcurrency: number;
+    /** Maximum queued transforms before load shedding returns 503. */
+    maxQueue: number;
+    /** Consecutive upstream failures before a host's circuit opens. */
+    circuitFailureThreshold: number;
+    /** How long an upstream circuit stays open. */
+    circuitCooldownMs: number;
+    /** Disk-cache cap in bytes; 0 disables pruning. */
+    cacheMaxBytes: number;
     video: {
       allowedHosts: string[];
       signingKey: string;
@@ -109,12 +119,21 @@ export interface AppConfig {
       maxManifestBytes: number;
       requestTimeoutMs: number;
       /** Optional client attestation; `webhook` is the App Attest delegation hook. */
-      attestation: 'none' | 'hmac' | 'play-integrity' | 'webhook';
+      attestation: 'none' | 'hmac' | 'play-integrity' | 'webhook' | 'firebase-app-check';
       attestationKey: string;
       attestationTtlSeconds: number;
       playIntegrityPackageName: string;
       attestationWebhookUrl: string;
       attestationWebhookToken: string;
+    };
+    drm: {
+      enabled: boolean;
+      licenseUrls: { widevine: string; fairplay: string; playready: string };
+      serviceToken: string;
+      tokenSecret: string;
+      tokenTtlSeconds: number;
+      requestTimeoutMs: number;
+      maxLicenseBytes: number;
     };
   };
   storage: {
@@ -126,6 +145,8 @@ export interface AppConfig {
     replicateTo: string[];
     /** Shared rate-limit/status backend across instances. */
     sharedState: 'memory' | 'redis';
+    /** Fall back to memory (with a loud error) if Redis is unreachable. */
+    sharedStateFailOpen: boolean;
     redisUrl: string;
     privateAccessTtlSeconds: number;
     cleanupIntervalMinutes: number;
@@ -350,6 +371,11 @@ export default (): AppConfig => ({
       .map((origin) => origin.trim().replace(/\/$/, ''))
       .filter(Boolean),
     sharedCache: bool(process.env.CDN_SHARED_CACHE),
+    maxConcurrency: Number(process.env.CDN_MAX_CONCURRENCY ?? 8),
+    maxQueue: Number(process.env.CDN_MAX_QUEUE ?? 100),
+    circuitFailureThreshold: Number(process.env.CDN_CIRCUIT_FAILURE_THRESHOLD ?? 5),
+    circuitCooldownMs: Number(process.env.CDN_CIRCUIT_COOLDOWN_MS ?? 30000),
+    cacheMaxBytes: Number(process.env.CDN_CACHE_MAX_MB ?? 0) * 1024 * 1024,
     video: {
       allowedHosts: (
         process.env.VIDEO_CDN_ALLOWED_HOSTS ??
@@ -377,6 +403,19 @@ export default (): AppConfig => ({
       attestationWebhookUrl: process.env.VIDEO_CDN_ATTESTATION_WEBHOOK_URL ?? '',
       attestationWebhookToken: process.env.VIDEO_CDN_ATTESTATION_WEBHOOK_TOKEN ?? '',
     },
+    drm: {
+      enabled: bool(process.env.VIDEO_DRM_ENABLED),
+      licenseUrls: {
+        widevine: process.env.VIDEO_DRM_WIDEVINE_LICENSE_URL ?? '',
+        fairplay: process.env.VIDEO_DRM_FAIRPLAY_LICENSE_URL ?? '',
+        playready: process.env.VIDEO_DRM_PLAYREADY_LICENSE_URL ?? '',
+      },
+      serviceToken: process.env.VIDEO_DRM_SERVICE_TOKEN ?? '',
+      tokenSecret: process.env.VIDEO_DRM_TOKEN_SECRET ?? '',
+      tokenTtlSeconds: Number(process.env.VIDEO_DRM_TOKEN_TTL_SECONDS ?? 300),
+      requestTimeoutMs: Number(process.env.VIDEO_DRM_REQUEST_TIMEOUT_MS ?? 8000),
+      maxLicenseBytes: Number(process.env.VIDEO_DRM_MAX_LICENSE_KB ?? 512) * 1024,
+    },
   },
   storage: {
     driver: (['local', 's3', 'r2', 'b2', 'supabase', 'gcs', 'uploadthing'] as const).includes(process.env.STORAGE_DRIVER as any)
@@ -389,6 +428,7 @@ export default (): AppConfig => ({
       .map((target) => target.trim())
       .filter(Boolean),
     sharedState: process.env.STORAGE_SHARED_STATE === 'redis' ? 'redis' : 'memory',
+    sharedStateFailOpen: bool(process.env.STORAGE_SHARED_STATE_FAIL_OPEN),
     redisUrl: process.env.REDIS_URL ?? '',
     privateAccessTtlSeconds: Number(process.env.STORAGE_PRIVATE_ACCESS_TTL_SECONDS ?? 300),
     cleanupIntervalMinutes: Number(process.env.STORAGE_CLEANUP_INTERVAL_MINUTES ?? 0),

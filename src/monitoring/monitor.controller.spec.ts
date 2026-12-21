@@ -38,6 +38,7 @@ function buildController() {
     ipBlocklist,
     audit,
     { list: jest.fn().mockResolvedValue([]), create: jest.fn(), update: jest.fn(), setEnabled: jest.fn(), remove: jest.fn() } as any,
+    { record: jest.fn(), capture: jest.fn() } as any,
   );
   return { controller, db, ipBlocklist, audit };
 }

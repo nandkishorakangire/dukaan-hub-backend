@@ -38,8 +38,26 @@ function resolveEnvFile(explicitEnvFile) {
   return candidates[1] ?? candidates[0];
 }
 
+/**
+ * Loads env the same way the Nest app does: first match wins, later files fill
+ * gaps (dotenv never overrides an existing value). Never load just one file
+ * plus `.env`, or a script can silently target a different database/bucket.
+ */
+function loadEnv(explicitEnvFile) {
+  const dotenv = require("dotenv");
+  const files = explicitEnvFile
+    ? [explicitEnvFile]
+    : process.env.NODE_ENV === "production"
+      ? PRODUCTION_ENV_CANDIDATES
+      : DEVELOPMENT_ENV_CANDIDATES;
+  for (const file of files) {
+    dotenv.config({ path: path.resolve(file) });
+  }
+}
+
 module.exports = {
   DEVELOPMENT_ENV_CANDIDATES,
   PRODUCTION_ENV_CANDIDATES,
   resolveEnvFile,
+  loadEnv,
 };

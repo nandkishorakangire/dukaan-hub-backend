@@ -235,7 +235,7 @@ export class ServerUtilitiesService implements OnModuleInit {
           },
     );
 
-    const storage = this.storage.getStatusReport();
+    const storage = await this.storage.getStatusReport();
     const failedProviders = storage.providers.filter((p: any) => p.configured && p.failures > 0 && !p.available);
     const fullLike = storage.recentFailures.filter((f: any) => /full|quota|insufficient|ENOSPC/i.test(f.message || ''));
     checks.push({

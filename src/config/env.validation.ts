@@ -117,6 +117,11 @@ export const envValidationSchema = Joi.object({
   CDN_ALLOW_PRIVATE_HOSTS: Joi.boolean().default(false),
   CDN_FAILOVER_ORIGINS: Joi.string().allow('').default(''),
   CDN_SHARED_CACHE: Joi.boolean().default(false),
+  CDN_MAX_CONCURRENCY: Joi.number().integer().min(1).max(64).default(8),
+  CDN_MAX_QUEUE: Joi.number().integer().min(1).max(10000).default(100),
+  CDN_CIRCUIT_FAILURE_THRESHOLD: Joi.number().integer().min(1).max(100).default(5),
+  CDN_CIRCUIT_COOLDOWN_MS: Joi.number().integer().min(1000).max(600000).default(30000),
+  CDN_CACHE_MAX_MB: Joi.number().min(0).max(1048576).default(0),
 
   // Video manifest CDN (signs/rewrites HLS and DASH; no video bytes).
   VIDEO_CDN_ALLOWED_HOSTS: Joi.string()
@@ -133,18 +138,29 @@ export const envValidationSchema = Joi.object({
   VIDEO_CDN_REQUEST_TIMEOUT_MS: Joi.number().integer().min(500).max(60000).default(8000),
   // Optional client attestation for the video manifest endpoint.
   VIDEO_CDN_ATTESTATION: Joi.string()
-    .valid('none', 'hmac', 'play-integrity', 'webhook')
+    .valid('none', 'hmac', 'play-integrity', 'webhook', 'firebase-app-check')
     .default('none'),
   VIDEO_CDN_ATTESTATION_KEY: Joi.string().allow('').default(''),
   VIDEO_CDN_ATTESTATION_TTL_SECONDS: Joi.number().integer().min(30).max(3600).default(300),
   VIDEO_CDN_PLAY_INTEGRITY_PACKAGE_NAME: Joi.string().allow('').default(''),
   VIDEO_CDN_ATTESTATION_WEBHOOK_URL: Joi.string().uri().allow('').default(''),
   VIDEO_CDN_ATTESTATION_WEBHOOK_TOKEN: Joi.string().allow('').default(''),
+  // DRM authorization gateway (license server stays external/self-managed).
+  VIDEO_DRM_ENABLED: Joi.boolean().default(false),
+  VIDEO_DRM_WIDEVINE_LICENSE_URL: Joi.string().uri().allow('').default(''),
+  VIDEO_DRM_FAIRPLAY_LICENSE_URL: Joi.string().uri().allow('').default(''),
+  VIDEO_DRM_PLAYREADY_LICENSE_URL: Joi.string().uri().allow('').default(''),
+  VIDEO_DRM_SERVICE_TOKEN: Joi.string().allow('').default(''),
+  VIDEO_DRM_TOKEN_SECRET: Joi.string().allow('').default(''),
+  VIDEO_DRM_TOKEN_TTL_SECONDS: Joi.number().integer().min(30).max(3600).default(300),
+  VIDEO_DRM_REQUEST_TIMEOUT_MS: Joi.number().integer().min(500).max(60000).default(8000),
+  VIDEO_DRM_MAX_LICENSE_KB: Joi.number().integer().min(16).max(8192).default(512),
   STORAGE_DRIVER: Joi.string().valid('local', 's3', 'r2', 'b2', 'supabase', 'gcs', 'uploadthing').default('local'),
   STORAGE_LOCAL_ROOT: Joi.string().allow('').default(''),
   STORAGE_UNKNOWN_BUCKET_POLICY: Joi.string().valid('warn', 'fail').default('fail'),
   STORAGE_REPLICATE_TO: Joi.string().allow('').default(''),
   STORAGE_SHARED_STATE: Joi.string().valid('memory', 'redis').default('memory'),
+  STORAGE_SHARED_STATE_FAIL_OPEN: Joi.boolean().default(false),
   REDIS_URL: Joi.string().allow('').default(''),
   STORAGE_PRIVATE_ACCESS_TTL_SECONDS: Joi.number().integer().min(60).max(3600).default(300),
   STORAGE_CLEANUP_INTERVAL_MINUTES: Joi.number().integer().min(0).max(10080).default(0),

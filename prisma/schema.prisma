@@ -1053,6 +1053,8 @@ model MediaAsset {
   visibility     MediaVisibility @default(public)
   status         MediaStatus     @default(active)
   storage_driver String
+  storage_bucket String          @default("")
+  storage_alias  String          @default("")
   storage_key    String
   path           String
   url            String?
@@ -1071,7 +1073,7 @@ model MediaAsset {
   @@index([owner_id, created_at])
   @@index([path])
   @@index([visibility, status])
-  @@unique([storage_driver, storage_key])
+  @@unique([storage_driver, storage_bucket, storage_key])
   @@map("media_assets")
 }
 

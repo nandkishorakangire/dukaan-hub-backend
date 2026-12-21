@@ -16,6 +16,7 @@
 | **Static public media** | `/public/media/image/*`, `/public/media/video/*`, `/public/media/document/*` | User-uploaded/public content. |
 | **Static public assets** | `/public/assets/image/*`, `/public/assets/video/*`, `/public/assets/document/*` | App/static assets (icons, placeholders, legal docs, etc.). |
 | **Signed/protected media read** | `/files/image/*`, `/files/video/*`, `/files/document/*` | Signed/CDN-ready protected reads. |
+| **Image CDN (derived variants)** | `/api/v1/cdn/image?src=...&w=...&fm=...` | Public, cached, resized/transcoded variants of allowlisted remote images or local `/public` sources. |
 | **Media upload/write/delete/list metadata** | `/api/v1/uploads/image/*`, `/api/v1/uploads/video/*`, `/api/v1/uploads/doc/*` | REST metadata/write APIs; return canonical delivery URLs in `/public/media/*` or `/files/*`. |
 | **Internal service-to-service** | `/internal/v1/*` | Worker callbacks, internal jobs, private service calls. |
 | **Realtime (Socket.IO)** | `/realtime/v1/socket.io` | Transport channel, not REST. |

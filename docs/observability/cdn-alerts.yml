@@ -1,0 +1,72 @@
+# Prometheus alert rules for the API and CDN.
+# Metric names come from RequestStatsService (src/monitoring/request-stats.service.ts)
+# plus prom-client default Node metrics.
+groups:
+  - name: dukaanhub-availability
+    rules:
+      - alert: ApiDown
+        expr: up{job="dukaanhub-api"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: API target is down
+          description: The API instance has been unreachable for 2 minutes.
+
+      - alert: ApiHighErrorRate
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[5m]))
+          /
+          sum(rate(http_requests_total[5m])) > 0.005
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: API 5xx rate above 0.5%
+          description: Availability SLO (99.9%) is burning fast.
+
+      - alert: CdnHighErrorRate
+        expr: |
+          sum(rate(http_requests_total{route=~"/api/v1/cdn/.*",status=~"5.."}[5m]))
+          /
+          sum(rate(http_requests_total{route=~"/api/v1/cdn/.*"}[5m])) > 0.01
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: CDN 5xx rate above 1%
+          description: Image CDN SLO (99.95%) is burning fast.
+
+      - alert: CdnLatencyHigh
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_request_duration_seconds_bucket{route=~"/api/v1/cdn/image.*"}[10m]))
+          ) > 1.5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: Image CDN p95 above 1.5s
+          description: Cache misses or upstream latency are high.
+
+  - name: dukaanhub-capacity
+    rules:
+      - alert: EventLoopLagHigh
+        expr: nodejs_eventloop_lag_seconds > 0.2
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: Event loop lag above 200ms
+          description: The process is CPU-bound; consider scaling out.
+
+      - alert: MemoryPressure
+        expr: process_resident_memory_bytes > 1.5e9
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: Resident memory above 1.5GB
+          description: Check the CDN transform queue and restart/redeploy if it keeps growing.
+
+      - alert: HighInflightRequests
+        expr: http_requests_active > 100
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: More than 100 in-flight requests
+          description: Load shedding or a stuck upstream may be at play.
