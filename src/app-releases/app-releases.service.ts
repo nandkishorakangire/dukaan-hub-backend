@@ -1,11 +1,22 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { createHash } from 'crypto';
 import { PrismaService } from '../db/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { StorageService } from '../storage/storage.service';
 import { paginate } from '../common/dto/pagination.dto';
 import type { AuthenticatedUser } from '../common/types/authenticated-user';
-import { CreateAppReleaseDto, ListAppReleasesQueryDto, PublicLatestReleaseQueryDto, UpdateAppReleaseDto } from './dto/app-release.dto';
+import {
+  CreateAppReleaseDto,
+  ListAppReleasesQueryDto,
+  PublicLatestReleaseQueryDto,
+  UpdateAppReleaseDto,
+} from './dto/app-release.dto';
 
 type ReleaseIntent = 'submit' | 'draft';
 
@@ -18,7 +29,9 @@ const RELEASE_BINARY_MIMES = new Set([
 const RELEASE_EXT_RE = /\.(apk|aab|zip)$/i;
 
 function isAdmin(user?: AuthenticatedUser | null) {
-  return Boolean(user && ((user as any).role === 'admin' || (user as any).roles?.includes?.('admin')));
+  return Boolean(
+    user && ((user as any).role === 'admin' || (user as any).roles?.includes?.('admin')),
+  );
 }
 
 function asString(v: unknown): string | undefined {
@@ -52,7 +65,9 @@ export class AppReleasesService {
   private async resolveDownload(release: any, req?: any, opts?: { admin?: boolean }) {
     const base = this.baseUrl(req);
     if (release.file_asset_id) {
-      const asset = await (this.prisma as any).mediaAsset.findUnique({ where: { id: release.file_asset_id } });
+      const asset = await (this.prisma as any).mediaAsset.findUnique({
+        where: { id: release.file_asset_id },
+      });
       if (asset && asset.status === 'active') {
         const publicUrl = `${base}/api/v1/app-releases/${release.id}/download`;
         const adminUrl = `${base}/api/v1/admin/app-releases/${release.id}/download`;
@@ -107,6 +122,17 @@ export class AppReleasesService {
       metadata: release.metadata,
       created_at: release.created_at,
       updated_at: release.updated_at,
+      branding_assets: Array.isArray(release.branding_assets)
+        ? release.branding_assets.map((link: any) => ({
+            id: link.asset?.id ?? link.asset_id,
+            kind: link.asset?.kind ?? link.role ?? null,
+            label: link.asset?.label ?? null,
+            festival: link.asset?.festival ?? null,
+            version: link.asset?.version ?? null,
+            status: link.asset?.status ?? null,
+            url: link.asset?.url ?? null,
+          }))
+        : [],
       ...download,
     };
   }
@@ -121,6 +147,7 @@ export class AppReleasesService {
     const [rows, total] = await (this.prisma as any).$transaction([
       (this.prisma as any).appRelease.findMany({
         where,
+        include: { branding_assets: { include: { asset: true } } },
         orderBy: [{ published_at: 'desc' }, { version_code: 'desc' }, { created_at: 'desc' }],
         skip: (query.page - 1) * query.limit,
         take: query.limit,
@@ -170,16 +197,66 @@ export class AppReleasesService {
     return this.shape(row, req);
   }
 
+  /** Replace the artwork linked to a release (empty array clears it). */
+  async syncBrandingAssets(releaseId: string, ids: string[], user: AuthenticatedUser) {
+    if (!isAdmin(user)) throw new ForbiddenException('Admin access required');
+    const release = await (this.prisma as any).appRelease.findUnique({
+      where: { id: releaseId },
+      select: { id: true },
+    });
+    if (!release) throw new NotFoundException('Release not found');
+    const unique = [...new Set(ids)];
+    const assets = unique.length
+      ? await (this.prisma as any).brandingAsset.findMany({
+          where: { id: { in: unique } },
+          select: { id: true, kind: true },
+        })
+      : [];
+    if (assets.length !== unique.length) {
+      throw new BadRequestException('One or more branding assets were not found');
+    }
+    await (this.prisma as any).$transaction([
+      (this.prisma as any).appReleaseBrandingAsset.deleteMany({
+        where: { release_id: releaseId },
+      }),
+      ...(assets.length
+        ? [
+            (this.prisma as any).appReleaseBrandingAsset.createMany({
+              data: assets.map((a: any) => ({
+                release_id: releaseId,
+                asset_id: a.id,
+                role: a.kind,
+              })),
+              skipDuplicates: true,
+            }),
+          ]
+        : []),
+    ]);
+    return { release_id: releaseId, branding_asset_ids: assets.map((a: any) => a.id) };
+  }
+
+  async getAdminById(id: string, req?: any) {
+    const row = await (this.prisma as any).appRelease.findUnique({
+      where: { id },
+      include: { branding_assets: { include: { asset: true } } },
+    });
+    if (!row) throw new NotFoundException('Release not found');
+    return this.shape(row, req, { admin: true });
+  }
+
   private normalizeDto(dto: CreateAppReleaseDto | UpdateAppReleaseDto, userId?: string) {
     const status = (dto as any).status ?? ((dto as any).publish ? 'published' : undefined);
     const data: any = {};
     for (const [k, v] of Object.entries(dto as any)) {
       if (v === undefined) continue;
-      if (k === 'publish' || k === 'intent') continue;
+      if (k === 'publish' || k === 'intent' || k === 'branding_asset_ids') continue;
       data[k] = v;
     }
     if (status) data.status = status;
-    if (status === 'published') data.published_at = (dto as any).published_at ? new Date((dto as any).published_at) : new Date();
+    if (status === 'published')
+      data.published_at = (dto as any).published_at
+        ? new Date((dto as any).published_at)
+        : new Date();
     if (status === 'draft') data.published_at = null;
     if (userId && !(dto as any).created_by_id) data.created_by_id = userId;
     return data;
@@ -207,16 +284,23 @@ export class AppReleasesService {
 
   private async storeReleaseFile(file: Express.Multer.File, user: AuthenticatedUser) {
     this.validateReleaseFile(file);
-    const stored = await this.storage.saveMedia(file, 'document', { creatorId: user.id, visibility: 'private' });
+    const stored = await this.storage.saveMedia(file, 'document', {
+      creatorId: user.id,
+      visibility: 'private',
+    });
     return stored;
   }
 
-  private async deleteStoredObject(stored: { driver: any; key: string; bucket?: string } | null | undefined) {
+  private async deleteStoredObject(
+    stored: { driver: any; key: string; bucket?: string } | null | undefined,
+  ) {
     if (!stored?.driver || !stored?.key) return;
     try {
       await this.storage.deleteObject(stored.driver as any, stored.key, stored.bucket);
     } catch (err) {
-      this.logger.warn(`Failed to delete stored object ${stored.driver}:${stored.key}: ${(err as Error).message}`);
+      this.logger.warn(
+        `Failed to delete stored object ${stored.driver}:${stored.key}: ${(err as Error).message}`,
+      );
     }
   }
 
@@ -225,14 +309,22 @@ export class AppReleasesService {
     try {
       const asset = await (this.prisma as any).mediaAsset.findUnique({ where: { id: assetId } });
       if (!asset) return;
-      await this.storage.deleteObject(asset.storage_driver as any, asset.storage_key, asset.storage_bucket).catch(() => undefined);
-      await (this.prisma as any).mediaAsset.update({ where: { id: assetId }, data: { status: 'deleted', url: null } }).catch(() => undefined);
+      await this.storage
+        .deleteObject(asset.storage_driver as any, asset.storage_key, asset.storage_bucket)
+        .catch(() => undefined);
+      await (this.prisma as any).mediaAsset
+        .update({ where: { id: assetId }, data: { status: 'deleted', url: null } })
+        .catch(() => undefined);
     } catch (err) {
       this.logger.warn(`Failed to delete media asset ${assetId}: ${(err as Error).message}`);
     }
   }
 
-  private async createMediaAssetFromStored(stored: any, user: AuthenticatedUser, meta: Record<string, any> = {}) {
+  private async createMediaAssetFromStored(
+    stored: any,
+    user: AuthenticatedUser,
+    meta: Record<string, any> = {},
+  ) {
     return (this.prisma as any).mediaAsset.create({
       data: {
         owner_id: user.id,
@@ -256,17 +348,22 @@ export class AppReleasesService {
 
   private async resolveExistingAssetOrThrow(fileAssetId: string, user: AuthenticatedUser) {
     const asset = await (this.prisma as any).mediaAsset.findUnique({ where: { id: fileAssetId } });
-    if (!asset || asset.status !== 'active') throw new BadRequestException('file_asset_id is invalid or not active');
+    if (!asset || asset.status !== 'active')
+      throw new BadRequestException('file_asset_id is invalid or not active');
     const isOwner = asset.owner_id === user.id;
     const admin = isAdmin(user);
-    if (!isOwner && !admin) throw new ForbiddenException('You do not have access to this media asset');
+    if (!isOwner && !admin)
+      throw new ForbiddenException('You do not have access to this media asset');
     return asset;
   }
 
   private parseVersionName(name?: string | null): number[] | null {
     const v = asString(name);
     if (!v) return null;
-    const parts = v.trim().split(/[.+\-_]/).filter(Boolean);
+    const parts = v
+      .trim()
+      .split(/[.+\-_]/)
+      .filter(Boolean);
     if (parts.length === 0 || parts.some((p) => !/^\d+$/.test(p))) return null;
     return parts.map((p) => Number(p));
   }
@@ -298,14 +395,39 @@ export class AppReleasesService {
   }
 
   private async getVersionContext(platform?: string, track?: string, excludeId?: string) {
-    if (!platform) return { rows: [] as any[], maxCode: 0, maxPublishedArchivedCode: 0, maxVersionName: null as string | null, publishedArchived: [] as any[] };
+    if (!platform)
+      return {
+        rows: [] as any[],
+        maxCode: 0,
+        maxPublishedArchivedCode: 0,
+        maxVersionName: null as string | null,
+        publishedArchived: [] as any[],
+      };
     const rows = await (this.prisma as any).appRelease.findMany({
-      where: { platform, ...(track ? { track } : {}), ...(excludeId ? { id: { not: excludeId } } : {}) },
-      select: { id: true, version_name: true, version_code: true, status: true, download_count: true, first_downloaded_at: true, track: true, platform: true },
+      where: {
+        platform,
+        ...(track ? { track } : {}),
+        ...(excludeId ? { id: { not: excludeId } } : {}),
+      },
+      select: {
+        id: true,
+        version_name: true,
+        version_code: true,
+        status: true,
+        download_count: true,
+        first_downloaded_at: true,
+        track: true,
+        platform: true,
+      },
     });
-    const publishedArchived = rows.filter((r: any) => r.status === 'published' || r.status === 'archived');
+    const publishedArchived = rows.filter(
+      (r: any) => r.status === 'published' || r.status === 'archived',
+    );
     const maxCode = rows.reduce((m: number, r: any) => Math.max(m, Number(r.version_code || 0)), 0);
-    const maxPublishedArchivedCode = publishedArchived.reduce((m: number, r: any) => Math.max(m, Number(r.version_code || 0)), 0);
+    const maxPublishedArchivedCode = publishedArchived.reduce(
+      (m: number, r: any) => Math.max(m, Number(r.version_code || 0)),
+      0,
+    );
     let maxVersionName: string | null = null;
     for (const r of publishedArchived) {
       if (!maxVersionName || (this.compareVersionNames(r.version_name, maxVersionName) ?? 0) > 0) {
@@ -340,7 +462,8 @@ export class AppReleasesService {
     const versionCode = asInt(data.version_code);
     if (!platform) throw new BadRequestException('platform is required');
     if (!versionName) throw new BadRequestException('version_name is required');
-    if (!Number.isInteger(versionCode) || (versionCode as number) < 0) throw new BadRequestException('version_code must be a non-negative integer');
+    if (!Number.isInteger(versionCode) || (versionCode as number) < 0)
+      throw new BadRequestException('version_code must be a non-negative integer');
     const hasDownload = !!asString(data.download_url) || !!asString(data.file_asset_id);
     // Web/PWA releases can be installed via browser prompt; external URL/file is optional.
     if (!hasDownload && platform !== 'web') {
@@ -362,15 +485,23 @@ export class AppReleasesService {
       if (intent === 'draft') return;
       throw new BadRequestException('platform, version_name and version_code are required');
     }
-    if (!Number.isInteger(versionCode) || versionCode < 0) throw new BadRequestException('version_code must be a non-negative integer');
+    if (!Number.isInteger(versionCode) || versionCode < 0)
+      throw new BadRequestException('version_code must be a non-negative integer');
 
     const ctx = await this.getVersionContext(platform, track, existingId);
-    const sameNameCode = ctx.rows.filter((r: any) => asString(r.version_name) === versionName && Number(r.version_code) === versionCode);
-    const publishedArchivedSame = sameNameCode.filter((r: any) => r.status === 'published' || r.status === 'archived');
+    const sameNameCode = ctx.rows.filter(
+      (r: any) =>
+        asString(r.version_name) === versionName && Number(r.version_code) === versionCode,
+    );
+    const publishedArchivedSame = sameNameCode.filter(
+      (r: any) => r.status === 'published' || r.status === 'archived',
+    );
 
     // A published/archived version name+code cannot be reused. (If deleted and never downloaded, row is gone and reuse is allowed.)
     if (publishedArchivedSame.length > 0) {
-      throw new BadRequestException('This version name and code was already published/archived and cannot be reused');
+      throw new BadRequestException(
+        'This version name and code was already published/archived and cannot be reused',
+      );
     }
 
     // Same name+code may exist in drafts, but can be published/archived only once.
@@ -378,25 +509,37 @@ export class AppReleasesService {
     if (intent === 'submit') {
       const conflict = sameNameCode.find((r: any) => r.id !== existingId);
       if (conflict) {
-        throw new BadRequestException('This version name and code is already used by another release');
+        throw new BadRequestException(
+          'This version name and code is already used by another release',
+        );
       }
     }
 
     // Up-next code baseline: must be greater than max published/archived code.
     const minAllowedCode = (ctx.maxPublishedArchivedCode || 0) + 1;
     if (ctx.maxPublishedArchivedCode > 0 && versionCode < minAllowedCode) {
-      throw new BadRequestException(`version_code must be >= ${minAllowedCode}. Previous/lower version codes are not allowed.`);
+      throw new BadRequestException(
+        `version_code must be >= ${minAllowedCode}. Previous/lower version codes are not allowed.`,
+      );
     }
 
     // Previous/lower version name is not allowed as next (when comparable).
     if (ctx.maxVersionName) {
       const cmp = this.compareVersionNames(versionName, ctx.maxVersionName);
       if (cmp !== null && cmp < 0) {
-        throw new BadRequestException(`version_name must be >= ${ctx.maxVersionName}. Previous/lower version names are not allowed.`);
+        throw new BadRequestException(
+          `version_name must be >= ${ctx.maxVersionName}. Previous/lower version names are not allowed.`,
+        );
       }
       // same version name is allowed only with a greater code (covered above); explicit guard for clarity
-      if (cmp === 0 && ctx.maxPublishedArchivedCode > 0 && versionCode <= ctx.maxPublishedArchivedCode) {
-        throw new BadRequestException(`For version_name ${versionName}, version_code must be greater than ${ctx.maxPublishedArchivedCode}.`);
+      if (
+        cmp === 0 &&
+        ctx.maxPublishedArchivedCode > 0 &&
+        versionCode <= ctx.maxPublishedArchivedCode
+      ) {
+        throw new BadRequestException(
+          `For version_name ${versionName}, version_code must be greater than ${ctx.maxPublishedArchivedCode}.`,
+        );
       }
     }
 
@@ -406,28 +549,54 @@ export class AppReleasesService {
       const sameName = asString(r.version_name) === versionName;
       const sameCode = Number(r.version_code) === Number(versionCode);
       if (sameName && sameCode && r.id !== existingId) {
-        throw new BadRequestException('This version was already downloaded by users and cannot be reused');
+        throw new BadRequestException(
+          'This version was already downloaded by users and cannot be reused',
+        );
       }
       if (sameCode && r.id !== existingId) {
-        throw new BadRequestException('This version code was already downloaded by users and cannot be reused');
+        throw new BadRequestException(
+          'This version code was already downloaded by users and cannot be reused',
+        );
       }
       if (sameName && r.id !== existingId && versionCode <= Number(r.version_code || 0)) {
-        throw new BadRequestException(`For downloaded version_name ${versionName}, version_code must be greater than ${r.version_code}.`);
+        throw new BadRequestException(
+          `For downloaded version_name ${versionName}, version_code must be greater than ${r.version_code}.`,
+        );
       }
     }
 
     // If editing an existing row that was downloaded, lock version name/code.
     if (existingId) {
-      const existing = ctx.rows.find((r: any) => r.id === existingId) || (await (this.prisma as any).appRelease.findUnique({ where: { id: existingId }, select: { id: true, version_name: true, version_code: true, download_count: true, first_downloaded_at: true, status: true } }));
+      const existing =
+        ctx.rows.find((r: any) => r.id === existingId) ||
+        (await (this.prisma as any).appRelease.findUnique({
+          where: { id: existingId },
+          select: {
+            id: true,
+            version_name: true,
+            version_code: true,
+            download_count: true,
+            first_downloaded_at: true,
+            status: true,
+          },
+        }));
       if (existing && this.wasDownloaded(existing)) {
-        if (asString(existing.version_name) !== versionName || Number(existing.version_code) !== Number(versionCode)) {
-          throw new BadRequestException('Downloaded releases cannot change version name or version code');
+        if (
+          asString(existing.version_name) !== versionName ||
+          Number(existing.version_code) !== Number(versionCode)
+        ) {
+          throw new BadRequestException(
+            'Downloaded releases cannot change version name or version code',
+          );
         }
       }
     }
   }
 
-  private assertUploadedFileVersionName(file: Express.Multer.File | undefined, versionName?: string) {
+  private assertUploadedFileVersionName(
+    file: Express.Multer.File | undefined,
+    versionName?: string,
+  ) {
     if (!file) return;
     const v = asString(versionName);
     if (!v) return;
@@ -436,20 +605,36 @@ export class AppReleasesService {
     const matches = original.match(/\d+(?:[._-]\d+)+/g) || [];
     if (matches.length === 0) return;
     const normalizedName = v.replace(/\+/g, '.');
-    const ok = matches.some((m) => m.replace(/[_-]/g, '.') === normalizedName || original.includes(v) || original.includes(normalizedName));
+    const ok = matches.some(
+      (m) =>
+        m.replace(/[_-]/g, '.') === normalizedName ||
+        original.includes(v) ||
+        original.includes(normalizedName),
+    );
     if (!ok) {
       throw new BadRequestException(`Uploaded file version does not match version_name (${v})`);
     }
   }
 
-  async create(dto: CreateAppReleaseDto, user: AuthenticatedUser, req?: any, file?: Express.Multer.File) {
+  async create(
+    dto: CreateAppReleaseDto,
+    user: AuthenticatedUser,
+    req?: any,
+    file?: Express.Multer.File,
+  ) {
     if (!isAdmin(user)) throw new ForbiddenException('Admin access required');
     const intent = this.intentOf(dto as any);
     const data = this.normalizeDto(dto, user.id);
     data.track = data.track ?? 'production';
     data.status = data.status ?? (intent === 'submit' ? 'published' : 'draft');
     data.is_mandatory = data.is_mandatory === true;
-    data.upload_status = file ? 'pending' : (asString(data.file_asset_id) ? 'ready' : (asString(data.download_url) ? 'none' : 'none'));
+    data.upload_status = file
+      ? 'pending'
+      : asString(data.file_asset_id)
+        ? 'ready'
+        : asString(data.download_url)
+          ? 'none'
+          : 'none';
     data.upload_error = null;
 
     this.assertUploadedFileVersionName(file, data.version_name);
@@ -461,7 +646,12 @@ export class AppReleasesService {
     return this.createDraft(data, user, req, file);
   }
 
-  private async createAtomic(data: any, user: AuthenticatedUser, req?: any, file?: Express.Multer.File) {
+  private async createAtomic(
+    data: any,
+    user: AuthenticatedUser,
+    req?: any,
+    file?: Express.Multer.File,
+  ) {
     // Atomic submit: no partial DB row and no orphan storage on failure.
     if (file && asString(data.file_asset_id)) {
       delete data.file_asset_id;
@@ -485,7 +675,10 @@ export class AppReleasesService {
       data.upload_error = null;
     }
 
-    this.assertPublishable({ ...data, file_asset_id: data.file_asset_id || (stored ? 'pending' : undefined) });
+    this.assertPublishable({
+      ...data,
+      file_asset_id: data.file_asset_id || (stored ? 'pending' : undefined),
+    });
     if (data.status === 'published' && !data.published_at) data.published_at = new Date();
     if (data.status === 'archived') data.published_at = data.published_at || null;
 
@@ -509,7 +702,11 @@ export class AppReleasesService {
               storage_key: stored.key,
               path: stored.path,
               url: stored.url,
-              metadata: { uploadedAt: new Date().toISOString(), purpose: 'app_release', linked: true },
+              metadata: {
+                uploadedAt: new Date().toISOString(),
+                purpose: 'app_release',
+                linked: true,
+              },
             },
           });
           assetId = asset.id;
@@ -518,7 +715,12 @@ export class AppReleasesService {
           data: {
             ...data,
             file_asset_id: assetId,
-            upload_status: assetId || asString(data.download_url) ? (assetId ? 'ready' : data.upload_status ?? 'none') : 'none',
+            upload_status:
+              assetId || asString(data.download_url)
+                ? assetId
+                  ? 'ready'
+                  : (data.upload_status ?? 'none')
+                : 'none',
             upload_error: null,
           },
         });
@@ -531,7 +733,12 @@ export class AppReleasesService {
         action: 'app_release.create',
         entityType: 'app_release',
         entityId: row.id,
-        details: { platform: row.platform, version_code: row.version_code, status: row.status, intent: 'submit' },
+        details: {
+          platform: row.platform,
+          version_code: row.version_code,
+          status: row.status,
+          intent: 'submit',
+        },
       } as any);
       return this.shape(row, req);
     } catch (err) {
@@ -541,7 +748,12 @@ export class AppReleasesService {
     }
   }
 
-  private async createDraft(data: any, user: AuthenticatedUser, req?: any, file?: Express.Multer.File) {
+  private async createDraft(
+    data: any,
+    user: AuthenticatedUser,
+    req?: any,
+    file?: Express.Multer.File,
+  ) {
     // Draft mode: save row even on failure/partial data. No orphan files.
     this.assertDraftHasMinimum(data);
     if (data.status !== 'draft') data.status = 'draft';
@@ -554,7 +766,13 @@ export class AppReleasesService {
         platform: data.platform ?? null,
         version_name: data.version_name ?? null,
         version_code: data.version_code ?? null,
-        upload_status: file ? 'pending' : (asString(data.file_asset_id) ? 'pending' : (asString(data.download_url) ? 'none' : 'none')),
+        upload_status: file
+          ? 'pending'
+          : asString(data.file_asset_id)
+            ? 'pending'
+            : asString(data.download_url)
+              ? 'none'
+              : 'none',
         upload_error: null,
       },
     });
@@ -577,10 +795,15 @@ export class AppReleasesService {
         await this.auditCreate(draftRow, user, 'draft');
         return this.shape(updated, req);
       } catch (err) {
-        const updated = await (this.prisma as any).appRelease.update({
-          where: { id: draftRow.id },
-          data: { upload_status: 'failed', upload_error: (err as Error).message || 'File link failed' },
-        }).catch(() => draftRow);
+        const updated = await (this.prisma as any).appRelease
+          .update({
+            where: { id: draftRow.id },
+            data: {
+              upload_status: 'failed',
+              upload_error: (err as Error).message || 'File link failed',
+            },
+          })
+          .catch(() => draftRow);
         await this.auditCreate(draftRow, user, 'draft');
         return this.shape(updated, req);
       }
@@ -608,7 +831,12 @@ export class AppReleasesService {
               storage_key: stored.key,
               path: stored.path,
               url: stored.url,
-              metadata: { uploadedAt: new Date().toISOString(), purpose: 'app_release', linked: true, draft: true },
+              metadata: {
+                uploadedAt: new Date().toISOString(),
+                purpose: 'app_release',
+                linked: true,
+                draft: true,
+              },
             },
           });
           return tx.appRelease.update({
@@ -628,10 +856,15 @@ export class AppReleasesService {
       } catch (err) {
         // No orphan file: compensate object if it was uploaded but DB linking failed.
         await this.deleteStoredObject(stored);
-        const updated = await (this.prisma as any).appRelease.update({
-          where: { id: draftRow.id },
-          data: { upload_status: 'failed', upload_error: (err as Error).message || 'Upload failed' },
-        }).catch(() => draftRow);
+        const updated = await (this.prisma as any).appRelease
+          .update({
+            where: { id: draftRow.id },
+            data: {
+              upload_status: 'failed',
+              upload_error: (err as Error).message || 'Upload failed',
+            },
+          })
+          .catch(() => draftRow);
         await this.auditCreate(draftRow, user, 'draft');
         return this.shape(updated, req);
       }
@@ -642,18 +875,31 @@ export class AppReleasesService {
   }
 
   private async auditCreate(row: any, user: AuthenticatedUser, intent: ReleaseIntent) {
-    await this.audit.log({
-      actorId: user.id,
-      actorName: user.name,
-      actorType: (user as any).role,
-      action: 'app_release.create',
-      entityType: 'app_release',
-      entityId: row.id,
-      details: { platform: row.platform, version_code: row.version_code, status: row.status, intent },
-    } as any).catch(() => undefined);
+    await this.audit
+      .log({
+        actorId: user.id,
+        actorName: user.name,
+        actorType: (user as any).role,
+        action: 'app_release.create',
+        entityType: 'app_release',
+        entityId: row.id,
+        details: {
+          platform: row.platform,
+          version_code: row.version_code,
+          status: row.status,
+          intent,
+        },
+      } as any)
+      .catch(() => undefined);
   }
 
-  async update(id: string, dto: UpdateAppReleaseDto, user: AuthenticatedUser, req?: any, file?: Express.Multer.File) {
+  async update(
+    id: string,
+    dto: UpdateAppReleaseDto,
+    user: AuthenticatedUser,
+    req?: any,
+    file?: Express.Multer.File,
+  ) {
     if (!isAdmin(user)) throw new ForbiddenException('Admin access required');
     const existing = await (this.prisma as any).appRelease.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Release not found');
@@ -675,10 +921,17 @@ export class AppReleasesService {
       if (file) return this.updateAtomic(existing, data, user, req, file, dto as any);
     }
 
-    const nextDownloadUrl = data.download_url !== undefined ? data.download_url : existing.download_url;
-    const nextFileAssetId = data.file_asset_id !== undefined ? data.file_asset_id : existing.file_asset_id;
+    const nextDownloadUrl =
+      data.download_url !== undefined ? data.download_url : existing.download_url;
+    const nextFileAssetId =
+      data.file_asset_id !== undefined ? data.file_asset_id : existing.file_asset_id;
     if (intent === 'submit') {
-      const merged = { ...existing, ...data, file_asset_id: nextFileAssetId, download_url: nextDownloadUrl };
+      const merged = {
+        ...existing,
+        ...data,
+        file_asset_id: nextFileAssetId,
+        download_url: nextDownloadUrl,
+      };
       this.assertPublishable(merged);
     }
     if (data.status === 'published' && !nextDownloadUrl && !nextFileAssetId) {
@@ -702,12 +955,24 @@ export class AppReleasesService {
       action: 'app_release.update',
       entityType: 'app_release',
       entityId: row.id,
-      details: { platform: row.platform, version_code: row.version_code, status: row.status, intent },
+      details: {
+        platform: row.platform,
+        version_code: row.version_code,
+        status: row.status,
+        intent,
+      },
     } as any);
     return this.shape(row, req);
   }
 
-  private async updateAtomic(existing: any, data: any, user: AuthenticatedUser, req?: any, file?: Express.Multer.File, rawDto?: any) {
+  private async updateAtomic(
+    existing: any,
+    data: any,
+    user: AuthenticatedUser,
+    req?: any,
+    file?: Express.Multer.File,
+    rawDto?: any,
+  ) {
     const intent = this.intentOf(rawDto || {});
     if (file && asString(data.file_asset_id)) delete data.file_asset_id;
 
@@ -733,7 +998,11 @@ export class AppReleasesService {
         if (intent === 'draft') {
           const row = await (this.prisma as any).appRelease.update({
             where: { id: existing.id },
-            data: { ...data, upload_status: 'failed', upload_error: (err as Error).message || 'Upload failed' },
+            data: {
+              ...data,
+              upload_status: 'failed',
+              upload_error: (err as Error).message || 'Upload failed',
+            },
           });
           return this.shape(row, req);
         }
@@ -761,7 +1030,11 @@ export class AppReleasesService {
         if (intent === 'draft') {
           const row = await (this.prisma as any).appRelease.update({
             where: { id: existing.id },
-            data: { ...data, upload_status: stored ? 'failed' : (existing.upload_status || 'none'), upload_error: (err as Error).message },
+            data: {
+              ...data,
+              upload_status: stored ? 'failed' : existing.upload_status || 'none',
+              upload_error: (err as Error).message,
+            },
           });
           return this.shape(row, req);
         }
@@ -789,7 +1062,12 @@ export class AppReleasesService {
               storage_key: stored.key,
               path: stored.path,
               url: stored.url,
-              metadata: { uploadedAt: new Date().toISOString(), purpose: 'app_release', linked: true, replaced_asset_id: previousAssetId },
+              metadata: {
+                uploadedAt: new Date().toISOString(),
+                purpose: 'app_release',
+                linked: true,
+                replaced_asset_id: previousAssetId,
+              },
             },
           });
           finalAssetId = asset.id;
@@ -816,17 +1094,28 @@ export class AppReleasesService {
         action: 'app_release.update',
         entityType: 'app_release',
         entityId: row.id,
-        details: { platform: row.platform, version_code: row.version_code, status: row.status, intent, fileReplaced: !!stored },
+        details: {
+          platform: row.platform,
+          version_code: row.version_code,
+          status: row.status,
+          intent,
+          fileReplaced: !!stored,
+        },
       } as any);
 
       return this.shape(row, req);
     } catch (err) {
       await this.deleteStoredObject(stored);
       if (intent === 'draft') {
-        const row = await (this.prisma as any).appRelease.update({
-          where: { id: existing.id },
-          data: { upload_status: stored ? 'failed' : (existing.upload_status || 'none'), upload_error: (err as Error).message || 'Update failed' },
-        }).catch(() => existing);
+        const row = await (this.prisma as any).appRelease
+          .update({
+            where: { id: existing.id },
+            data: {
+              upload_status: stored ? 'failed' : existing.upload_status || 'none',
+              upload_error: (err as Error).message || 'Update failed',
+            },
+          })
+          .catch(() => existing);
         return this.shape(row, req);
       }
       throw err;
@@ -866,48 +1155,67 @@ export class AppReleasesService {
 
   private async sendReleaseFile(row: any, _req: any, res: any) {
     if (row.file_asset_id) {
-      const asset = await (this.prisma as any).mediaAsset.findUnique({ where: { id: row.file_asset_id } });
-      if (!asset || asset.status !== 'active') throw new NotFoundException('Release file not found');
-      const accessUrl = await this.storage.getAccessUrl(asset.storage_driver as any, asset.storage_key, asset.visibility as any, asset.storage_bucket);
+      const asset = await (this.prisma as any).mediaAsset.findUnique({
+        where: { id: row.file_asset_id },
+      });
+      if (!asset || asset.status !== 'active')
+        throw new NotFoundException('Release file not found');
+      const accessUrl = await this.storage.getAccessUrl(
+        asset.storage_driver as any,
+        asset.storage_key,
+        asset.visibility as any,
+        asset.storage_bucket,
+      );
       // Track download before redirect/stream.
-      await (this.prisma as any).appRelease.update({
-        where: { id: row.id },
-        data: {
-          download_count: { increment: 1 },
-          first_downloaded_at: row.first_downloaded_at ?? new Date(),
-        },
-      }).catch(() => undefined);
+      await (this.prisma as any).appRelease
+        .update({
+          where: { id: row.id },
+          data: {
+            download_count: { increment: 1 },
+            first_downloaded_at: row.first_downloaded_at ?? new Date(),
+          },
+        })
+        .catch(() => undefined);
       if (accessUrl) {
         return res.redirect(accessUrl);
       }
-      const buffer = await this.storage.readObject(asset.storage_driver as any, asset.storage_key, asset.storage_bucket);
+      const buffer = await this.storage.readObject(
+        asset.storage_driver as any,
+        asset.storage_key,
+        asset.storage_bucket,
+      );
       res.setHeader('Content-Type', row.mime_type || asset.mime_type || 'application/octet-stream');
       const name = row.file_name || asset.original_name || asset.filename || 'app-release';
       res.setHeader('Content-Disposition', `attachment; filename="${name.replace(/"/g, '')}"`);
-      if (row.file_size || asset.size) res.setHeader('Content-Length', String(row.file_size || asset.size));
+      if (row.file_size || asset.size)
+        res.setHeader('Content-Length', String(row.file_size || asset.size));
       return res.send(buffer);
     }
 
     if (row.download_url) {
-      await (this.prisma as any).appRelease.update({
-        where: { id: row.id },
-        data: {
-          download_count: { increment: 1 },
-          first_downloaded_at: row.first_downloaded_at ?? new Date(),
-        },
-      }).catch(() => undefined);
+      await (this.prisma as any).appRelease
+        .update({
+          where: { id: row.id },
+          data: {
+            download_count: { increment: 1 },
+            first_downloaded_at: row.first_downloaded_at ?? new Date(),
+          },
+        })
+        .catch(() => undefined);
       return res.redirect(row.download_url);
     }
 
     // Web/PWA release may not have a binary/download URL; send user to app root.
     if (row.platform === 'web') {
-      await (this.prisma as any).appRelease.update({
-        where: { id: row.id },
-        data: {
-          download_count: { increment: 1 },
-          first_downloaded_at: row.first_downloaded_at ?? new Date(),
-        },
-      }).catch(() => undefined);
+      await (this.prisma as any).appRelease
+        .update({
+          where: { id: row.id },
+          data: {
+            download_count: { increment: 1 },
+            first_downloaded_at: row.first_downloaded_at ?? new Date(),
+          },
+        })
+        .catch(() => undefined);
       return res.redirect('/');
     }
 
@@ -931,7 +1239,11 @@ export class AppReleasesService {
     const asset = await (this.prisma as any).mediaAsset.findUnique({ where: { id: assetId } });
     if (!asset) throw new NotFoundException('Asset not found');
     try {
-      const buf = await this.storage.readObject(asset.storage_driver as any, asset.storage_key, asset.storage_bucket);
+      const buf = await this.storage.readObject(
+        asset.storage_driver as any,
+        asset.storage_key,
+        asset.storage_bucket,
+      );
       return createHash('sha256').update(buf).digest('hex');
     } catch {
       return null;

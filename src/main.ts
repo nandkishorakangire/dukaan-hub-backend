@@ -18,6 +18,13 @@ import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { AppModule } from './app.module';
 import { ROUTES } from './common/constants/routes';
+import {
+  listDocs,
+  readDoc,
+  renderDocPage,
+  renderDocsIndexPage,
+  renderMarkdown,
+} from './docs/docs-book';
 import { requestContext } from './common/request-context';
 import { captureException, shutdownTelemetry } from './telemetry/telemetry';
 
@@ -42,7 +49,9 @@ async function bootstrap(): Promise<void> {
         writeFileSync(probe, 'ok');
         unlinkSync(probe);
         if (candidate !== preferred) {
-          console.warn(`[bootstrap] Storage root "${preferred}" is not writable; falling back to "${candidate}"`);
+          console.warn(
+            `[bootstrap] Storage root "${preferred}" is not writable; falling back to "${candidate}"`,
+          );
         }
         return candidate;
       } catch {
@@ -99,8 +108,12 @@ async function bootstrap(): Promise<void> {
     },
   });
   app.use((req: Request, res: Response, next: NextFunction) => {
-    const incomingRequestId = typeof req.headers['x-request-id'] === 'string' ? req.headers['x-request-id'] : '';
-    const safeIncomingId = incomingRequestId.trim().replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 128);
+    const incomingRequestId =
+      typeof req.headers['x-request-id'] === 'string' ? req.headers['x-request-id'] : '';
+    const safeIncomingId = incomingRequestId
+      .trim()
+      .replace(/[^a-zA-Z0-9._-]/g, '')
+      .slice(0, 128);
     const requestId = safeIncomingId || randomUUID();
     res.setHeader('x-request-id', requestId);
     requestContext.run({ requestId }, next);
@@ -175,9 +188,7 @@ async function bootstrap(): Promise<void> {
     app,
     new DocumentBuilder()
       .setTitle('DukaanHub Events Docs')
-      .setDescription(
-        'Realtime Socket.IO events and event-related endpoints exposed by DukaanHub.',
-      )
+      .setDescription('Realtime Socket.IO events and event-related endpoints exposed by DukaanHub.')
       .setVersion('1.0.0')
       .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT' })
       .addServer('/')
@@ -208,11 +219,18 @@ async function bootstrap(): Promise<void> {
 
   const isWebhookPath = (path: string) => /webhook/i.test(path);
   const isEventPath = (path: string) =>
-    /\/events\b/i.test(path) || /webhook-events/i.test(path) || /socket\.io/i.test(path) || /realtime/i.test(path);
+    /\/events\b/i.test(path) ||
+    /webhook-events/i.test(path) ||
+    /socket\.io/i.test(path) ||
+    /realtime/i.test(path);
 
-  const webhookDoc = filterDocument(webhookDocument, (path) => isWebhookPath(path), (doc) => {
-    doc.servers = [{ url: '/' }];
-  });
+  const webhookDoc = filterDocument(
+    webhookDocument,
+    (path) => isWebhookPath(path),
+    (doc) => {
+      doc.servers = [{ url: '/' }];
+    },
+  );
 
   const socketEvent = (
     name: string,
@@ -233,120 +251,160 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  const eventsDoc = filterDocument(eventsDocument, (path) => isEventPath(path), (doc) => {
-    doc.servers = [{ url: '/' }];
-    doc.paths['/realtime/v1/socket.io'] = {
-      get: {
-        tags: ['Socket.IO Events'],
-        summary: 'Socket.IO realtime connection',
-        description:
-          'Connect using Socket.IO client with path `/realtime/v1/socket.io`. Auth token can be sent in `auth.token` or `Authorization: Bearer <token>` header during handshake.',
-        responses: {
-          '101': { description: 'WebSocket upgrade / Socket.IO handshake' },
+  const eventsDoc = filterDocument(
+    eventsDocument,
+    (path) => isEventPath(path),
+    (doc) => {
+      doc.servers = [{ url: '/' }];
+      doc.paths['/realtime/v1/socket.io'] = {
+        get: {
+          tags: ['Socket.IO Events'],
+          summary: 'Socket.IO realtime connection',
+          description:
+            'Connect using Socket.IO client with path `/realtime/v1/socket.io`. Auth token can be sent in `auth.token` or `Authorization: Bearer <token>` header during handshake.',
+          responses: {
+            '101': { description: 'WebSocket upgrade / Socket.IO handshake' },
+          },
         },
-      },
-    };
+      };
 
-    Object.assign(doc.paths, {
-      '/realtime/v1/socket.io/events/authenticated': socketEvent(
-        'authenticated',
-        'server->client',
-        'Emitted after a valid handshake token is verified.',
-        'Client receives authenticated user identity.',
-        { type: 'object', properties: { id: { type: 'string' }, role: { type: 'string' }, roles: { type: 'array', items: { type: 'string' } } } },
-      ),
-      '/realtime/v1/socket.io/events/unauthorized': socketEvent(
-        'unauthorized',
-        'server->client',
-        'Emitted when handshake token is invalid/expired.',
-        'Client is disconnected after this event.',
-        { type: 'object', properties: { message: { type: 'string' } } },
-      ),
-      '/realtime/v1/socket.io/events/marketplace:join': socketEvent(
-        'marketplace:join',
-        'client->server',
-        'Join a marketplace room for public storefront updates.',
-        'Room: `marketplace:<marketplace_id>`.',
-        { type: 'object', properties: { marketplace_id: { type: 'string' } }, required: ['marketplace_id'] },
-      ),
-      '/realtime/v1/socket.io/events/marketplace:leave': socketEvent(
-        'marketplace:leave',
-        'client->server',
-        'Leave a marketplace room.',
-        'Room: `marketplace:<marketplace_id>`.',
-        { type: 'object', properties: { marketplace_id: { type: 'string' } } },
-      ),
-      '/realtime/v1/socket.io/events/order:join': socketEvent(
-        'order:join',
-        'client->server',
-        'Join an order room (buyer, marketplace owner, or admin).',
-        'Requires authenticated socket. Room: `order:<order_id>`.',
-        { type: 'object', properties: { order_id: { type: 'string' } }, required: ['order_id'] },
-      ),
-      '/realtime/v1/socket.io/events/order:leave': socketEvent(
-        'order:leave',
-        'client->server',
-        'Leave an order room.',
-        'Room: `order:<order_id>`.',
-        { type: 'object', properties: { order_id: { type: 'string' } } },
-      ),
-      '/realtime/v1/socket.io/events/chat:typing': socketEvent(
-        'chat:typing',
-        'client->server',
-        'Send typing indicator to an order chat room.',
-        'Also emitted server->client to other participants in the same order room.',
-        { type: 'object', properties: { order_id: { type: 'string' }, typing: { type: 'boolean' } }, required: ['order_id'] },
-      ),
-      '/realtime/v1/socket.io/events/order:update': socketEvent(
-        'order:update',
-        'server->client',
-        'Order status/details updated.',
-        'Emitted to `order:<orderId>` and `user:<participantId>` rooms.',
-      ),
-      '/realtime/v1/socket.io/events/marketplace:update': socketEvent(
-        'marketplace:update',
-        'server->client',
-        'Marketplace/storefront updated.',
-        'Emitted to `marketplace:<id>` and `public` rooms.',
-      ),
-      '/realtime/v1/socket.io/events/product:stock': socketEvent(
-        'product:stock',
-        'server->client',
-        'Product stock/availability changed.',
-        'Emitted to `marketplace:<marketplaceId>` room.',
-      ),
-      '/realtime/v1/socket.io/events/notification:new': socketEvent(
-        'notification:new',
-        'server->client',
-        'New notification for a user or public broadcast.',
-        'Emitted to `user:<userId>` or `public` depending on notification type.',
-      ),
-      '/realtime/v1/socket.io/events/chat:message': socketEvent(
-        'chat:message',
-        'server->client',
-        'New chat message in an order conversation.',
-        'Emitted to `order:<orderId>` room.',
-      ),
-      '/realtime/v1/socket.io/events/app-update': socketEvent(
-        'app-update',
-        'server->client',
-        'Client policy/app update broadcast.',
-        'Emitted to `public` room when app update policy is pushed.',
-      ),
-    });
+      Object.assign(doc.paths, {
+        '/realtime/v1/socket.io/events/authenticated': socketEvent(
+          'authenticated',
+          'server->client',
+          'Emitted after a valid handshake token is verified.',
+          'Client receives authenticated user identity.',
+          {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              role: { type: 'string' },
+              roles: { type: 'array', items: { type: 'string' } },
+            },
+          },
+        ),
+        '/realtime/v1/socket.io/events/unauthorized': socketEvent(
+          'unauthorized',
+          'server->client',
+          'Emitted when handshake token is invalid/expired.',
+          'Client is disconnected after this event.',
+          { type: 'object', properties: { message: { type: 'string' } } },
+        ),
+        '/realtime/v1/socket.io/events/marketplace:join': socketEvent(
+          'marketplace:join',
+          'client->server',
+          'Join a marketplace room for public storefront updates.',
+          'Room: `marketplace:<marketplace_id>`.',
+          {
+            type: 'object',
+            properties: { marketplace_id: { type: 'string' } },
+            required: ['marketplace_id'],
+          },
+        ),
+        '/realtime/v1/socket.io/events/marketplace:leave': socketEvent(
+          'marketplace:leave',
+          'client->server',
+          'Leave a marketplace room.',
+          'Room: `marketplace:<marketplace_id>`.',
+          { type: 'object', properties: { marketplace_id: { type: 'string' } } },
+        ),
+        '/realtime/v1/socket.io/events/order:join': socketEvent(
+          'order:join',
+          'client->server',
+          'Join an order room (buyer, marketplace owner, or admin).',
+          'Requires authenticated socket. Room: `order:<order_id>`.',
+          { type: 'object', properties: { order_id: { type: 'string' } }, required: ['order_id'] },
+        ),
+        '/realtime/v1/socket.io/events/order:leave': socketEvent(
+          'order:leave',
+          'client->server',
+          'Leave an order room.',
+          'Room: `order:<order_id>`.',
+          { type: 'object', properties: { order_id: { type: 'string' } } },
+        ),
+        '/realtime/v1/socket.io/events/chat:typing': socketEvent(
+          'chat:typing',
+          'client->server',
+          'Send typing indicator to an order chat room.',
+          'Also emitted server->client to other participants in the same order room.',
+          {
+            type: 'object',
+            properties: { order_id: { type: 'string' }, typing: { type: 'boolean' } },
+            required: ['order_id'],
+          },
+        ),
+        '/realtime/v1/socket.io/events/order:update': socketEvent(
+          'order:update',
+          'server->client',
+          'Order status/details updated.',
+          'Emitted to `order:<orderId>` and `user:<participantId>` rooms.',
+        ),
+        '/realtime/v1/socket.io/events/marketplace:update': socketEvent(
+          'marketplace:update',
+          'server->client',
+          'Marketplace/storefront updated.',
+          'Emitted to `marketplace:<id>` and `public` rooms.',
+        ),
+        '/realtime/v1/socket.io/events/product:stock': socketEvent(
+          'product:stock',
+          'server->client',
+          'Product stock/availability changed.',
+          'Emitted to `marketplace:<marketplaceId>` room.',
+        ),
+        '/realtime/v1/socket.io/events/notification:new': socketEvent(
+          'notification:new',
+          'server->client',
+          'New notification for a user or public broadcast.',
+          'Emitted to `user:<userId>` or `public` depending on notification type.',
+        ),
+        '/realtime/v1/socket.io/events/chat:message': socketEvent(
+          'chat:message',
+          'server->client',
+          'New chat message in an order conversation.',
+          'Emitted to `order:<orderId>` room.',
+        ),
+        '/realtime/v1/socket.io/events/app-update': socketEvent(
+          'app-update',
+          'server->client',
+          'Client policy/app update broadcast.',
+          'Emitted to `public` room when app update policy is pushed.',
+        ),
+      });
 
-    doc.tags = [
-      ...(doc.tags ?? []).filter((t: any) => t?.name !== 'Realtime Events'),
-      {
-        name: 'Socket.IO Events',
-        description:
-          'Socket.IO realtime events. Connection path: `/realtime/v1/socket.io`. Rooms: `user:<id>`, `marketplace:<id>`, `order:<id>`, `public`.',
-      },
-    ];
-  });
+      doc.tags = [
+        ...(doc.tags ?? []).filter((t: any) => t?.name !== 'Realtime Events'),
+        {
+          name: 'Socket.IO Events',
+          description:
+            'Socket.IO realtime events. Connection path: `/realtime/v1/socket.io`. Rooms: `user:<id>`, `marketplace:<id>`, `order:<id>`, `public`.',
+        },
+      ];
+    },
+  );
 
   app.getHttpAdapter().get('/docs', (_req: any, res: any) => {
-    res.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>DukaanHub Docs</title><style>body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0b1220;color:#e5eefc}main{max-width:860px;margin:0 auto;padding:40px 20px}a{color:#67e8f9;text-decoration:none}.card{display:block;background:#111827;border:1px solid #223049;border-radius:14px;padding:18px;margin:14px 0}.card:hover{border-color:#334155}h1{margin:0 0 8px}p{color:#94a3b8;margin:0}</style></head><body><main><h1>DukaanHub Docs</h1><p>Separate documentation surfaces.</p><a class="card" href="/docs/api"><strong>API Docs</strong><p>REST API Swagger documentation.</p></a><a class="card" href="/docs/webhooks"><strong>Webhook Docs</strong><p>Inbound webhook endpoints and contracts.</p></a><a class="card" href="/docs/events"><strong>Events Docs</strong><p>Realtime Socket.IO events and event-related endpoints.</p></a></main></body></html>`);
+    res.type('html').send(renderDocsIndexPage(listDocs()));
+  });
+
+  app.getHttpAdapter().get('/docs/view', (req: any, res: any) => {
+    const docPath = String(req.query?.doc || '');
+    const doc = readDoc(docPath);
+    if (!doc) {
+      res
+        .status(404)
+        .type('html')
+        .send(
+          renderDocPage(
+            'Not found',
+            '<h1>Not found</h1><p>That document does not exist.</p>',
+            listDocs(),
+          ),
+        );
+      return;
+    }
+    res
+      .type('html')
+      .send(renderDocPage(docPath, renderMarkdown(doc.markdown), listDocs(), docPath));
   });
 
   SwaggerModule.setup(ROUTES.docsApi.replace(/^\//, ''), app, apiDocument, {
@@ -387,4 +445,3 @@ void bootstrap().catch((error: unknown) => {
   console.error('[bootstrap] fatal error', error);
   void shutdownTelemetry().finally(() => process.exit(1));
 });
-

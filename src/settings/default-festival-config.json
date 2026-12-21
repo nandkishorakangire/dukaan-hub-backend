@@ -1,0 +1,15 @@
+[
+  { "name": "newyear", "label": "Happy New Year!", "month": 1, "dayStart": 1, "dayEnd": 7, "emoji": "🎉", "color": "#7C3AED", "tint": "#F5F3FF", "border": "#DDD6FE" },
+  { "name": "harvest", "label": "Happy Harvest Festival!", "month": 1, "dayStart": 12, "dayEnd": 16, "emoji": "🌾", "color": "#B45309", "tint": "#FFFBEB", "border": "#FDE68A" },
+  { "name": "republic", "label": "Happy Republic Day!", "month": 1, "dayStart": 25, "dayEnd": 27, "emoji": "🇮🇳", "color": "#1D4ED8", "tint": "#EFF6FF", "border": "#BFDBFE" },
+  { "name": "valentine", "label": "Happy Valentine's Day!", "month": 2, "dayStart": 12, "dayEnd": 15, "emoji": "❤️", "color": "#BE123C", "tint": "#FFF1F2", "border": "#FECDD3" },
+  { "name": "eid", "label": "Eid Mubarak!", "month": 3, "dayStart": 8, "dayEnd": 12, "emoji": "🌙", "color": "#047857", "tint": "#ECFDF5", "border": "#A7F3D0" },
+  { "name": "holi", "label": "Happy Holi!", "month": 3, "dayStart": 19, "dayEnd": 24, "emoji": "🎨", "color": "#C026D3", "tint": "#FAF5FF", "border": "#E9D5FF" },
+  { "name": "independence", "label": "Happy Independence Day!", "month": 8, "dayStart": 14, "dayEnd": 15, "emoji": "🇮🇳", "color": "#B45309", "tint": "#FFFBEB", "border": "#FDE68A" },
+  { "name": "rakhi", "label": "Happy Raksha Bandhan!", "month": 8, "dayStart": 16, "dayEnd": 18, "emoji": "🎀", "color": "#DB2777", "tint": "#FDF2F8", "border": "#FBCFE8" },
+  { "name": "onam", "label": "Happy Onam!", "month": 8, "dayStart": 26, "dayEnd": 29, "emoji": "🌸", "color": "#0F766E", "tint": "#F0FDFA", "border": "#99F6E4" },
+  { "name": "navratri", "label": "Happy Navratri!", "month": 10, "dayStart": 10, "dayEnd": 19, "emoji": "💃", "color": "#7C3AED", "tint": "#F5F3FF", "border": "#DDD6FE" },
+  { "name": "dhanteras", "label": "Happy Dhanteras!", "month": 10, "dayStart": 25, "dayEnd": 27, "emoji": "🪙", "color": "#A16207", "tint": "#FEFCE8", "border": "#FDE68A" },
+  { "name": "diwali", "label": "Happy Diwali!", "month": 10, "dayStart": 28, "dayEnd": 31, "emoji": "🪔", "color": "#EA580C", "tint": "#FFF7ED", "border": "#FED7AA" },
+  { "name": "christmas", "label": "Merry Christmas!", "month": 12, "dayStart": 20, "dayEnd": 31, "emoji": "🎄", "color": "#B91C1C", "tint": "#FEF2F2", "border": "#FECACA" }
+]

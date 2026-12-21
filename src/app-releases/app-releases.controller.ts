@@ -1,4 +1,17 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+  Res,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
@@ -8,7 +21,12 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Role } from '@prisma/client';
 import type { AuthenticatedUser } from '../common/types/authenticated-user';
 import { AppReleasesService } from './app-releases.service';
-import { CreateAppReleaseDto, ListAppReleasesQueryDto, PublicLatestReleaseQueryDto, UpdateAppReleaseDto } from './dto/app-release.dto';
+import {
+  CreateAppReleaseDto,
+  ListAppReleasesQueryDto,
+  PublicLatestReleaseQueryDto,
+  UpdateAppReleaseDto,
+} from './dto/app-release.dto';
 
 const APP_RELEASE_UPLOAD_LIMIT = { limits: { fileSize: 250 * 1024 * 1024 } };
 
@@ -55,18 +73,29 @@ export class AdminAppReleasesController {
 
   @Get()
   @ApiOperation({ summary: 'List app releases (admin)' })
-  list(@Query() query: ListAppReleasesQueryDto, @CurrentUser() user: AuthenticatedUser, @Req() req: Request) {
+  list(
+    @Query() query: ListAppReleasesQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
+  ) {
     return this.service.listAdmin(query, user, req);
   }
 
   @Get('next-version')
   @ApiOperation({ summary: 'Get next eligible app release version (admin)' })
-  nextVersion(@Query('platform') platform: string, @Query('track') track: string, @CurrentUser() user: AuthenticatedUser) {
+  nextVersion(
+    @Query('platform') platform: string,
+    @Query('track') track: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
     return this.service.nextVersion(user, { platform, track } as any);
   }
 
   @Post()
-  @ApiOperation({ summary: 'Create app release (admin). Supports multipart form + file for atomic submit or draft save.' })
+  @ApiOperation({
+    summary:
+      'Create app release (admin). Supports multipart form + file for atomic submit or draft save.',
+  })
   @ApiConsumes('multipart/form-data', 'application/json')
   @ApiBody({
     schema: {
@@ -87,21 +116,30 @@ export class AdminAppReleasesController {
         is_mandatory: { type: 'boolean' },
         publish: { type: 'boolean' },
         intent: { type: 'string', enum: ['submit', 'draft'] },
+        branding_asset_ids: { type: 'string', description: 'Comma-separated branding asset ids' },
       },
     },
   })
   @UseInterceptors(FileInterceptor('file', APP_RELEASE_UPLOAD_LIMIT))
-  create(
+  async create(
     @Body() dto: CreateAppReleaseDto,
     @UploadedFile() file: Express.Multer.File | undefined,
     @CurrentUser() user: AuthenticatedUser,
     @Req() req: Request,
   ) {
-    return this.service.create(dto, user, req, file);
+    const result = await this.service.create(dto, user, req, file);
+    if (dto.branding_asset_ids !== undefined) {
+      await this.service.syncBrandingAssets(result.id, dto.branding_asset_ids, user);
+      return this.service.getAdminById(result.id, req);
+    }
+    return result;
   }
 
   @Patch(':id')
-  @ApiOperation({ summary: 'Update app release (admin). Supports multipart form + file for atomic submit or draft save.' })
+  @ApiOperation({
+    summary:
+      'Update app release (admin). Supports multipart form + file for atomic submit or draft save.',
+  })
   @ApiConsumes('multipart/form-data', 'application/json')
   @ApiBody({
     schema: {
@@ -121,18 +159,24 @@ export class AdminAppReleasesController {
         is_mandatory: { type: 'boolean' },
         publish: { type: 'boolean' },
         intent: { type: 'string', enum: ['submit', 'draft'] },
+        branding_asset_ids: { type: 'string', description: 'Comma-separated branding asset ids' },
       },
     },
   })
   @UseInterceptors(FileInterceptor('file', APP_RELEASE_UPLOAD_LIMIT))
-  update(
+  async update(
     @Param('id') id: string,
     @Body() dto: UpdateAppReleaseDto,
     @UploadedFile() file: Express.Multer.File | undefined,
     @CurrentUser() user: AuthenticatedUser,
     @Req() req: Request,
   ) {
-    return this.service.update(id, dto, user, req, file);
+    const result = await this.service.update(id, dto, user, req, file);
+    if (dto.branding_asset_ids !== undefined) {
+      await this.service.syncBrandingAssets(id, dto.branding_asset_ids, user);
+      return this.service.getAdminById(id, req);
+    }
+    return result;
   }
 
   @Post(':id/publish')
@@ -149,7 +193,12 @@ export class AdminAppReleasesController {
 
   @Get(':id/download')
   @ApiOperation({ summary: 'Download app release build (admin, includes drafts)' })
-  download(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser, @Req() req: Request, @Res() res: Response) {
+  download(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
     return this.service.downloadAdmin(id, user, req, res);
   }
 

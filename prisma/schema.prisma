@@ -1096,6 +1096,21 @@ enum AppReleaseTrack {
   production
 }
 
+enum BrandingAssetKind {
+  icon
+  splash
+  adaptive_foreground
+  favicon
+  manifest
+  service_worker
+}
+
+enum BrandingAssetStatus {
+  draft
+  published
+  archived
+}
+
 model AppRelease {
   id              String              @id @default(uuid()) @db.Uuid
   platform        AppReleasePlatform?
@@ -1123,10 +1138,54 @@ model AppRelease {
   created_at      DateTime            @default(now())
   updated_at      DateTime            @updatedAt
 
+  branding_assets AppReleaseBrandingAsset[]
+
   @@index([platform, status, published_at])
   @@index([platform, track, status])
   @@index([version_code])
   @@index([upload_status, updated_at])
   @@index([download_count])
   @@map("app_releases")
+}
+
+model BrandingAsset {
+  id            String              @id @default(uuid()) @db.Uuid
+  kind          BrandingAssetKind
+  label         String
+  festival      String?
+  version       Int                 @default(1)
+  status        BrandingAssetStatus @default(draft)
+  asset_id      String?             @db.Uuid
+  url           String?
+  svg_source    String?
+  content       String?
+  mime_type     String?
+  size          Int?
+  metadata      Json?
+  created_by_id String?             @db.Uuid
+  published_at  DateTime?
+  created_at    DateTime            @default(now())
+  updated_at    DateTime            @updatedAt
+
+  release_links AppReleaseBrandingAsset[]
+
+  @@index([kind, status])
+  @@index([festival])
+  @@index([created_at])
+  @@map("branding_assets")
+}
+
+model AppReleaseBrandingAsset {
+  id         String              @id @default(uuid()) @db.Uuid
+  release_id String              @db.Uuid
+  asset_id   String              @db.Uuid
+  role       BrandingAssetKind?
+  created_at DateTime            @default(now())
+
+  release AppRelease    @relation(fields: [release_id], references: [id], onDelete: Cascade)
+  asset   BrandingAsset @relation(fields: [asset_id], references: [id], onDelete: Cascade)
+
+  @@unique([release_id, asset_id])
+  @@index([asset_id])
+  @@map("app_release_branding_assets")
 }

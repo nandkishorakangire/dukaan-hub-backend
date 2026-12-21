@@ -1,5 +1,15 @@
 import { Transform, Type } from 'class-transformer';
-import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
+import {
+  IsArray,
+  IsBoolean,
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { PaginationQueryDto } from '../../common/dto/pagination.dto';
 
 export enum AppReleasePlatformDto {
@@ -132,6 +142,21 @@ export class CreateAppReleaseDto {
   @IsOptional()
   @IsEnum(AppReleaseIntentDto)
   intent?: AppReleaseIntentDto;
+
+  /** Artwork linked to this release (multipart: repeated or comma-separated). */
+  @Transform(({ value }) => {
+    if (value === undefined || value === null) return undefined;
+    if (value === '') return [];
+    if (Array.isArray(value)) return value.flatMap((v) => String(v).split(','));
+    return String(value)
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('all', { each: true })
+  branding_asset_ids?: string[];
 }
 
 export class UpdateAppReleaseDto {
@@ -213,4 +238,19 @@ export class UpdateAppReleaseDto {
   @IsOptional()
   @IsEnum(AppReleaseIntentDto)
   intent?: AppReleaseIntentDto;
+
+  /** Artwork linked to this release (multipart: repeated or comma-separated). */
+  @Transform(({ value }) => {
+    if (value === undefined || value === null) return undefined;
+    if (value === '') return [];
+    if (Array.isArray(value)) return value.flatMap((v) => String(v).split(','));
+    return String(value)
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  })
+  @IsOptional()
+  @IsArray()
+  @IsUUID('all', { each: true })
+  branding_asset_ids?: string[];
 }

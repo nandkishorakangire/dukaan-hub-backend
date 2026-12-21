@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { DbService } from '../db/db.service';
+import defaultFestivalConfig from './default-festival-config.json';
 
 const ALLOWED_KEYS = new Set([
   'category_icon_mode',
@@ -10,6 +11,7 @@ const ALLOWED_KEYS = new Set([
   'privacy_url',
   'announcement_text',
   'maintenance_mode',
+  'festival_config',
   // Refund/dispute/reconciliation policy config
   'refund_auto_enabled',
   'refund_auto_max_amount',
@@ -49,7 +51,14 @@ export class SettingsService {
     }
     // ensure known keys are present
     for (const key of ALLOWED_KEYS) {
-      if (!(key in map)) map[key] = key === 'category_icon_mode' ? 'emoji' : '';
+      if (!(key in map)) {
+        map[key] =
+          key === 'category_icon_mode'
+            ? 'emoji'
+            : key === 'festival_config'
+              ? JSON.stringify(defaultFestivalConfig)
+              : '';
+      }
     }
     return map;
   }
@@ -58,6 +67,12 @@ export class SettingsService {
   async listAll() {
     const rows = await this.db.findMany('appSetting', { orderBy: { key: 'asc' } });
     return Object.fromEntries(rows.map((row: any) => [row.key, row.value])) as Record<string, string>;
+  }
+
+  /** One setting by key (null when absent). */
+  async get(key: string): Promise<string | null> {
+    const row = await this.db.findOne('appSetting', { where: { key } });
+    return (row as any)?.value ?? null;
   }
 
   async listPublic() {
@@ -71,6 +86,7 @@ export class SettingsService {
       'privacy_url',
       'announcement_text',
       'maintenance_mode',
+      'festival_config',
     ]);
     return Object.fromEntries(Object.entries(all).filter(([key]) => publicKeys.has(key)));
   }
@@ -90,6 +106,40 @@ export class SettingsService {
       if (!ALLOWED_KEYS.has(key)) throw new BadRequestException(`Unknown setting: ${key}`);
       if (key === 'category_icon_mode' && !['emoji', 'icons'].includes(value)) {
         throw new BadRequestException('Invalid category_icon_mode');
+      }
+      if (key === 'festival_config' && value) {
+        let parsed: any;
+        try {
+          parsed = JSON.parse(value);
+        } catch {
+          throw new BadRequestException('festival_config must be valid JSON');
+        }
+        if (!Array.isArray(parsed)) {
+          throw new BadRequestException('festival_config must be an array');
+        }
+        for (const f of parsed) {
+          const ok =
+            f &&
+            typeof f.name === 'string' &&
+            typeof f.label === 'string' &&
+            typeof f.emoji === 'string' &&
+            typeof f.color === 'string' &&
+            typeof f.tint === 'string' &&
+            typeof f.border === 'string' &&
+            Number.isInteger(f.month) &&
+            f.month >= 1 &&
+            f.month <= 12 &&
+            Number.isInteger(f.dayStart) &&
+            Number.isInteger(f.dayEnd) &&
+            f.dayStart >= 1 &&
+            f.dayEnd <= 31 &&
+            f.dayStart <= f.dayEnd;
+          if (!ok) {
+            throw new BadRequestException(
+              'Each festival needs name, label, emoji, color, tint, border, month (1-12) and dayStart <= dayEnd',
+            );
+          }
+        }
       }
       if (['admin_role_assignments', 'refund_seller_permissions'].includes(key) && value) {
         let parsed: any;

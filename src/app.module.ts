@@ -2,12 +2,7 @@ import { MiddlewareConsumer, Module, NestModule, ValidationPipe } from '@nestjs/
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
-import {
-  APP_FILTER,
-  APP_GUARD,
-  APP_INTERCEPTOR,
-  APP_PIPE,
-} from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { AdsModule } from './ads/ads.module';
 import { AnalyticsModule } from './analytics/analytics.module';
@@ -33,6 +28,7 @@ import { ServiceBookingsModule } from './service-bookings/service-bookings.modul
 import { FeaturePermissionsModule } from './feature-permissions/feature-permissions.module';
 import { ClientPolicyModule } from './client-policy/client-policy.module';
 import { AppReleasesModule } from './app-releases/app-releases.module';
+import { BrandingAssetsModule } from './branding-assets/branding-assets.module';
 import { ChatModule } from './chat/chat.module';
 import { CouponsModule } from './coupons/coupons.module';
 import { SettingsModule } from './settings/settings.module';
@@ -135,7 +131,9 @@ function resolveNodeEnv(): string | undefined {
         v.DATABASE_URL = dbUrl || directUrl;
         v.DIRECT_DATABASE_URL = directUrl || dbUrl;
         if (!v.DATABASE_URL) {
-          throw new Error('Environment validation failed: "DATABASE_URL" is required (or set DIRECT_DATABASE_URL)');
+          throw new Error(
+            'Environment validation failed: "DATABASE_URL" is required (or set DIRECT_DATABASE_URL)',
+          );
         }
         return v;
       },
@@ -176,6 +174,7 @@ function resolveNodeEnv(): string | undefined {
     FeaturePermissionsModule,
     ClientPolicyModule,
     AppReleasesModule,
+    BrandingAssetsModule,
     ProductsModule,
     OrdersModule,
     CampaignsModule,

@@ -62,7 +62,9 @@ Operational notes:
 
 ### DTO fields (`Create/UpdateAppReleaseDto`)
 
-`platform`, `version_name`, `version_code`, `track`, `status`, `title`, `release_notes`, `download_url`, `file_asset_id`, `file_name`, `file_size`, `mime_type`, `checksum_sha256`, `min_supported_build`, `is_mandatory`, `published_at`, `publish`, `intent`.
+`platform`, `version_name`, `version_code`, `track`, `status`, `title`, `release_notes`, `download_url`, `file_asset_id`, `file_name`, `file_size`, `mime_type`, `checksum_sha256`, `min_supported_build`, `is_mandatory`, `published_at`, `publish`, `intent`, `branding_asset_ids`.
+
+`branding_asset_ids` links branding artwork versions (icons/splash/PWA manifest/service worker) to the release. In multipart requests it is sent as a comma-separated field. Omitting it leaves existing links unchanged; an empty list clears them. See [BRANDING_ARTWORK.md](./BRANDING_ARTWORK.md).
 
 `intent`:
 - `submit` (default): atomic/strict path.
