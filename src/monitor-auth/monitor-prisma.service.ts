@@ -197,6 +197,38 @@ export class MonitorPrismaService implements OnModuleInit, OnModuleDestroy {
       CREATE INDEX IF NOT EXISTS "monitor_shell_session_outputs_session_id_seq_idx"
       ON "monitor_shell_session_outputs"("session_id", "seq");
     `);
+    await client.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "monitor_managed_services" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "name" TEXT NOT NULL,
+        "slug" TEXT NOT NULL,
+        "runtime" TEXT NOT NULL,
+        "enabled" BOOLEAN NOT NULL DEFAULT true,
+        "host" TEXT,
+        "working_directory" TEXT,
+        "service_name" TEXT,
+        "command" TEXT,
+        "args_json" TEXT,
+        "env_json" TEXT,
+        "port" INTEGER,
+        "health_url" TEXT,
+        "log_command" TEXT,
+        "stop_command" TEXT,
+        "restart_command" TEXT,
+        "start_command" TEXT,
+        "kill_command" TEXT,
+        "config_json" TEXT,
+        "tags_json" TEXT,
+        "created_at" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    await client.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "monitor_managed_services_slug_key" ON "monitor_managed_services"("slug");`);
+    await client.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "monitor_managed_services_runtime_enabled_idx" ON "monitor_managed_services"("runtime", "enabled");`);
+    await client.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "monitor_service_metric_snapshots" ("id" TEXT NOT NULL PRIMARY KEY, "service_id" TEXT, "host" TEXT, "cpu_load_1" REAL, "mem_used_pct" REAL, "status_ok" BOOLEAN, "payload_json" TEXT, "created_at" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP);`);
+    await client.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "monitor_service_metric_snapshots_service_id_created_at_idx" ON "monitor_service_metric_snapshots"("service_id","created_at");`);
+    await client.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "monitor_service_action_approvals" ("id" TEXT NOT NULL PRIMARY KEY, "service_id" TEXT NOT NULL, "action" TEXT NOT NULL, "requested_by" TEXT NOT NULL, "approved_by" TEXT, "status" TEXT NOT NULL DEFAULT 'pending', "reason" TEXT, "payload_json" TEXT, "created_at" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "updated_at" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP);`);
+    await client.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "monitor_service_action_approvals_service_id_status_created_at_idx" ON "monitor_service_action_approvals"("service_id","status","created_at");`);
   }
 
   private async ensurePostgresSchema(client: any = this.client) {
@@ -273,5 +305,37 @@ export class MonitorPrismaService implements OnModuleInit, OnModuleDestroy {
       CREATE INDEX IF NOT EXISTS "monitor_shell_session_outputs_session_id_seq_idx"
       ON "monitor_shell_session_outputs"("session_id", "seq");
     `);
+    await client.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "monitor_managed_services" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "name" TEXT NOT NULL,
+        "slug" TEXT NOT NULL,
+        "runtime" TEXT NOT NULL,
+        "enabled" BOOLEAN NOT NULL DEFAULT true,
+        "host" TEXT,
+        "working_directory" TEXT,
+        "service_name" TEXT,
+        "command" TEXT,
+        "args_json" TEXT,
+        "env_json" TEXT,
+        "port" INTEGER,
+        "health_url" TEXT,
+        "log_command" TEXT,
+        "stop_command" TEXT,
+        "restart_command" TEXT,
+        "start_command" TEXT,
+        "kill_command" TEXT,
+        "config_json" TEXT,
+        "tags_json" TEXT,
+        "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    await client.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "monitor_managed_services_slug_key" ON "monitor_managed_services"("slug");`);
+    await client.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "monitor_managed_services_runtime_enabled_idx" ON "monitor_managed_services"("runtime", "enabled");`);
+    await client.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "monitor_service_metric_snapshots" ("id" TEXT NOT NULL PRIMARY KEY, "service_id" TEXT, "host" TEXT, "cpu_load_1" DOUBLE PRECISION, "mem_used_pct" DOUBLE PRECISION, "status_ok" BOOLEAN, "payload_json" TEXT, "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP);`);
+    await client.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "monitor_service_metric_snapshots_service_id_created_at_idx" ON "monitor_service_metric_snapshots"("service_id","created_at");`);
+    await client.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "monitor_service_action_approvals" ("id" TEXT NOT NULL PRIMARY KEY, "service_id" TEXT NOT NULL, "action" TEXT NOT NULL, "requested_by" TEXT NOT NULL, "approved_by" TEXT, "status" TEXT NOT NULL DEFAULT 'pending', "reason" TEXT, "payload_json" TEXT, "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP, "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP);`);
+    await client.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "monitor_service_action_approvals_service_id_status_created_at_idx" ON "monitor_service_action_approvals"("service_id","status","created_at");`);
   }
 }

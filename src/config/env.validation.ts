@@ -4,9 +4,28 @@ import { ensureDatabaseUrlEnv, resolveDatabaseUrl } from './database-url';
 
 const resolvedDatabaseUrl = ensureDatabaseUrlEnv().databaseUrl || resolveDatabaseUrl();
 
+/** Shared schema for one S3-compatible provider block (STORAGE_S3_*, STORAGE_R2_*, ...). */
+function s3Env(prefix: string) {
+  return {
+    [`${prefix}_BUCKET`]: Joi.string().allow('').default(''),
+    [`${prefix}_ALIAS`]: Joi.string().allow('').default(''),
+    [`${prefix}_REGION`]: Joi.string().allow('').default(''),
+    [`${prefix}_ENDPOINT`]: Joi.string().allow('').default(''),
+    [`${prefix}_ACCESS_KEY_ID`]: Joi.string().allow('').default(''),
+    [`${prefix}_SECRET_ACCESS_KEY`]: Joi.string().allow('').default(''),
+    [`${prefix}_FORCE_PATH_STYLE`]: Joi.boolean().default(false),
+    [`${prefix}_PUBLIC_BASE_URL`]: Joi.string().allow('').default(''),
+    [`${prefix}_PREFIX`]: Joi.string().allow('').default(''),
+    [`${prefix}_SET_OBJECT_ACL`]: Joi.boolean().default(false),
+    [`${prefix}_FAILOVER_ON_ANY_ERROR`]: Joi.boolean().default(false),
+  };
+}
+
 export const envValidationSchema = Joi.object({
   NODE_ENV: Joi.string().valid('development', 'test', 'production').default('development'),
   PORT: Joi.number().port().default(4000),
+  /** Express trust-proxy: false, true, a hop count, or a subnet list. */
+  TRUST_PROXY: Joi.string().allow('').default(''),
   // Accept canonical DATABASE_URL or common Vercel/Prisma Postgres aliases.
   DATABASE_URL: Joi.string().min(1).default(resolvedDatabaseUrl),
   DIRECT_DATABASE_URL: Joi.string().min(1).default(process.env.DIRECT_DATABASE_URL?.trim() || resolvedDatabaseUrl),
@@ -21,6 +40,8 @@ export const envValidationSchema = Joi.object({
   SUPABASE_POSTGRES_URL: Joi.string().allow('').default(''),
   CORS_ORIGINS: Joi.string().default('*'),
   PUBLIC_BASE_URL: Joi.string().uri().default('http://localhost:4000'),
+  /** Optional single CDN hostname in front of every storage bucket. */
+  PUBLIC_ASSETS_CDN_BASE_URL: Joi.string().uri().allow('').default(''),
 
   JWT_ACCESS_SECRET: Joi.string().min(16).required(),
   JWT_REFRESH_SECRET: Joi.string().min(16).required(),
@@ -81,19 +102,56 @@ export const envValidationSchema = Joi.object({
 
   UPLOAD_DIR: Joi.string().default('uploads'),
   MAX_UPLOAD_MB: Joi.number().min(1).max(50).default(5),
+  // Image CDN: backend-served resizing/transcoding.
+  CDN_ALLOWED_HOSTS: Joi.string()
+    .allow('')
+    .default(
+      'images.unsplash.com,picsum.photos,placehold.co,dummyimage.com,loremflickr.com,i.pravatar.cc,robohash.org,api.qrserver.com,utfs.io',
+    ),
+  CDN_CACHE_DIR: Joi.string().allow('').default(''),
+  CDN_CACHE_MAX_AGE_SECONDS: Joi.number().integer().min(60).default(31536000),
+  CDN_MAX_SOURCE_MB: Joi.number().min(1).max(100).default(15),
+  CDN_REQUEST_TIMEOUT_MS: Joi.number().integer().min(500).max(60000).default(8000),
+  CDN_MAX_DIMENSION: Joi.number().integer().min(64).max(8192).default(4096),
+  CDN_DEFAULT_QUALITY: Joi.number().integer().min(1).max(100).default(72),
+  CDN_ALLOW_PRIVATE_HOSTS: Joi.boolean().default(false),
+  CDN_FAILOVER_ORIGINS: Joi.string().allow('').default(''),
+  CDN_SHARED_CACHE: Joi.boolean().default(false),
+
+  // Video manifest CDN (signs/rewrites HLS and DASH; no video bytes).
+  VIDEO_CDN_ALLOWED_HOSTS: Joi.string()
+    .allow('')
+    .default(
+      'skynewsau-live.akamaized.net,dash.akamaized.net,test-streams.mux.dev,devstreaming-cdn.apple.com,storage.googleapis.com,media.w3.org,download.blender.org',
+    ),
+  VIDEO_CDN_SIGNING_KEY: Joi.string().allow('').default(''),
+  VIDEO_CDN_TOKEN_TTL_SECONDS: Joi.number().integer().min(60).max(86400).default(3600),
+  VIDEO_CDN_MAX_TOKEN_TTL_SECONDS: Joi.number().integer().min(60).max(604800).default(86400),
+  VIDEO_CDN_ORIGIN: Joi.string().uri().allow('').default(''),
+  VIDEO_CDN_TOKEN_PARAM: Joi.string().pattern(/^[A-Za-z0-9_.-]+$/).default('__token__'),
+  VIDEO_CDN_MAX_MANIFEST_KB: Joi.number().integer().min(16).max(16384).default(2048),
+  VIDEO_CDN_REQUEST_TIMEOUT_MS: Joi.number().integer().min(500).max(60000).default(8000),
+  // Optional client attestation for the video manifest endpoint.
+  VIDEO_CDN_ATTESTATION: Joi.string()
+    .valid('none', 'hmac', 'play-integrity', 'webhook')
+    .default('none'),
+  VIDEO_CDN_ATTESTATION_KEY: Joi.string().allow('').default(''),
+  VIDEO_CDN_ATTESTATION_TTL_SECONDS: Joi.number().integer().min(30).max(3600).default(300),
+  VIDEO_CDN_PLAY_INTEGRITY_PACKAGE_NAME: Joi.string().allow('').default(''),
+  VIDEO_CDN_ATTESTATION_WEBHOOK_URL: Joi.string().uri().allow('').default(''),
+  VIDEO_CDN_ATTESTATION_WEBHOOK_TOKEN: Joi.string().allow('').default(''),
   STORAGE_DRIVER: Joi.string().valid('local', 's3', 'r2', 'b2', 'supabase', 'gcs', 'uploadthing').default('local'),
   STORAGE_LOCAL_ROOT: Joi.string().allow('').default(''),
+  STORAGE_UNKNOWN_BUCKET_POLICY: Joi.string().valid('warn', 'fail').default('fail'),
+  STORAGE_REPLICATE_TO: Joi.string().allow('').default(''),
+  STORAGE_SHARED_STATE: Joi.string().valid('memory', 'redis').default('memory'),
+  REDIS_URL: Joi.string().allow('').default(''),
   STORAGE_PRIVATE_ACCESS_TTL_SECONDS: Joi.number().integer().min(60).max(3600).default(300),
   STORAGE_CLEANUP_INTERVAL_MINUTES: Joi.number().integer().min(0).max(10080).default(0),
-  STORAGE_S3_BUCKET: Joi.string().allow('').default(''),
-  STORAGE_S3_REGION: Joi.string().allow('').default(''),
-  STORAGE_S3_ENDPOINT: Joi.string().allow('').default(''),
-  STORAGE_S3_ACCESS_KEY_ID: Joi.string().allow('').default(''),
-  STORAGE_S3_SECRET_ACCESS_KEY: Joi.string().allow('').default(''),
-  STORAGE_S3_FORCE_PATH_STYLE: Joi.boolean().default(false),
-  STORAGE_S3_PUBLIC_BASE_URL: Joi.string().allow('').default(''),
-  STORAGE_S3_PREFIX: Joi.string().allow('').default(''),
-  STORAGE_S3_SET_OBJECT_ACL: Joi.boolean().default(false),
+  ...s3Env('STORAGE_S3'),
+  ...s3Env('STORAGE_R2'),
+  ...s3Env('STORAGE_B2'),
+  ...s3Env('STORAGE_SUPABASE'),
   STORAGE_GCS_BUCKET: Joi.string().allow('').default(''),
   STORAGE_GCS_PROJECT_ID: Joi.string().allow('').default(''),
   STORAGE_GCS_CLIENT_EMAIL: Joi.string().allow('').default(''),
@@ -124,6 +182,8 @@ export const envValidationSchema = Joi.object({
   MONITOR_SHELL_TIMEOUT_MS: Joi.number().min(1000).max(600000).default(120000),
   MONITOR_SHELL_MAX_OUTPUT_KB: Joi.number().min(16).max(4096).default(256),
   MONITOR_SHELL_ALLOWED_COMMANDS: Joi.string().allow('').default(''),
+  MONITOR_SERVICE_CONTROL_ENABLED: Joi.boolean().default(true),
+  MONITOR_SERVICE_ALLOWED_RUNTIMES: Joi.string().allow('').default(''),
   MONITOR_PRIMARY_DATABASE_URL: Joi.string().allow('').default(''),
   MONITOR_LOCAL_DATABASE_URL: Joi.string().allow('').default(MONITOR_LOCAL_DATABASE_URL),
   MONITOR_JWT_SECRET: Joi.string().allow('').default(''),

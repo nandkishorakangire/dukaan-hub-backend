@@ -73,3 +73,61 @@ model MonitorShellSessionOutput {
   @@index([session_id, seq])
   @@map("monitor_shell_session_outputs")
 }
+
+model MonitorManagedService {
+  id                String   @id @default(uuid())
+  name              String
+  slug              String   @unique
+  runtime           String   // pm2 | systemd | docker | windows-service | kubernetes | remote-agent
+  enabled           Boolean  @default(true)
+  host              String?
+  working_directory String?
+  service_name      String?  // pm2 process / systemd unit / windows service / docker container
+  command           String?  // start command (pm2/docker fallback)
+  args_json         String?  // JSON array
+  env_json          String?  // JSON object
+  port              Int?
+  health_url        String?
+  log_command       String?
+  stop_command      String?
+  restart_command   String?
+  start_command     String?
+  kill_command      String?
+  config_json       String?  // runtime-specific extras
+  tags_json         String?  // JSON array
+  created_at        DateTime @default(now())
+  updated_at        DateTime @updatedAt
+
+  @@index([runtime, enabled])
+  @@map("monitor_managed_services")
+}
+
+model MonitorServiceMetricSnapshot {
+  id          String   @id @default(uuid())
+  service_id  String?
+  host        String?
+  cpu_load_1  Float?
+  mem_used_pct Float?
+  status_ok   Boolean?
+  payload_json String?
+  created_at  DateTime @default(now())
+
+  @@index([service_id, created_at])
+  @@map("monitor_service_metric_snapshots")
+}
+
+model MonitorServiceActionApproval {
+  id            String   @id @default(uuid())
+  service_id    String
+  action        String
+  requested_by  String
+  approved_by   String?
+  status        String   @default("pending") // pending|approved|rejected|executed
+  reason        String?
+  payload_json  String?
+  created_at    DateTime @default(now())
+  updated_at    DateTime @updatedAt
+
+  @@index([service_id, status, created_at])
+  @@map("monitor_service_action_approvals")
+}

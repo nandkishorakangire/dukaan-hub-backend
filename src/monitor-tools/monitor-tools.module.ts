@@ -12,11 +12,13 @@ import { ServerShellSessionService } from './server-shell-session.service';
 import { MonitorShellGateway } from './monitor-shell.gateway';
 import { ServerUtilitiesController } from './server-utilities.controller';
 import { ServerUtilitiesService } from './server-utilities.service';
+import { ManagedServicesController } from './managed-services.controller';
+import { ManagedServicesService } from './managed-services.service';
 
 @Module({
   imports: [SettingsModule, AuditModule, StorageModule, UploadsModule],
-  controllers: [ServerSettingsController, ServerUtilitiesController, ServerShellController],
-  providers: [ServerSettingsService, ServerUtilitiesService, ServerShellService, ServerShellSessionService, MonitorShellGateway, DiscoveryService, Reflector],
-  exports: [ServerSettingsService, ServerUtilitiesService, ServerShellService, ServerShellSessionService],
+  controllers: [ServerSettingsController, ServerUtilitiesController, ServerShellController, ManagedServicesController],
+  providers: [ServerSettingsService, ServerUtilitiesService, ServerShellService, ServerShellSessionService, MonitorShellGateway, ManagedServicesService, DiscoveryService, Reflector],
+  exports: [ServerSettingsService, ServerUtilitiesService, ServerShellService, ServerShellSessionService, ManagedServicesService],
 })
 export class MonitorToolsModule {}

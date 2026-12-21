@@ -1,5 +1,7 @@
 import { resolve } from 'node:path';
+import { s3BlocksFromEnv, type S3ConfigMap } from '../storage/storage-providers';
 import { resolveDatabaseUrl, resolveDirectDatabaseUrl } from './database-url';
+import { parseTrustProxy, type TrustProxySetting } from './trust-proxy';
 import {
   MONITOR_LOCAL_DATABASE_URL,
   ADMIN_PERSONAL_LOCAL_DATABASE_URL,
@@ -52,6 +54,8 @@ function bool(value: string | boolean | undefined, fallback = false): boolean {
   return fallback;
 }
 
+/** Reads one S3-compatible provider block, e.g. STORAGE_R2_* (comma lists allowed). */
+
 function stringRecord(value: string | undefined): Record<string, string> {
   if (!value) return {};
   try {
@@ -70,28 +74,62 @@ function stringRecord(value: string | undefined): Record<string, string> {
 export interface AppConfig {
   nodeEnv: string;
   port: number;
+  /** Express trust-proxy setting; controls req.ip behind load balancers. */
+  trustProxy: TrustProxySetting;
   databaseUrl: string;
   directDatabaseUrl: string;
   corsOrigins: string[];
   publicBaseUrl: string;
   uploadDir: string;
   maxUploadMb: number;
+  cdn: {
+    /** Hosts the image CDN may fetch from. `*` allows any public host. */
+    allowedHosts: string[];
+    /** Cache directory; relative paths resolve under the storage root. */
+    cacheDir: string;
+    cacheMaxAgeSeconds: number;
+    maxSourceBytes: number;
+    requestTimeoutMs: number;
+    maxDimension: number;
+    defaultQuality: number;
+    /** Only for local development; never enable in production. */
+    allowPrivateHosts: boolean;
+    /** Alternative origins tried when a remote origin fails (multi-origin failover). */
+    failoverOrigins: string[];
+    /** Coordinate cache fills across instances (requires a shared cache dir). */
+    sharedCache: boolean;
+    video: {
+      allowedHosts: string[];
+      signingKey: string;
+      tokenTtlSeconds: number;
+      maxTokenTtlSeconds: number;
+      /** CDN origin that manifest resource URLs are rewritten to. */
+      origin: string;
+      tokenParam: string;
+      maxManifestBytes: number;
+      requestTimeoutMs: number;
+      /** Optional client attestation; `webhook` is the App Attest delegation hook. */
+      attestation: 'none' | 'hmac' | 'play-integrity' | 'webhook';
+      attestationKey: string;
+      attestationTtlSeconds: number;
+      playIntegrityPackageName: string;
+      attestationWebhookUrl: string;
+      attestationWebhookToken: string;
+    };
+  };
   storage: {
     driver: 'local' | 's3' | 'r2' | 'b2' | 'supabase' | 'gcs' | 'uploadthing';
     localRoot: string;
+    /** What to do when an asset's persisted bucket is no longer configured. */
+    unknownBucketPolicy: 'warn' | 'fail';
+    /** Extra targets (`driver` or `driver:alias`) that receive a best-effort copy. */
+    replicateTo: string[];
+    /** Shared rate-limit/status backend across instances. */
+    sharedState: 'memory' | 'redis';
+    redisUrl: string;
     privateAccessTtlSeconds: number;
     cleanupIntervalMinutes: number;
-    s3: {
-      bucket: string;
-      region: string;
-      endpoint: string;
-      accessKeyId: string;
-      secretAccessKey: string;
-      forcePathStyle: boolean;
-      publicBaseUrl: string;
-      prefix: string;
-      setObjectAcl: boolean;
-    };
+    s3Compatible: S3ConfigMap;
     gcs: {
       bucket: string;
       projectId: string;
@@ -192,6 +230,11 @@ export interface AppConfig {
     maxOutputKb: number;
     allowed: string[];
   };
+  /** Admin-only service control (start/stop/restart/kill/logs/ports/health). */
+  monitorServiceControl: {
+    enabled: boolean;
+    allowedRuntimes: string[];
+  };
   /** Separate monitor auth DB + auth settings. */
   monitorAuth: {
     databaseUrl: string;
@@ -271,35 +314,89 @@ export interface AppConfig {
     termsUrl: string;
     termsContent: string;
     termsUpdatedAt: string;
+    streamingTermsUrl: string;
+    streamingTermsContent: string;
+    streamingTermsUpdatedAt: string;
   };
 }
 
 export default (): AppConfig => ({
   nodeEnv: process.env.NODE_ENV ?? 'development',
   port: Number(process.env.PORT ?? 4000),
+  trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
   databaseUrl: resolveDatabaseUrl(),
   directDatabaseUrl: resolveDirectDatabaseUrl(),
   corsOrigins: resolveCorsOrigins(),
   publicBaseUrl: (process.env.PUBLIC_BASE_URL ?? 'http://localhost:4000').replace(/\/$/, ''),
   uploadDir: process.env.UPLOAD_DIR ?? 'uploads',
   maxUploadMb: Number(process.env.MAX_UPLOAD_MB ?? 5),
+  cdn: {
+    allowedHosts: (
+      process.env.CDN_ALLOWED_HOSTS ??
+      'images.unsplash.com,picsum.photos,placehold.co,dummyimage.com,loremflickr.com,i.pravatar.cc,robohash.org,api.qrserver.com,utfs.io'
+    )
+      .split(',')
+      .map((host) => host.trim().toLowerCase())
+      .filter(Boolean),
+    cacheDir: process.env.CDN_CACHE_DIR ?? '',
+    cacheMaxAgeSeconds: Number(process.env.CDN_CACHE_MAX_AGE_SECONDS ?? 31536000),
+    maxSourceBytes: Number(process.env.CDN_MAX_SOURCE_MB ?? 15) * 1024 * 1024,
+    requestTimeoutMs: Number(process.env.CDN_REQUEST_TIMEOUT_MS ?? 8000),
+    maxDimension: Number(process.env.CDN_MAX_DIMENSION ?? 4096),
+    defaultQuality: Number(process.env.CDN_DEFAULT_QUALITY ?? 72),
+    allowPrivateHosts: bool(process.env.CDN_ALLOW_PRIVATE_HOSTS),
+    failoverOrigins: (process.env.CDN_FAILOVER_ORIGINS ?? '')
+      .split(',')
+      .map((origin) => origin.trim().replace(/\/$/, ''))
+      .filter(Boolean),
+    sharedCache: bool(process.env.CDN_SHARED_CACHE),
+    video: {
+      allowedHosts: (
+        process.env.VIDEO_CDN_ALLOWED_HOSTS ??
+        'skynewsau-live.akamaized.net,dash.akamaized.net,test-streams.mux.dev,devstreaming-cdn.apple.com,storage.googleapis.com,media.w3.org,download.blender.org'
+      )
+        .split(',')
+        .map((host) => host.trim().toLowerCase())
+        .filter(Boolean),
+      signingKey: process.env.VIDEO_CDN_SIGNING_KEY ?? '',
+      tokenTtlSeconds: Number(process.env.VIDEO_CDN_TOKEN_TTL_SECONDS ?? 3600),
+      maxTokenTtlSeconds: Number(process.env.VIDEO_CDN_MAX_TOKEN_TTL_SECONDS ?? 86400),
+      origin: (process.env.VIDEO_CDN_ORIGIN ?? '').replace(/\/$/, ''),
+      tokenParam: process.env.VIDEO_CDN_TOKEN_PARAM ?? '__token__',
+      maxManifestBytes: Number(process.env.VIDEO_CDN_MAX_MANIFEST_KB ?? 2048) * 1024,
+      requestTimeoutMs: Number(process.env.VIDEO_CDN_REQUEST_TIMEOUT_MS ?? 8000),
+      attestation:
+        process.env.VIDEO_CDN_ATTESTATION === 'hmac' ||
+        process.env.VIDEO_CDN_ATTESTATION === 'play-integrity' ||
+        process.env.VIDEO_CDN_ATTESTATION === 'webhook'
+          ? (process.env.VIDEO_CDN_ATTESTATION as 'hmac' | 'play-integrity' | 'webhook')
+          : 'none',
+      attestationKey: process.env.VIDEO_CDN_ATTESTATION_KEY ?? '',
+      attestationTtlSeconds: Number(process.env.VIDEO_CDN_ATTESTATION_TTL_SECONDS ?? 300),
+      playIntegrityPackageName: process.env.VIDEO_CDN_PLAY_INTEGRITY_PACKAGE_NAME ?? '',
+      attestationWebhookUrl: process.env.VIDEO_CDN_ATTESTATION_WEBHOOK_URL ?? '',
+      attestationWebhookToken: process.env.VIDEO_CDN_ATTESTATION_WEBHOOK_TOKEN ?? '',
+    },
+  },
   storage: {
     driver: (['local', 's3', 'r2', 'b2', 'supabase', 'gcs', 'uploadthing'] as const).includes(process.env.STORAGE_DRIVER as any)
       ? (process.env.STORAGE_DRIVER as 'local' | 's3' | 'r2' | 'b2' | 'supabase' | 'gcs' | 'uploadthing')
       : 'local',
     localRoot: process.env.STORAGE_LOCAL_ROOT ?? '',
+    unknownBucketPolicy: process.env.STORAGE_UNKNOWN_BUCKET_POLICY === 'warn' ? 'warn' : 'fail',
+    replicateTo: (process.env.STORAGE_REPLICATE_TO ?? '')
+      .split(',')
+      .map((target) => target.trim())
+      .filter(Boolean),
+    sharedState: process.env.STORAGE_SHARED_STATE === 'redis' ? 'redis' : 'memory',
+    redisUrl: process.env.REDIS_URL ?? '',
     privateAccessTtlSeconds: Number(process.env.STORAGE_PRIVATE_ACCESS_TTL_SECONDS ?? 300),
     cleanupIntervalMinutes: Number(process.env.STORAGE_CLEANUP_INTERVAL_MINUTES ?? 0),
-    s3: {
-      bucket: process.env.STORAGE_S3_BUCKET ?? '',
-      region: process.env.STORAGE_S3_REGION ?? '',
-      endpoint: process.env.STORAGE_S3_ENDPOINT ?? '',
-      accessKeyId: process.env.STORAGE_S3_ACCESS_KEY_ID ?? '',
-      secretAccessKey: process.env.STORAGE_S3_SECRET_ACCESS_KEY ?? '',
-      forcePathStyle: bool(process.env.STORAGE_S3_FORCE_PATH_STYLE),
-      publicBaseUrl: (process.env.STORAGE_S3_PUBLIC_BASE_URL ?? '').replace(/\/$/, ''),
-      prefix: (process.env.STORAGE_S3_PREFIX ?? '').replace(/^\/+|\/+$/g, ''),
-      setObjectAcl: bool(process.env.STORAGE_S3_SET_OBJECT_ACL),
+    s3Compatible: {
+      s3: s3BlocksFromEnv('STORAGE_S3'),
+      r2: s3BlocksFromEnv('STORAGE_R2'),
+      b2: s3BlocksFromEnv('STORAGE_B2'),
+      supabase: s3BlocksFromEnv('STORAGE_SUPABASE'),
     },
     gcs: {
       bucket: process.env.STORAGE_GCS_BUCKET ?? '',
@@ -393,6 +490,10 @@ export default (): AppConfig => ({
     maxOutputKb: Number(process.env.MONITOR_SHELL_MAX_OUTPUT_KB ?? 256),
     allowed: csv(process.env.MONITOR_SHELL_ALLOWED_COMMANDS),
   },
+  monitorServiceControl: {
+    enabled: process.env.MONITOR_SERVICE_CONTROL_ENABLED === undefined ? true : bool(process.env.MONITOR_SERVICE_CONTROL_ENABLED),
+    allowedRuntimes: csv(process.env.MONITOR_SERVICE_ALLOWED_RUNTIMES),
+  },
   monitorAuth: {
     databaseUrl:
       process.env.MONITOR_PRIMARY_DATABASE_URL ??
@@ -482,6 +583,9 @@ export default (): AppConfig => ({
     termsUrl: process.env.LEGAL_TERMS_URL ?? '',
     termsContent: process.env.LEGAL_TERMS_CONTENT ?? '',
     termsUpdatedAt: process.env.LEGAL_TERMS_UPDATED_AT ?? '',
+    streamingTermsUrl: process.env.LEGAL_STREAMING_TERMS_URL ?? '',
+    streamingTermsContent: process.env.LEGAL_STREAMING_TERMS_CONTENT ?? '',
+    streamingTermsUpdatedAt: process.env.LEGAL_STREAMING_TERMS_UPDATED_AT ?? '',
   },
 });
 
