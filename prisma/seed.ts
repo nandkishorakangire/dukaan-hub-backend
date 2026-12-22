@@ -201,17 +201,10 @@ const CATEGORIES: {
     sort_order: 2,
     children: [
       { name: 'Ethnic Wear', slug: 'ethnic-wear', icon: 'dress', emoji: '👗', sort_order: 1 },
-      { name: 'Bags', slug: 'bags', icon: 'bag', emoji: '🏷️', sort_order: 2 },
+      { name: 'Bags', slug: 'bags', icon: 'bag', emoji: '👜', sort_order: 2 },
       { name: 'Western Wear', slug: 'western-wear', icon: 'tshirt', emoji: '👚', sort_order: 3 },
       { name: 'Footwear', slug: 'footwear', icon: 'shoe', emoji: '👟', sort_order: 4 },
-      {
-        name: 'Bags & Accessories',
-        slug: 'bags-accessories',
-        icon: 'bag',
-        emoji: '👜',
-        sort_order: 5,
-      },
-      { name: 'Jewellery', slug: 'jewellery', icon: 'gem', emoji: '💍', sort_order: 6 },
+      { name: 'Jewellery', slug: 'jewellery', icon: 'gem', emoji: '💍', sort_order: 5 },
     ],
   },
   {
@@ -222,7 +215,7 @@ const CATEGORIES: {
     sort_order: 3,
     children: [
       { name: 'Audio', slug: 'audio', icon: 'headphones', emoji: '🎧', sort_order: 1 },
-      { name: 'Accessories', slug: 'accessories', icon: 'cable', emoji: '🔌', sort_order: 2 },
+      { name: 'Phone Accessories', slug: 'phone-accessories', icon: 'cable', emoji: '🔌', sort_order: 2 },
       { name: 'Mobiles', slug: 'mobiles', icon: 'phone', emoji: '📱', sort_order: 3 },
       { name: 'Computers', slug: 'computers', icon: 'laptop', emoji: '💻', sort_order: 4 },
       {
@@ -325,6 +318,19 @@ const CATEGORIES: {
         emoji: '🤝',
         sort_order: 4,
       },
+    ],
+  },
+  {
+    name: 'Accessories',
+    slug: 'accessories',
+    icon: 'sparkles',
+    emoji: '✨',
+    sort_order: 10,
+    children: [
+      { name: 'Wallets', slug: 'wallets', icon: 'wallet', emoji: '👛', sort_order: 1 },
+      { name: 'Belts', slug: 'belts', icon: 'circle', emoji: '🪢', sort_order: 2 },
+      { name: 'Sunglasses', slug: 'sunglasses', icon: 'glasses', emoji: '🕶️', sort_order: 3 },
+      { name: 'Watches', slug: 'watches', icon: 'watch', emoji: '⌚', sort_order: 4 },
     ],
   },
 ];
@@ -567,7 +573,7 @@ const MARKETPLACES: MarketplaceSeed[] = [
         image_width: 400,
         image_height: 707,
         image_bg_color: '#6B7280',
-        category: 'accessories',
+        category: 'phone-accessories',
       },
       {
         name: 'Wireless Headphones',
@@ -1040,6 +1046,9 @@ async function seed(): Promise<void> {
         icon: parent.icon,
         emoji: parent.emoji,
         sort_order: parent.sort_order,
+        // A slug can move from a child to a root category (e.g. Accessories);
+        // clear the old parent so the re-seed actually detaches it.
+        parent_id: null,
       },
       create: {
         name: parent.name,
@@ -1073,6 +1082,13 @@ async function seed(): Promise<void> {
       categoryIds.set(child.slug, childRecord.id);
     }
   }
+
+  // Seeding upserts by slug, so categories that were renamed/split leave their
+  // old rows behind (e.g. Fashion > Bags & Accessories after Accessories became
+  // its own root). Remove known legacy rows so re-seeding converges to the tree
+  // above; Product.category_id is onDelete: SetNull.
+  const LEGACY_CATEGORY_SLUGS = ['bags-accessories'];
+  await prisma.category.deleteMany({ where: { slug: { in: LEGACY_CATEGORY_SLUGS } } });
 
   const marketplaces = new Map<string, { id: string; ownerId: string }>();
   const products = new Map<string, string>();
@@ -1707,6 +1723,24 @@ async function seed(): Promise<void> {
           update: { enabled: s.enabled, sort_order: s.sort_order, title: s.title },
           create: { category: name, slot: s.slot, enabled: s.enabled, sort_order: s.sort_order, title: s.title },
         });
+      }
+      // Drop `sub:<id>` slots whose subcategory no longer exists (renamed,
+      // split or deleted categories), otherwise old chips linger in the UI.
+      const validSubSlots = new Set(
+        (parentDef?.children ?? [])
+          .map((child) => categoryIds.get(child.slug))
+          .filter((id): id is string => !!id)
+          .map((id) => `sub:${id}`),
+      );
+      const staleSubSlots = await sectionSlotModel.findMany({
+        where: { category: name, slot: { startsWith: 'sub:' } },
+        select: { id: true, slot: true },
+      });
+      const staleIds = staleSubSlots
+        .filter((row: { id: string; slot: string }) => !validSubSlots.has(row.slot))
+        .map((row: { id: string; slot: string }) => row.id);
+      if (staleIds.length) {
+        await sectionSlotModel.deleteMany({ where: { id: { in: staleIds } } });
       }
     }
   } else {

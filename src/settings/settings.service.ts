@@ -10,6 +10,7 @@ const ALLOWED_KEYS = new Set([
   'terms_url',
   'privacy_url',
   'announcement_text',
+  'important_messages',
   'maintenance_mode',
   'festival_config',
   // Refund/dispute/reconciliation policy config
@@ -57,7 +58,9 @@ export class SettingsService {
             ? 'emoji'
             : key === 'festival_config'
               ? JSON.stringify(defaultFestivalConfig)
-              : '';
+              : key === 'important_messages'
+                ? '[]'
+                : '';
       }
     }
     return map;
@@ -85,6 +88,7 @@ export class SettingsService {
       'terms_url',
       'privacy_url',
       'announcement_text',
+      'important_messages',
       'maintenance_mode',
       'festival_config',
     ]);
@@ -106,6 +110,40 @@ export class SettingsService {
       if (!ALLOWED_KEYS.has(key)) throw new BadRequestException(`Unknown setting: ${key}`);
       if (key === 'category_icon_mode' && !['emoji', 'icons'].includes(value)) {
         throw new BadRequestException('Invalid category_icon_mode');
+      }
+      if (key === 'important_messages' && value) {
+        let parsed: any;
+        try {
+          parsed = JSON.parse(value);
+        } catch {
+          throw new BadRequestException('important_messages must be valid JSON');
+        }
+        if (!Array.isArray(parsed)) {
+          throw new BadRequestException('important_messages must be an array');
+        }
+        const ids = new Set<string>();
+        for (const m of parsed) {
+          const ok =
+            m &&
+            typeof m.id === 'string' &&
+            m.id.trim().length > 0 &&
+            !ids.has(m.id.trim()) &&
+            typeof m.label === 'string' &&
+            m.label.trim().length > 0 &&
+            (m.level === undefined || ['info', 'sale', 'update', 'warning'].includes(m.level)) &&
+            (m.priority === undefined || typeof m.priority === 'number') &&
+            (m.leadDays === undefined || (typeof m.leadDays === 'number' && m.leadDays >= 0)) &&
+            (m.startsAt === undefined ||
+              m.startsAt === null ||
+              !Number.isNaN(Date.parse(m.startsAt))) &&
+            (m.endsAt === undefined || m.endsAt === null || !Number.isNaN(Date.parse(m.endsAt)));
+          if (!ok) {
+            throw new BadRequestException(
+              'Each important message needs a unique id and label, with optional level (info|sale|update|warning), priority, leadDays, startsAt and endsAt',
+            );
+          }
+          ids.add(m.id.trim());
+        }
       }
       if (key === 'festival_config' && value) {
         let parsed: any;
