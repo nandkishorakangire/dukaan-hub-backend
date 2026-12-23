@@ -133,13 +133,14 @@ export class SettingsService {
             (m.level === undefined || ['info', 'sale', 'update', 'warning'].includes(m.level)) &&
             (m.priority === undefined || typeof m.priority === 'number') &&
             (m.leadDays === undefined || (typeof m.leadDays === 'number' && m.leadDays >= 0)) &&
+            (m.platform === undefined || ['all', 'mobile', 'desktop'].includes(m.platform)) &&
             (m.startsAt === undefined ||
               m.startsAt === null ||
               !Number.isNaN(Date.parse(m.startsAt))) &&
             (m.endsAt === undefined || m.endsAt === null || !Number.isNaN(Date.parse(m.endsAt)));
           if (!ok) {
             throw new BadRequestException(
-              'Each important message needs a unique id and label, with optional level (info|sale|update|warning), priority, leadDays, startsAt and endsAt',
+              'Each important message needs a unique id and label, with optional level (info|sale|update|warning), priority, leadDays, platform (all|mobile|desktop), startsAt and endsAt',
             );
           }
           ids.add(m.id.trim());
