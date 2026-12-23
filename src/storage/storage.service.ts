@@ -1,21 +1,28 @@
 import {
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { DbService } from '../db/db.service';
 import { mkdirSync, writeFileSync, unlinkSync } from 'node:fs';
 import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { encodeFileToken, decodeFileToken } from './file-token';
 import { isRetryableStorageError, storageErrorCode } from './storage-errors';
+import { applyRuntimeOverrides } from './runtime-config';
+import { selectBucketOrder, selectEligibleBuckets, type BucketStrategy, type QuotaPolicy } from './bucket-selector';
 import {
   createRedisSharedState,
+  MemoryCounterStore,
   MemoryLimiter,
   MemoryStatusStore,
+  type CounterStore,
   type SharedStorageState,
   type StorageLimiter,
   type StorageStatusEntry,
@@ -90,7 +97,8 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
   private readonly localRoot: string;
   private readonly publicBaseUrl: string;
   private readonly privateAccessTtlSeconds: number;
-  private readonly s3Compatible: S3ConfigMap;
+  private readonly baseS3Compatible: S3ConfigMap;
+  private s3Compatible: S3ConfigMap;
   private readonly unknownBucketPolicy: 'warn' | 'fail';
   private readonly replicateTo: string[];
   private readonly gcs: {
@@ -113,20 +121,34 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
   };
   private limiter: StorageLimiter = new MemoryLimiter();
   private statusStore: StorageStatusStore = new MemoryStatusStore();
+  private counters: CounterStore = new MemoryCounterStore();
   private sharedState?: SharedStorageState;
+  private bucketStrategy: BucketStrategy;
+  private quotaPolicy: QuotaPolicy;
+  private routes: Record<string, string[]>;
+  private readonly baseBucketStrategy: BucketStrategy;
+  private readonly baseQuotaPolicy: QuotaPolicy;
+  private readonly baseRoutes: Record<string, string[]>;
+  private readonly statusCacheMs: number;
+  private statusCache: { at: number; report: any } | null = null;
+  private readonly usageCache = new Map<string, { at: number; byIndex: number[] }>();
   private readonly localActive = new Map<string, number>();
   private readonly sharedStateMode: 'memory' | 'redis';
   private readonly sharedStateFailOpen: boolean;
   private readonly redisUrl: string;
 
-  constructor(private readonly config: ConfigService) {
+  constructor(
+    private readonly config: ConfigService,
+    @Optional() private readonly db?: DbService,
+  ) {
     const driver = this.config.get<string>('storage.driver');
     this.preferredDriver = (['local', 's3', 'r2', 'b2', 'supabase', 'gcs', 'uploadthing'] as const).includes(driver as any)
       ? (driver as StorageDriver) : 'local';
     const configuredRoot = (this.config.get<string>('storage.localRoot') || '').trim();
     this.publicBaseUrl = (this.config.get<string>('publicBaseUrl') ?? '').replace(/\/$/, '');
     this.privateAccessTtlSeconds = Math.max(60, Number(this.config.get<number>('storage.privateAccessTtlSeconds') ?? 300));
-    this.s3Compatible = this.config.get<S3ConfigMap>('storage.s3Compatible') ?? emptyS3ConfigMap();
+    this.baseS3Compatible = this.config.get<S3ConfigMap>('storage.s3Compatible') ?? emptyS3ConfigMap();
+    this.s3Compatible = this.baseS3Compatible;
     this.unknownBucketPolicy =
       this.config.get<string>('storage.unknownBucketPolicy') === 'warn' ? 'warn' : 'fail';
     this.replicateTo = this.config.get<string[]>('storage.replicateTo') ?? [];
@@ -148,6 +170,16 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
       this.config.get<string>('storage.sharedState') === 'redis' ? 'redis' : 'memory';
     this.sharedStateFailOpen = this.config.get<boolean>('storage.sharedStateFailOpen') === true;
     this.redisUrl = this.config.get<string>('storage.redisUrl') ?? '';
+    const strategy = this.config.get<string>('storage.bucketStrategy');
+    this.baseBucketStrategy =
+      strategy === 'round-robin' || strategy === 'weighted' ? strategy : 'ordered';
+    this.bucketStrategy = this.baseBucketStrategy;
+    this.baseQuotaPolicy =
+      this.config.get<string>('storage.quotaPolicy') === 'overflow' ? 'overflow' : 'fail';
+    this.quotaPolicy = this.baseQuotaPolicy;
+    this.baseRoutes = this.config.get<Record<string, string[]>>('storage.routes') ?? {};
+    this.routes = this.baseRoutes;
+    this.statusCacheMs = Number(this.config.get<number>('storage.statusCacheMs') ?? 5000);
     this.initStatus();
   }
 
@@ -157,6 +189,14 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
   /** Configured bucket names for an S3-compatible driver. */
   getBuckets(driver: StorageDriver): string[] {
     return isS3Driver(driver) ? this.s3Configs(driver).map((config) => config.bucket) : [];
+  }
+
+  /** Non-secret bucket metadata for status/usage views. */
+  getBucketConfigs(
+    driver: StorageDriver,
+  ): Array<{ bucket: string; alias: string; weight: number }> {
+    if (!isS3Driver(driver)) return [];
+    return this.s3Configs(driver).map(({ bucket, alias, weight }) => ({ bucket, alias, weight }));
   }
 
   /** Best-effort bucket name for a stored public URL. */
@@ -190,6 +230,7 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
       this.sharedState = await createRedisSharedState(this.redisUrl);
       this.limiter = this.sharedState.limiter;
       this.statusStore = this.sharedState.status;
+      this.counters = this.sharedState.counters;
     } catch (error: any) {
       if (!this.sharedStateFailOpen) throw error;
       this.logger.error(
@@ -200,6 +241,65 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     await this.sharedState?.close();
+  }
+
+  /**
+   * Applies runtime storage overrides on top of the startup config and drops
+   * cached S3 clients. Existing counters are kept, only `configured` is refreshed.
+   */
+  reloadRuntimeConfig(overrides: Record<string, string>): void {
+    this.s3Compatible = applyRuntimeOverrides(this.baseS3Compatible, overrides);
+    this.s3Clients.clear();
+
+    const list = (value: string) =>
+      value
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+    const strategy = overrides.STORAGE_BUCKET_STRATEGY;
+    this.bucketStrategy =
+      strategy === 'ordered' || strategy === 'round-robin' || strategy === 'weighted'
+        ? strategy
+        : this.baseBucketStrategy;
+    const policy = overrides.STORAGE_QUOTA_POLICY;
+    this.quotaPolicy =
+      policy === 'fail' || policy === 'overflow' ? policy : this.baseQuotaPolicy;
+    this.routes = {
+      image:
+        overrides.STORAGE_ROUTE_IMAGE !== undefined
+          ? list(overrides.STORAGE_ROUTE_IMAGE)
+          : (this.baseRoutes.image ?? []),
+      video:
+        overrides.STORAGE_ROUTE_VIDEO !== undefined
+          ? list(overrides.STORAGE_ROUTE_VIDEO)
+          : (this.baseRoutes.video ?? []),
+      document:
+        overrides.STORAGE_ROUTE_DOCUMENT !== undefined
+          ? list(overrides.STORAGE_ROUTE_DOCUMENT)
+          : (this.baseRoutes.document ?? []),
+    };
+    this.usageCache.clear();
+    this.statusCache = null;
+
+    for (const driver of ALL_STORAGE_DRIVERS) {
+      const configured = this.isConfigured(driver);
+      const current = this.status.get(driver);
+      if (current) {
+        current.configured = configured;
+        if (!configured) current.available = false;
+      } else {
+        this.status.set(driver, {
+          driver,
+          configured,
+          available: configured,
+          failures: 0,
+          successes: 0,
+        });
+      }
+    }
+    this.logger.log(
+      `Storage runtime config reloaded (${Object.keys(overrides).length} override(s))`,
+    );
   }
 
   private initStatus() {
@@ -219,6 +319,15 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
     return false;
   }
 
+  /** Drivers to try for a media kind, honouring STORAGE_ROUTE_* when set. */
+  private providersForKind(kind: string): StorageDriver[] {
+    const configured = this.getConfiguredProviders();
+    const routed = (this.routes[kind] ?? [])
+      .map((value) => value.split(':')[0] as StorageDriver)
+      .filter((driver) => configured.includes(driver));
+    return routed.length > 0 ? [...new Set(routed)] : configured;
+  }
+
   getConfiguredProviders(): StorageDriver[] {
     const all: StorageDriver[] = ALL_STORAGE_DRIVERS;
     const configured = all.filter((d) => this.isConfigured(d));
@@ -236,7 +345,10 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
     return [...new Set(ordered)].filter((d) => this.isConfigured(d));
   }
 
-  async getStatusReport() {
+  async getStatusReport(force = false) {
+    if (!force && this.statusCache && Date.now() - this.statusCache.at < this.statusCacheMs) {
+      return this.statusCache.report;
+    }
     const shared: Record<string, StorageStatusEntry> = await this.statusStore
       .snapshot()
       .catch(() => ({}));
@@ -251,6 +363,9 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
               index,
               bucket: config.bucket,
               alias: config.alias,
+              weight: config.weight,
+              quotaBytes: config.quotaBytes,
+              monthlyRequests: config.monthlyRequests,
               successes: entry?.successes ?? 0,
               failures: entry?.failures ?? 0,
               available: entry?.available ?? true,
@@ -261,13 +376,18 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
           })
         : undefined,
     }));
-    return {
+    const report = {
       preferredDriver: this.preferredDriver,
       localRoot: this.localRoot,
       configuredProviders: this.getConfiguredProviders(),
+      strategy: this.bucketStrategy,
+      quotaPolicy: this.quotaPolicy,
+      routes: this.routes,
       providers,
       recentFailures: this.failures.slice(-20),
     };
+    this.statusCache = { at: Date.now(), report };
+    return report;
   }
 
   private async acquireConcurrency(key: string, limit: number): Promise<void> {
@@ -294,6 +414,7 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
   private async withRateLimit<T>(driver: StorageDriver, fn: () => Promise<T>, index = 0): Promise<T> {
     const key = `${driver}:${index}`;
     const limits = this.providerLimits[driver];
+    await this.trackRequest(driver, index);
     await this.limiter.acquire(key, limits.rps);
     await this.acquireConcurrency(key, limits.concurrency);
     try {
@@ -383,7 +504,7 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
     meta?: { creatorId?: string; visibility?: MediaVisibility },
   ): Promise<StoredFile> {
     const ext = this.extFromMime(file.mimetype);
-    const providers = this.getConfiguredProviders();
+    const providers = this.providersForKind(kind);
     const visibility: MediaVisibility = meta?.visibility ?? (kind === 'document' ? 'private' : 'public');
     const errors: string[] = [];
     for (const driver of providers) {
@@ -613,6 +734,83 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
     return index;
   }
 
+  /** Current managed bytes per bucket index (30s cache), used for quota filtering. */
+  private async usageForDriver(driver: StorageDriver): Promise<number[]> {
+    const configs = isS3Driver(driver) ? this.s3Configs(driver) : [];
+    if (!this.db || configs.length === 0) return configs.map(() => 0);
+
+    const cached = this.usageCache.get(driver);
+    if (cached && Date.now() - cached.at < 30_000) return cached.byIndex;
+
+    const rows = (await this.db
+      .groupBy('mediaAsset', {
+        by: ['storage_bucket'],
+        where: { storage_driver: driver, status: { not: 'deleted' } },
+        _sum: { size: true },
+      })
+      .catch(() => [])) as any[];
+    const byBucket = new Map(
+      rows.map((row) => [row.storage_bucket ?? '', Number(row._sum?.size ?? 0)]),
+    );
+    const byIndex = configs.map((config) => byBucket.get(config.bucket) ?? 0);
+    this.usageCache.set(driver, { at: Date.now(), byIndex });
+    return byIndex;
+  }
+
+  private requestKey(driver: StorageDriver, index: number): string {
+    return `storage:requests:${new Date().toISOString().slice(0, 7)}:${driver}:${index}`;
+  }
+
+  /**
+   * Counts one provider operation and enforces the bucket's monthly budget.
+   * With quota policy `overflow` it is counted but not blocked.
+   */
+  private async trackRequest(driver: StorageDriver, index = 0): Promise<void> {
+    const key = this.requestKey(driver, index);
+    const limit = isS3Driver(driver) ? this.s3Config(driver, index).monthlyRequests : 0;
+    if (limit > 0 && this.quotaPolicy !== 'overflow') {
+      const used = await this.counters.get(key).catch(() => 0);
+      if (used >= limit) {
+        throw new HttpException(
+          `Monthly request limit reached for ${driver} bucket ${index}`,
+          429,
+        );
+      }
+    }
+    await this.counters.increment(key).catch(() => undefined);
+  }
+
+  /** App-level operations this month, per driver and per bucket. */
+  async getRequestCounters(): Promise<{
+    month: string;
+    byDriver: Record<string, number>;
+    byBucket: Record<string, number>;
+  }> {
+    const month = new Date().toISOString().slice(0, 7);
+    const prefix = `storage:requests:${month}:`;
+    const snapshot = await this.counters.snapshot().catch(() => ({} as Record<string, number>));
+    const byDriver: Record<string, number> = {};
+    const byBucket: Record<string, number> = {};
+    for (const [key, value] of Object.entries(snapshot)) {
+      if (!key.startsWith(prefix)) continue;
+      const target = key.slice(prefix.length);
+      const driver = target.split(':')[0];
+      byDriver[driver] = (byDriver[driver] ?? 0) + value;
+      byBucket[target] = value;
+    }
+    return { month, byDriver, byBucket };
+  }
+
+  /** Shared counter when Redis is configured, otherwise per-process. */
+  private async nextWriteCounter(driver: S3Driver): Promise<number> {
+    try {
+      return await this.counters.next(`storage:write:${driver}`);
+    } catch (error: any) {
+      this.logger.warn(`Bucket selection counter failed: ${error?.message || error}`);
+      return Date.now();
+    }
+  }
+
   private async getS3Client(driver: S3Driver, index = 0) {
     const instanceKey = `${driver}:${index}`;
     const existing = this.s3Clients.get(instanceKey);
@@ -657,8 +855,26 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    const indices =
-      onlyIndex !== undefined ? [onlyIndex] : configs.map((_config, index) => index);
+    const order =
+      onlyIndex !== undefined
+        ? [onlyIndex]
+        : selectBucketOrder(
+            configs.length,
+            this.bucketStrategy,
+            await this.nextWriteCounter(driver),
+            configs.map((config) => config.weight),
+          );
+    const used = await this.usageForDriver(driver);
+    const indices = selectEligibleBuckets(
+      order,
+      configs.map((config) => config.quotaBytes),
+      used,
+      file.size,
+      this.quotaPolicy,
+    );
+    if (indices.length === 0) {
+      throw new HttpException('All configured storage buckets are at their quota', 507);
+    }
     let lastError: unknown;
     for (const index of indices) {
       const s3 = configs[index];
@@ -688,6 +904,10 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
               : `${this.publicBaseUrl}${path}`
             : null;
         await this.recordInstanceSuccess(driver, index);
+        const cachedUsage = this.usageCache.get(driver);
+        if (cachedUsage) {
+          cachedUsage.byIndex[index] = (cachedUsage.byIndex[index] ?? 0) + file.size;
+        }
         return {
           filename,
           original_name: file.originalname,
@@ -790,11 +1010,12 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
   }
 
   async readObject(driver: StorageDriver, key: string, bucket?: string | null): Promise<Buffer> {
+    const index = isS3Driver(driver) ? this.s3Index(driver, bucket) : 0;
+    await this.trackRequest(driver, index);
     if (driver === 'local') {
       return readFile(resolve(this.localRoot, key));
     }
     if (isS3Driver(driver)) {
-      const index = this.s3Index(driver, bucket);
       const s3 = this.s3Config(driver, index);
       const client = await this.getS3Client(driver, index);
       const dynamicImport = new Function('specifier', 'return import(specifier)') as (s: string) => Promise<any>;
@@ -819,10 +1040,12 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
   }
 
   async getAccessUrl(driver: StorageDriver, key: string, visibility: MediaVisibility, bucket?: string | null): Promise<string | null> {
+    const index = isS3Driver(driver) ? this.s3Index(driver, bucket) : 0;
+    await this.trackRequest(driver, index);
     if (visibility === 'public') {
       if (driver === 'local') return `${this.publicBaseUrl}/${key}`;
       if (isS3Driver(driver)) {
-        const s3 = this.s3Config(driver, this.s3Index(driver, bucket));
+        const s3 = this.s3Config(driver, index);
         if (s3.publicBaseUrl) return `${s3.publicBaseUrl}/${key}`;
         return `${this.publicBaseUrl}/${key}`;
       }
@@ -835,7 +1058,6 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
 
     if (isS3Driver(driver)) {
       try {
-        const index = this.s3Index(driver, bucket);
         const s3 = this.s3Config(driver, index);
         const client = await this.getS3Client(driver, index);
         const dynamicImport = new Function('specifier', 'return import(specifier)') as (s: string) => Promise<any>;
@@ -866,12 +1088,13 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
   }
 
   async deleteObject(driver: StorageDriver, key: string, bucket?: string | null): Promise<void> {
+    const index = isS3Driver(driver) ? this.s3Index(driver, bucket) : 0;
+    await this.trackRequest(driver, index);
     if (driver === 'local') {
       await unlink(resolve(this.localRoot, key)).catch(() => undefined);
       return;
     }
     if (isS3Driver(driver)) {
-      const index = this.s3Index(driver, bucket);
       const s3 = this.s3Config(driver, index);
       const client = await this.getS3Client(driver, index);
       const dynamicImport = new Function('specifier', 'return import(specifier)') as (s: string) => Promise<any>;
@@ -891,6 +1114,8 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
   }
 
   async objectExists(driver: StorageDriver, key: string, bucket?: string | null): Promise<boolean> {
+    const index = isS3Driver(driver) ? this.s3Index(driver, bucket) : 0;
+    await this.trackRequest(driver, index);
     if (driver === 'local') {
       try {
         await stat(resolve(this.localRoot, key));
@@ -901,7 +1126,6 @@ export class StorageService implements OnModuleInit, OnModuleDestroy {
     }
     if (isS3Driver(driver)) {
       try {
-        const index = this.s3Index(driver, bucket);
         const s3 = this.s3Config(driver, index);
         const client = await this.getS3Client(driver, index);
         const dynamicImport = new Function('specifier', 'return import(specifier)') as (s: string) => Promise<any>;

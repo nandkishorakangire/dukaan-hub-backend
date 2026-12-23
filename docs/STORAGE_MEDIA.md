@@ -19,6 +19,11 @@ Storage follows the same adapter idea as the database module: one driver registr
 - **Stable public asset URL:** set `PUBLIC_ASSETS_CDN_BASE_URL` to one CDN hostname in front of every bucket. Without it, `publicAssetUrl()` falls back to the first configured bucket's public base, which is only correct if that bucket is always available.
 - **Unknown bucket policy:** `STORAGE_UNKNOWN_BUCKET_POLICY=fail` (default) throws when an asset points at a bucket that is no longer configured; `warn` keeps the old fallback-to-bucket-0 behavior. Rows with an empty bucket (legacy) still use bucket 0 without a warning.
 - **Optional replication:** `STORAGE_REPLICATE_TO=s3,r2:archive` writes a best-effort copy after the primary succeeds. Targets are a driver name or `driver:alias`; replica failures are reported on `StoredFile.replicas` and in metadata but never fail the upload.
+- **Bucket selection:** `STORAGE_BUCKET_STRATEGY=ordered|round-robin|weighted` chooses the first bucket for each write (`ordered` by default). Per-bucket `STORAGE_<DRIVER>_WEIGHT` (comma list) sets weighted shares. Round-robin/weighted use the shared Redis counter when `STORAGE_SHARED_STATE=redis`, otherwise a per-process counter. Remaining buckets stay as failover candidates.
+- **Usage accounting:** `GET /api/v1/cdn/admin/storage-usage` (admin JWT) aggregates non-deleted `media_assets` by driver + bucket (`objects`, `bytes`, `remainingBytes`, `percentUsed`), lists configured buckets with alias/weight/quota, includes buckets that still hold data after being removed from config, and reports `monthlyRequests` (`{ month, byDriver, byBucket }`; app-level operations, shared across instances when Redis is enabled). It counts objects written by this app, not the whole provider account.
+- **Per-bucket quotas:** `STORAGE_<DRIVER>_QUOTA_MB` accepts one value or an index-aligned comma list (`0` = unlimited). `STORAGE_<DRIVER>_MONTHLY_REQUESTS` sets a monthly operation budget per bucket; requests are counted per bucket/month (shared with Redis) and blocked with `429` when exhausted. Bucket selection skips full buckets; when all are full, `STORAGE_QUOTA_POLICY=fail` returns `507`, while `overflow` accepts provider overage.
+- **Status cache:** the detailed provider/bucket snapshot is cached for `STORAGE_STATUS_CACHE_MS` (default 5s) instead of re-reading the shared store on every call.
+- **Purpose routing:** `STORAGE_ROUTE_IMAGE`, `STORAGE_ROUTE_VIDEO` and `STORAGE_ROUTE_DOCUMENT` list preferred drivers (or `driver:alias`) per media kind. Empty falls back to the global provider order. This is how you send images/video to R2 and documents to B2 instead of picking randomly.
 - **Per-provider rate limits:** `StorageService.providerLimits` defines requests/second, concurrency, retries and backoff per driver (`local` 50 rps, `s3` 100, `r2` 25, `b2` 50, `supabase` 10, `gcs` 50, `uploadthing` 8). Limits are applied per bucket instance and are in-process only.
 - **Runtime configuration:** env is read at startup. Changing `STORAGE_*` requires a restart; the monitor's editable settings allowlist does not include storage keys. There is no hot adapter swap.
 - **Shared state:** with `STORAGE_SHARED_STATE=redis` and `REDIS_URL`, rate-limit tokens and per-bucket health are shared across instances. Without it they are per process.
@@ -39,6 +44,21 @@ With `STORAGE_SHARED_STATE_FAIL_OPEN=true`, an unreachable Redis logs an error a
 
 `getStatusReport()` exposes each provider's `configured/available/successes/failures` and limits through the monitor.
 
+## Runtime storage updates (monitor dashboard)
+
+System admins can update a narrow set of storage endpoint/credential fields without restarting:
+
+- API: `GET/PATCH /api/v1/monitor/settings/storage-runtime` (monitor auth + `system_admin`).
+- UI: Settings → **Runtime storage configuration**.
+- Allowed keys: `STORAGE_{S3,R2,B2,SUPABASE}_{BUCKET,ENDPOINT,REGION,ACCESS_KEY_ID,SECRET_ACCESS_KEY,PUBLIC_BASE_URL,PREFIX,WEIGHT,QUOTA_MB,MONTHLY_REQUESTS}` plus `STORAGE_BUCKET_STRATEGY`, `STORAGE_QUOTA_POLICY` and `STORAGE_ROUTE_{IMAGE,VIDEO,DOCUMENT}`.
+- Deliberately **not** runtime-editable: driver selection, `CDN_ALLOW_PRIVATE_HOSTS`, ACL/path-style flags, failover/replication/shared-state switches.
+- Secret values are encrypted with `STORAGE_RUNTIME_SECRET` (AES-256-GCM) before being stored, are never returned by the API, and the UI never pre-fills them. An empty input keeps the current value; **Clear override** falls back to the env config.
+- Overrides live in `app_settings` (`runtime_storage_config`, `runtime_storage_version`), are audited, apply immediately on the updating instance, and other instances poll the version every 5 seconds.
+- Saving credentials requires `STORAGE_RUNTIME_SECRET`; without it only non-secret fields can be updated.
+- **Version history and rollback:** every replaced config is archived. `GET …/storage-runtime/history` lists versions and `POST …/storage-runtime/rollback` restores one as a new version (the current config stays in history). The dashboard shows the same list.
+- **Archive backend:** `STORAGE_SECRET_VAULT=database` (default, free) keeps encrypted snapshots in `app_settings`; `supabase` stores each snapshot in Supabase Vault (included in the free plan) and keeps only metadata plus a vault reference in `app_settings`. Snapshots remain AES-GCM encrypted either way.
+- **Retention:** `STORAGE_RUNTIME_HISTORY_LIMIT` caps archived versions (default 20, `0` keeps all).
+
 ## Provider tags in filenames and URLs
 
 Local upload filenames are `<encrypted-token>.<ext>`. The token payload carries `p` (provider tag):
@@ -52,6 +72,9 @@ Local upload filenames are `<encrypted-token>.<ext>`. The token payload carries 
 | `supabase` | Supabase Storage |
 | `gcs` | Google Cloud Storage |
 | `ut` | UploadThing |
+| `cl` | Cloudinary (reserved, no adapter yet) |
+| `ik` | ImageKit (reserved, no adapter yet) |
+| `aw` | Appwrite (reserved, no adapter yet) |
 
 There is no `aws_` tag: `s3` is the AWS/generic tag. Tags are metadata **inside the encrypted token**, not part of the URL path. Delivery URLs are `<publicBaseUrl>/public/media/<kind>/<token>.<ext>` or the provider's configured public base. A tag is not an authorization grant.
 

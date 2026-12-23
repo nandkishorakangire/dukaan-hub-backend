@@ -23,6 +23,12 @@ export interface S3StorageConfig {
   publicBaseUrl: string;
   prefix: string;
   setObjectAcl: boolean;
+  /** Relative share for weighted bucket selection (default 1). */
+  weight: number;
+  /** Free-tier/plan cap in bytes; 0 means unlimited. */
+  quotaBytes: number;
+  /** Monthly request budget; 0 means unlimited. */
+  monthlyRequests: number;
   /** Fail over to the next bucket even on 4xx errors (e.g. separate credentials). */
   failoverOnAnyError: boolean;
 }
@@ -42,6 +48,9 @@ export const EMPTY_S3_CONFIG: S3StorageConfig = {
   publicBaseUrl: '',
   prefix: '',
   setObjectAcl: false,
+  weight: 1,
+  quotaBytes: 0,
+  monthlyRequests: 0,
   failoverOnAnyError: false,
 };
 
@@ -102,6 +111,9 @@ function parseBucketBlock(prefix: string, env: NodeJS.ProcessEnv): S3StorageConf
   const keyPrefixes = pick('PREFIX');
   const setObjectAcls = pick('SET_OBJECT_ACL');
   const failoverOnAnyErrors = pick('FAILOVER_ON_ANY_ERROR');
+  const weights = pick('WEIGHT');
+  const quotasMb = pick('QUOTA_MB');
+  const monthlyRequests = pick('MONTHLY_REQUESTS');
 
   return buckets.map((bucket, index) => ({
     alias: aliases[index] || bucketAlias(bucket) || `b${index}`,
@@ -114,6 +126,9 @@ function parseBucketBlock(prefix: string, env: NodeJS.ProcessEnv): S3StorageConf
     publicBaseUrl: publicBaseUrls[index].replace(/\/$/, ''),
     prefix: keyPrefixes[index].replace(/^\/+|\/+$/g, ''),
     setObjectAcl: parseBool(setObjectAcls[index]),
+    weight: Math.max(1, Math.round(Number(weights[index]) || 1)),
+    quotaBytes: Math.max(0, Math.round(Number(quotasMb[index]) || 0)) * 1024 * 1024,
+    monthlyRequests: Math.max(0, Math.round(Number(monthlyRequests[index]) || 0)),
     failoverOnAnyError: parseBool(failoverOnAnyErrors[index]),
   }));
 }

@@ -34,6 +34,10 @@ export interface StorageStatusStore {
 /** Small shared counters (CDN hits/misses/bytes/errors, ...). */
 export interface CounterStore {
   increment(field: string, by?: number): Promise<void>;
+  /** Atomically increments and returns the new value (round-robin/weighted selection). */
+  next(field: string): Promise<number>;
+  /** Current value without incrementing (budget checks). */
+  get(field: string): Promise<number>;
   snapshot(): Promise<Record<string, number>>;
 }
 
@@ -120,6 +124,16 @@ export class MemoryCounterStore implements CounterStore {
 
   async increment(field: string, by = 1): Promise<void> {
     this.values.set(field, (this.values.get(field) ?? 0) + by);
+  }
+
+  async next(field: string): Promise<number> {
+    const value = (this.values.get(field) ?? 0) + 1;
+    this.values.set(field, value);
+    return value;
+  }
+
+  async get(field: string): Promise<number> {
+    return this.values.get(field) ?? 0;
   }
 
   async snapshot(): Promise<Record<string, number>> {
@@ -268,6 +282,14 @@ export class RedisCounterStore implements CounterStore {
 
   async increment(field: string, by = 1): Promise<void> {
     await this.client.hincrby(this.key, field, by);
+  }
+
+  async next(field: string): Promise<number> {
+    return Number(await this.client.hincrby(this.key, field, 1));
+  }
+
+  async get(field: string): Promise<number> {
+    return Number((await this.client.hget(this.key, field)) ?? 0);
   }
 
   async snapshot(): Promise<Record<string, number>> {

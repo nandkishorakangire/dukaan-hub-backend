@@ -143,10 +143,24 @@ export interface AppConfig {
     unknownBucketPolicy: 'warn' | 'fail';
     /** Extra targets (`driver` or `driver:alias`) that receive a best-effort copy. */
     replicateTo: string[];
+    /** How to choose the first bucket for a write. */
+    bucketStrategy: 'ordered' | 'round-robin' | 'weighted';
+    /** What to do when every bucket is at its quota. */
+    quotaPolicy: 'fail' | 'overflow';
+    /** Preferred drivers per media kind (empty falls back to global order). */
+    routes: Record<string, string[]>;
     /** Shared rate-limit/status backend across instances. */
     sharedState: 'memory' | 'redis';
     /** Fall back to memory (with a loud error) if Redis is unreachable. */
     sharedStateFailOpen: boolean;
+    /** TTL for the detailed provider status snapshot. */
+    statusCacheMs: number;
+    /** AES-GCM key for credentials updated from the monitor dashboard. */
+    runtimeSecret: string;
+    /** Where runtime config versions are archived. */
+    secretVault: 'database' | 'supabase';
+    /** Max archived versions; 0 keeps all. */
+    runtimeHistoryLimit: number;
     redisUrl: string;
     privateAccessTtlSeconds: number;
     cleanupIntervalMinutes: number;
@@ -427,8 +441,23 @@ export default (): AppConfig => ({
       .split(',')
       .map((target) => target.trim())
       .filter(Boolean),
+    bucketStrategy:
+      process.env.STORAGE_BUCKET_STRATEGY === 'round-robin' ||
+      process.env.STORAGE_BUCKET_STRATEGY === 'weighted'
+        ? (process.env.STORAGE_BUCKET_STRATEGY as 'round-robin' | 'weighted')
+        : 'ordered',
+    quotaPolicy: process.env.STORAGE_QUOTA_POLICY === 'overflow' ? 'overflow' : 'fail',
+    routes: {
+      image: csv(process.env.STORAGE_ROUTE_IMAGE),
+      video: csv(process.env.STORAGE_ROUTE_VIDEO),
+      document: csv(process.env.STORAGE_ROUTE_DOCUMENT),
+    },
     sharedState: process.env.STORAGE_SHARED_STATE === 'redis' ? 'redis' : 'memory',
     sharedStateFailOpen: bool(process.env.STORAGE_SHARED_STATE_FAIL_OPEN),
+    statusCacheMs: Number(process.env.STORAGE_STATUS_CACHE_MS ?? 5000),
+    runtimeSecret: process.env.STORAGE_RUNTIME_SECRET ?? '',
+    secretVault: process.env.STORAGE_SECRET_VAULT === 'supabase' ? 'supabase' : 'database',
+    runtimeHistoryLimit: Number(process.env.STORAGE_RUNTIME_HISTORY_LIMIT ?? 20),
     redisUrl: process.env.REDIS_URL ?? '',
     privateAccessTtlSeconds: Number(process.env.STORAGE_PRIVATE_ACCESS_TTL_SECONDS ?? 300),
     cleanupIntervalMinutes: Number(process.env.STORAGE_CLEANUP_INTERVAL_MINUTES ?? 0),

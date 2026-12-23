@@ -12,9 +12,12 @@ export interface FileTokenPayload {
   kind: string;   // image/video/document
 }
 
-const P = ['local','s3','r2','b2','supabase','gcs','ut'] as const;
+// Append-only: existing indices are part of the token format. The last three
+// are reserved for providers without adapters yet (Cloudinary/ImageKit/Appwrite).
+const P = ['local','s3','r2','b2','supabase','gcs','ut','cl','ik','aw'] as const;
 const K = ['image','video','document'] as const;
-const pToC = (p:string)=>{const i=P.indexOf(p as any); return i>=0?i:P.indexOf(p==='uploadthing'?'ut':p as any)};
+const PROVIDER_ALIASES: Record<string,string> = { uploadthing:'ut', cloudinary:'cl', imagekit:'ik', appwrite:'aw' };
+const pToC = (p:string)=>{const canonical = PROVIDER_ALIASES[p] ?? p; return P.indexOf(canonical as any)};
 const cToP = (c:number)=>P[c] || 'local';
 const kToC = (k:string)=>Math.max(0,K.indexOf(k as any));
 const cToK = (c:number)=>K[c] || 'document';

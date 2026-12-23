@@ -15,11 +15,12 @@ import { ServerUtilitiesController } from './server-utilities.controller';
 import { ServerUtilitiesService } from './server-utilities.service';
 import { ManagedServicesController } from './managed-services.controller';
 import { ManagedServicesService } from './managed-services.service';
+import { StorageRuntimeService } from './storage-runtime.service';
 
 @Module({
   imports: [SettingsModule, AuditModule, StorageModule, UploadsModule, MonitorAuthModule],
   controllers: [ServerSettingsController, ServerUtilitiesController, ServerShellController, ManagedServicesController],
-  providers: [ServerSettingsService, ServerUtilitiesService, ServerShellService, ServerShellSessionService, MonitorShellGateway, ManagedServicesService, DiscoveryService, Reflector],
-  exports: [ServerSettingsService, ServerUtilitiesService, ServerShellService, ServerShellSessionService, ManagedServicesService],
+  providers: [ServerSettingsService, ServerUtilitiesService, ServerShellService, ServerShellSessionService, MonitorShellGateway, ManagedServicesService, StorageRuntimeService, DiscoveryService, Reflector],
+  exports: [ServerSettingsService, ServerUtilitiesService, ServerShellService, ServerShellSessionService, ManagedServicesService, StorageRuntimeService],
 })
 export class MonitorToolsModule {}

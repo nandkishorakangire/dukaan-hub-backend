@@ -5,6 +5,7 @@ import MonitorNav from '../components/MonitorNav';
 import { monitorFetch } from '../lib/monitor-auth';
 import { formatClock, Icon, Panel } from '../components/ui';
 import EditableConfigEditor from './EditableConfigEditor';
+import StorageRuntimeEditor from './StorageRuntimeEditor';
 
 
 
@@ -97,6 +98,7 @@ export default function ServerSettingsPage() {
       <MonitorNav active="settings" />
 
       <EditableConfigEditor />
+      <StorageRuntimeEditor />
 
       {error ? (
         <div className="banner banner-error">

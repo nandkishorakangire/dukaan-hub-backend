@@ -277,4 +277,60 @@ describe('StorageService provider selection', () => {
       preferredDriver: 's3',
     });
   });
+
+  it('applies global limit overrides at runtime', async () => {
+    const blocks = emptyS3ConfigMap();
+    blocks.s3 = [block('a')];
+    const service = create('s3', blocks);
+
+    service.reloadRuntimeConfig({
+      STORAGE_BUCKET_STRATEGY: 'round-robin',
+      STORAGE_QUOTA_POLICY: 'overflow',
+      STORAGE_ROUTE_IMAGE: 'b2',
+    });
+
+    const report = await service.getStatusReport(true);
+    expect(report.strategy).toBe('round-robin');
+    expect(report.quotaPolicy).toBe('overflow');
+    expect(report.routes.image).toEqual(['b2']);
+  });
+
+  it('caches the detailed status snapshot', async () => {
+    const service = create('s3', emptyS3ConfigMap());
+    const snapshot = jest.spyOn((service as any).statusStore, 'snapshot');
+
+    await service.getStatusReport();
+    await service.getStatusReport();
+    expect(snapshot).toHaveBeenCalledTimes(1);
+
+    await service.getStatusReport(true);
+    expect(snapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it('blocks writes when a bucket monthly request budget is exhausted', async () => {
+    const blocks = emptyS3ConfigMap();
+    blocks.s3 = [{ ...block('a'), monthlyRequests: 1 }];
+    const service = create('s3', blocks);
+    const send = jest.fn().mockResolvedValue({});
+    jest
+      .spyOn(service as any, 'getS3Client')
+      .mockResolvedValue({ _PutObjectCommand: class {}, send });
+
+    await (service as any).saveToS3Compatible(
+      's3',
+      file,
+      'public/media/image/x.png',
+      'x.png',
+      'public',
+    );
+    await expect(
+      (service as any).saveToS3Compatible(
+        's3',
+        file,
+        'public/media/image/x.png',
+        'x.png',
+        'public',
+      ),
+    ).rejects.toThrow(/Monthly request limit/);
+  });
 });

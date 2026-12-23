@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import MonitorNav from '../components/MonitorNav';
 import { monitorFetch } from '../lib/monitor-auth';
-import { formatClock, Icon, Panel, StatCard, type Tone } from '../components/ui';
+import { Icon, Panel, StatCard, type Tone } from '../components/ui';
 
 type Service = {
   id: string; name: string; slug: string; runtime: string; enabled: boolean; host?: string | null;
@@ -15,8 +15,15 @@ type Service = {
 
 type ActionResult = { ok: boolean; exitCode: number | null; stdout: string; stderr: string; timedOut: boolean; durationMs: number; command: string; action: string };
 
+type ServiceForm = {
+  name: string; slug: string; runtime: string; enabled: boolean; host: string;
+  working_directory: string; service_name: string; command: string; port: string;
+  health_url: string; start_command: string; stop_command: string; restart_command: string;
+  kill_command: string; log_command: string; tags: string; depends_on: string;
+};
+
 const RUNTIMES = ['pm2', 'systemd', 'docker', 'windows-service', 'kubernetes', 'remote-agent'] as const;
-const emptyForm = { name: '', slug: '', runtime: 'pm2', enabled: true, host: '', working_directory: '', service_name: '', command: '', port: '', health_url: '', start_command: '', stop_command: '', restart_command: '', kill_command: '', log_command: '', tags: '', depends_on: '' };
+const emptyForm: ServiceForm = { name: '', slug: '', runtime: 'pm2', enabled: true, host: '', working_directory: '', service_name: '', command: '', port: '', health_url: '', start_command: '', stop_command: '', restart_command: '', kill_command: '', log_command: '', tags: '', depends_on: '' };
 
 export default function ServicesPage() {
   const [services, setServices] = useState<Service[]>([]);
@@ -24,7 +31,7 @@ export default function ServicesPage() {
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [form, setForm] = useState<any>(emptyForm);
+  const [form, setForm] = useState<ServiceForm>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [output, setOutput] = useState<Record<string, ActionResult | null>>({});
 
@@ -45,7 +52,7 @@ export default function ServicesPage() {
   const save = async () => {
     setBusy('save'); setMsg(null);
     try {
-      const payload: any = { ...form, port: form.port === '' ? null : Number(form.port), tags_json: form.tags ? form.tags.split(',').map((s: string) => s.trim()).filter(Boolean) : [], config_json: { dependsOn: form.depends_on ? form.depends_on.split(',').map((s: string) => s.trim()).filter(Boolean) : [] } };
+      const payload: Record<string, unknown> = { ...form, port: form.port === '' ? null : Number(form.port), tags_json: form.tags ? form.tags.split(',').map((s: string) => s.trim()).filter(Boolean) : [], config_json: { dependsOn: form.depends_on ? form.depends_on.split(',').map((s: string) => s.trim()).filter(Boolean) : [] } };
       delete payload.tags; delete payload.depends_on;
       const url = editingId ? `/monitor/services/${encodeURIComponent(editingId)}` : '/monitor/services';
       const method = editingId ? 'PATCH' : 'POST';
@@ -61,7 +68,7 @@ export default function ServicesPage() {
 
   const edit = (s: Service) => {
     setEditingId(s.id);
-    setForm({ name: s.name, slug: s.slug, runtime: s.runtime, enabled: s.enabled, host: s.host || '', working_directory: s.working_directory || '', service_name: s.service_name || '', command: s.command || '', port: s.port ?? '', health_url: s.health_url || '', start_command: s.start_command || '', stop_command: s.stop_command || '', restart_command: s.restart_command || '', kill_command: s.kill_command || '', log_command: s.log_command || '', tags: (s.tags || []).join(', '), depends_on: (s.config?.dependsOn || []).join(', ') });
+    setForm({ name: s.name, slug: s.slug, runtime: s.runtime, enabled: s.enabled, host: s.host || '', working_directory: s.working_directory || '', service_name: s.service_name || '', command: s.command || '', port: s.port != null ? String(s.port) : '', health_url: s.health_url || '', start_command: s.start_command || '', stop_command: s.stop_command || '', restart_command: s.restart_command || '', kill_command: s.kill_command || '', log_command: s.log_command || '', tags: (s.tags || []).join(', '), depends_on: (s.config?.dependsOn || []).join(', ') });
   };
 
   const remove = async (id: string) => {
@@ -163,7 +170,7 @@ export default function ServicesPage() {
                     <td>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                         {(['status','health','logs','ports','start','stop','restart','restart-with-dependencies','kill'] as const).map((a) => (
-                          <button key={a} className={a === 'start' ? 'btn-primary' : 'btn-secondary'} disabled={busy === `${s.id}:${a}`} onClick={() => void act(s.id, a as any)}>{busy === `${s.id}:${a}` ? '...' : a}</button>
+                          <button key={a} className={a === 'start' ? 'btn-primary' : 'btn-secondary'} disabled={busy === `${s.id}:${a}`} onClick={() => void act(s.id, a)}>{busy === `${s.id}:${a}` ? '...' : a}</button>
                         ))}
                         <button className="btn-secondary" disabled={busy === `${s.id}:restart:dry`} onClick={() => void act(s.id, 'restart', true)}>dry-run restart</button>
                         <button className="btn-secondary" onClick={() => edit(s)}>Edit</button>
