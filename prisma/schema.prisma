@@ -60,6 +60,7 @@ enum PaymentProvider {
   vendor_qr
   pay_later
   razorpay
+  payu
 }
 
 enum RefundStatus {
@@ -278,6 +279,17 @@ model Marketplace {
   is_published              Boolean  @default(true)
   accepts_cod               Boolean  @default(true)
   upi_id                    String?
+  /// Seller GST profile (optional): operating online does not by itself require
+  /// GST registration. Unregistered marketplace sellers use PAN + enrolment.
+  /// unregistered | registered | composition (composition still has a GSTIN)
+  gst_status                String   @default("unregistered")
+  /// Seller-declared (per CA advice) special-category-state status for the
+  /// lower registration thresholds; avoids hard-coding state lists.
+  is_special_category_state Boolean  @default(false)
+  seller_gstin              String?
+  seller_pan                String?
+  seller_state              String?
+  gst_enrolment_number      String?
   payment_qr_url            String?
   payment_qr_asset_id       String?  @db.Uuid
   accepts_internal_payments Boolean  @default(true)
@@ -285,6 +297,7 @@ model Marketplace {
   updated_at                DateTime @updatedAt
 
   owner    User           @relation(fields: [owner_id], references: [id], onDelete: Cascade)
+  vendor_tax_profile VendorTaxProfile?
   logo_asset      MediaAsset? @relation("MarketplaceLogoAsset", fields: [logo_asset_id], references: [id], onDelete: SetNull)
   banner_asset    MediaAsset? @relation("MarketplaceBannerAsset", fields: [banner_asset_id], references: [id], onDelete: SetNull)
   payment_qr_asset MediaAsset? @relation("MarketplacePaymentQrAsset", fields: [payment_qr_asset_id], references: [id], onDelete: SetNull)
@@ -359,6 +372,12 @@ model Product {
   delivery_eta_minutes Int?
   /// Dietary type for food listings: true = veg, false = non-veg, null = not applicable/unknown.
   is_veg               Boolean?
+  /// GST classification for TCS/taxable-value computation. Price is treated as
+  /// GST-inclusive when gst_rate_percent > 0; exempt/reverse-charge lines are
+  /// excluded from the Section 52 TCS base.
+  gst_rate_percent     Decimal @default(0) @db.Decimal(5, 2)
+  is_gst_exempt        Boolean @default(false)
+  is_reverse_charge    Boolean @default(false)
   stock_quantity   Int      @default(0)
   /// Optimistic-lock version: incremented on every product mutation so a
   /// stale seller edit (incl. absolute stock sets) conflicts instead of
@@ -403,6 +422,14 @@ model Order {
   currency          String        @default("INR")
   coupon_code       String?
   gstin             String?
+  /// GST snapshot at order time: net taxable value (subtotal - discount),
+  /// Section 52 TCS split, and whether the supply is inter-State.
+  net_taxable_value Decimal @default(0) @db.Decimal(12, 2)
+  tcs_amount        Decimal @default(0) @db.Decimal(12, 2)
+  tcs_cgst          Decimal @default(0) @db.Decimal(12, 2)
+  tcs_sgst          Decimal @default(0) @db.Decimal(12, 2)
+  tcs_igst          Decimal @default(0) @db.Decimal(12, 2)
+  is_inter_state    Boolean @default(false)
   gift_packaging    Boolean       @default(false)
   payment_mode      PaymentMode
   payment_reference String?
@@ -420,6 +447,7 @@ model Order {
 
   buyer    User          @relation("BuyerOrders", fields: [buyer_id], references: [id], onDelete: Cascade)
   marketplace Marketplace      @relation(fields: [marketplace_id], references: [id], onDelete: Restrict)
+  settlement_split SettlementSplit?
   items    OrderItem[]
   status_history OrderStatusHistory[]
   payments Payment[]
@@ -514,12 +542,72 @@ model Payment {
 
   order        Order               @relation(fields: [order_id], references: [id], onDelete: Cascade)
   saved_method SavedPaymentMethod? @relation(fields: [saved_method_id], references: [id], onDelete: SetNull)
+  settlement_splits SettlementSplit[]
   refunds      Refund[]
   disputes     Dispute[]
 
   @@index([order_id])
   @@index([saved_method_id])
   @@map("payments")
+}
+
+/**
+ * Ledger of how a paid order's money is split by the payment aggregator's
+ * escrow flow (never held in a DukaanHub bank account): vendor payout,
+ * platform commission (+ GST on commission), Section 52 TCS withheld for
+ * GSTR-8, and the PA gateway fee. One row per order; created idempotently
+ * on payment confirmation and reversed/pro-rated on refunds.
+ */
+model SettlementSplit {
+  id                  String   @id @default(uuid()) @db.Uuid
+  order_id            String   @unique @db.Uuid
+  payment_id          String?  @db.Uuid
+  idempotency_key     String   @unique
+  vendor_payout       Decimal  @default(0) @db.Decimal(12, 2)
+  platform_commission Decimal  @default(0) @db.Decimal(12, 2)
+  commission_gst      Decimal  @default(0) @db.Decimal(12, 2)
+  tcs_withheld        Decimal  @default(0) @db.Decimal(12, 2)
+  pa_gateway_fee      Decimal  @default(0) @db.Decimal(12, 2)
+  currency            String   @default("INR")
+  /// pending | recorded | reversed
+  status              String   @default("pending")
+  created_at          DateTime @default(now())
+  updated_at          DateTime @updatedAt
+
+  order   Order    @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  payment Payment? @relation(fields: [payment_id], references: [id], onDelete: SetNull)
+
+  @@index([payment_id])
+  @@map("settlement_splits")
+}
+
+/**
+ * Private vendor KYC for PA split-settlement onboarding. Owner-only and
+ * masked on read; PAN/bank details must never appear in public APIs or
+ * audit logs. Stored values rely on database-level encryption at rest.
+ */
+model VendorTaxProfile {
+  id                   String   @id @default(uuid()) @db.Uuid
+  marketplace_id       String   @unique @db.Uuid
+  legal_name           String?
+  entity_type          String?
+  pan                  String?
+  bank_account_number  String?
+  ifsc                 String?
+  state_code           String?
+  seller_gstin         String?
+  gst_enrolment_number String?
+  /// PA linked-account id (e.g. Razorpay Route account) assigned after KYC approval.
+  provider_account_id  String?
+  /// Penny-drop bank verification (RazorpayX) result: unverified | verified | failed | skipped
+  bank_verification_status String @default("unverified")
+  bank_verified_at     DateTime?
+  created_at           DateTime @default(now())
+  updated_at           DateTime @updatedAt
+
+  marketplace Marketplace @relation(fields: [marketplace_id], references: [id], onDelete: Cascade)
+
+  @@map("vendor_tax_profiles")
 }
 
 model Refund {
@@ -824,6 +912,7 @@ model SectionSlot {
 /// Pre-app full-screen gate ad (sponsor/placement or system intro/announcement).
 model PreAppAd {
   id              String   @id @default(uuid()) @db.Uuid
+  owner_user_id   String?  @db.Uuid
   title           String?
   media_url       String
   /// image | gif | video
@@ -835,16 +924,106 @@ model PreAppAd {
   /// every-cold-start | on-resume | once-per-session | once-per-install | once-per-day
   frequency       String   @default("every-cold-start")
   is_system       Boolean  @default(false)
+  /// Admin approval/purchase status: draft|pending_approval|approved|rejected|paid|active
+  status          String   @default("approved")
   is_active       Boolean  @default(true)
   starts_at       DateTime?
   ends_at         DateTime?
   sort_order      Int      @default(0)
+  price_cents     Int      @default(0)
+  currency        String   @default("INR")
+  payment_reference String?
+  review_note     String?
   created_at      DateTime @default(now())
   updated_at      DateTime @updatedAt
 
   @@index([is_active, sort_order])
   @@index([starts_at, ends_at])
+  @@index([owner_user_id])
+  @@index([status])
   @@map("pre_app_ads")
+}
+
+/// Admin-defined purchasable ad placement package.
+model AdPackage {
+  id              String   @id @default(uuid()) @db.Uuid
+  name            String
+  description     String?
+  /// pre_app_splash | startup_story | banner
+  placement       String
+  /// image | gif | video | any
+  media_type      String   @default("any")
+  price_cents     Int      @default(0)
+  currency        String   @default("INR")
+  duration_days   Int      @default(7)
+  frequency       String   @default("every-cold-start")
+  max_impressions Int?
+  max_clicks      Int?
+  category        String?
+  location_text   String?
+  is_active       Boolean  @default(true)
+  created_at      DateTime @default(now())
+  updated_at      DateTime @updatedAt
+
+  campaigns AdCampaign[]
+
+  @@index([placement, is_active])
+  @@map("ad_packages")
+}
+
+/// User-purchased ad campaign (any authenticated advertiser).
+model AdCampaign {
+  id                String    @id @default(uuid()) @db.Uuid
+  owner_user_id     String    @db.Uuid
+  package_id        String?   @db.Uuid
+  /// pre_app_splash | startup_story | banner
+  placement         String    @default("pre_app_splash")
+  title             String?
+  media_url         String
+  media_type        String    @default("image")
+  sponsor_name      String?
+  link_url          String?
+  skip_after_ms     Int?
+  frequency         String    @default("every-cold-start")
+  category          String?
+  location_text     String?
+  /// draft|pending_payment|pending_approval|approved|active|paused|rejected|expired
+  status            String    @default("draft")
+  starts_at         DateTime?
+  ends_at           DateTime?
+  price_cents       Int       @default(0)
+  currency          String    @default("INR")
+  payment_status    String    @default("not_required")
+  payment_reference String?
+  review_note       String?
+  reviewed_by       String?   @db.Uuid
+  reviewed_at       DateTime?
+  impressions       Int       @default(0)
+  clicks            Int       @default(0)
+  completions       Int       @default(0)
+  max_impressions   Int?
+  max_clicks        Int?
+  created_at        DateTime  @default(now())
+  updated_at        DateTime  @updatedAt
+
+  package AdPackage? @relation(fields: [package_id], references: [id], onDelete: SetNull)
+
+  @@index([owner_user_id, status])
+  @@index([placement, status, starts_at, ends_at])
+  @@map("ad_campaigns")
+}
+
+model AdCampaignEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  campaign_id String   @db.Uuid
+  actor_id    String?  @db.Uuid
+  event_type  String
+  note        String?
+  payload     Json?
+  created_at  DateTime @default(now())
+
+  @@index([campaign_id, created_at])
+  @@map("ad_campaign_events")
 }
 
 /// Generic player/ad events emitted through createPlayerEventBus() on clients.
@@ -1188,4 +1367,211 @@ model AppReleaseBrandingAsset {
   @@unique([release_id, asset_id])
   @@index([asset_id])
   @@map("app_release_branding_assets")
+}
+
+enum StreamTitleKind {
+  movie
+  series
+  live
+  short
+}
+
+enum StreamProtocol {
+  hls
+  dash
+  progressive
+}
+
+model StreamTitle {
+  id                String          @id @default(uuid()) @db.Uuid
+  slug              String          @unique
+  title             String
+  tagline           String?
+  synopsis          String?
+  year              Int?
+  rating            String          @default("U")
+  duration_minutes  Int             @default(0)
+  kind              StreamTitleKind @default(movie)
+  genres            String[]        @default([])
+  languages         String[]        @default([])
+  cast              String[]        @default([])
+  provider          String          @default("DukaanHub Streams")
+  features          String[]        @default([])
+  poster_url        String?
+  backdrop_url      String?
+  trailer_url       String?
+  stream_url        String?
+  protocol          StreamProtocol  @default(progressive)
+  is_live           Boolean         @default(false)
+  kids              Boolean         @default(false)
+  required_plan     String?
+  monetization      String?
+  published         Boolean         @default(true)
+  metadata          Json?
+  created_at        DateTime        @default(now())
+  updated_at        DateTime        @updatedAt
+
+  episodes          StreamEpisode[]
+  watchlist_items   StreamWatchlist[]
+  progress_items    StreamProgress[]
+  sessions          StreamSession[]
+
+  @@index([kind, published])
+  @@index([is_live, published])
+  @@map("stream_titles")
+}
+
+model StreamEpisode {
+  id               String         @id @default(uuid()) @db.Uuid
+  title_id         String         @db.Uuid
+  title            String
+  episode_number   Int            @default(1)
+  synopsis         String?
+  duration_minutes Int            @default(0)
+  stream_url       String
+  protocol         StreamProtocol @default(progressive)
+  is_live          Boolean        @default(false)
+  created_at       DateTime       @default(now())
+  updated_at       DateTime       @updatedAt
+
+  title_ref StreamTitle @relation(fields: [title_id], references: [id], onDelete: Cascade)
+
+  @@index([title_id, episode_number])
+  @@map("stream_episodes")
+}
+
+model StreamWatchlist {
+  id         String   @id @default(uuid()) @db.Uuid
+  user_id    String   @db.Uuid
+  title_id   String   @db.Uuid
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  title_ref StreamTitle @relation(fields: [title_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, title_id])
+  @@index([user_id, updated_at])
+  @@map("stream_watchlist")
+}
+
+model StreamProgress {
+  id               String   @id @default(uuid()) @db.Uuid
+  user_id          String   @db.Uuid
+  title_id         String   @db.Uuid
+  episode_id       String?  @db.Uuid
+  position_seconds Int      @default(0)
+  duration_seconds Int      @default(0)
+  completed        Boolean  @default(false)
+  updated_at       DateTime @updatedAt
+  created_at       DateTime @default(now())
+
+  title_ref StreamTitle @relation(fields: [title_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, title_id, episode_id])
+  @@index([user_id, updated_at])
+  @@map("stream_progress")
+}
+
+model StreamEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  user_id    String?  @db.Uuid
+  name       String
+  source_id  String?
+  payload    Json?
+  platform   String?
+  created_at DateTime @default(now())
+
+  @@index([name, created_at])
+  @@index([user_id, created_at])
+  @@map("stream_events")
+}
+
+model StreamSession {
+  id         String   @id @default(uuid()) @db.Uuid
+  user_id    String   @db.Uuid
+  session_id String
+  device_id  String?
+  platform   String?
+  title_id   String?  @db.Uuid
+  last_seen  DateTime @default(now())
+  created_at DateTime @default(now())
+
+  title_ref StreamTitle? @relation(fields: [title_id], references: [id], onDelete: SetNull)
+
+  @@unique([user_id, session_id])
+  @@index([user_id, last_seen])
+  @@map("stream_sessions")
+}
+
+model StreamPlan {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique
+  name        String
+  price_inr   Int      @default(0)
+  interval    String   @default("monthly")
+  active      Boolean  @default(true)
+  features    String[] @default([])
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  entitlements StreamEntitlement[]
+
+  @@map("stream_plans")
+}
+
+model StreamEntitlement {
+  id         String   @id @default(uuid()) @db.Uuid
+  user_id    String   @db.Uuid
+  plan_id    String   @db.Uuid
+  status     String   @default("active")
+  starts_at  DateTime @default(now())
+  ends_at    DateTime?
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  plan StreamPlan @relation(fields: [plan_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id, status])
+  @@index([plan_id])
+  @@map("stream_entitlements")
+}
+
+model StreamAsset {
+  id          String   @id @default(uuid()) @db.Uuid
+  path        String   @unique
+  name        String
+  folder      String   @default("uploads")
+  type        String   @default("file")
+  mime_type   String?
+  size        Int      @default(0)
+  checksum    String?
+  tags        String[] @default([])
+  title_slug  String?
+  episode_id  String?  @db.Uuid
+  status      String   @default("draft")
+  notes       String?
+  created_by  String?  @db.Uuid
+  metadata    Json?
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  @@index([folder])
+  @@index([type, status])
+  @@index([title_slug])
+  @@index([created_at])
+  @@map("stream_assets")
+}
+
+model StreamAssetAudit {
+  id         String   @id @default(uuid()) @db.Uuid
+  asset_id   String?  @db.Uuid
+  asset_path String?
+  action     String
+  actor_id   String?  @db.Uuid
+  details    Json?
+  created_at DateTime @default(now())
+
+  @@index([asset_id, created_at])
+  @@index([action, created_at])
+  @@map("stream_asset_audits")
 }

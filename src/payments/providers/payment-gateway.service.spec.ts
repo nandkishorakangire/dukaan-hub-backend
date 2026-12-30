@@ -4,6 +4,7 @@ import { PaymentGatewayService } from './payment-gateway.service';
 import { PayLaterPaymentGateway } from './pay-later.gateway';
 import { RAZORPAY_PROVIDERS } from './razorpay-providers';
 import { RazorpayPaymentGateway } from './razorpay-payment.gateway';
+import { PayuPaymentGateway } from './payu-payment.gateway';
 
 function buildService(configured: boolean) {
   const local = {
@@ -17,6 +18,7 @@ function buildService(configured: boolean) {
     ],
   } as unknown as LocalPaymentGateway;
   const payLater = { providers: [PaymentProvider.pay_later] } as unknown as PayLaterPaymentGateway;
+  const payu = { providers: [PaymentProvider.payu] } as unknown as PayuPaymentGateway;
   const razorpay = {
     providers: RAZORPAY_PROVIDERS,
     isConfigured: jest.fn(() => configured),
@@ -25,7 +27,8 @@ function buildService(configured: boolean) {
   return {
     local,
     razorpay,
-    service: new PaymentGatewayService(local, payLater, razorpay),
+    payu,
+    service: new PaymentGatewayService(local, payLater, razorpay, payu),
   };
 }
 

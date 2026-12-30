@@ -16,8 +16,13 @@ function csv(value: string | undefined): string[] {
     .filter(Boolean);
 }
 
-/** Deployed web client; always allowed even when CORS_ORIGINS is overridden. */
-const REQUIRED_CORS_ORIGINS = ['https://dukaanhub-web.vercel.app'];
+/** Deployed/local web clients; always allowed even when CORS_ORIGINS is overridden. */
+const REQUIRED_CORS_ORIGINS = [
+  'https://dukaanhub-web.vercel.app',
+  'http://localhost:8081',
+  'http://127.0.0.1:8081',
+  'http://localhost:19006',
+];
 
 /**
  * Redirect URIs known to this app. Anything else must be added through
@@ -192,6 +197,11 @@ export interface AppConfig {
     razorpayKeyId: string;
     razorpayKeySecret: string;
     razorpayWebhookSecret: string;
+    payuMerchantKey: string;
+    payuMerchantSalt: string;
+    payuPaymentUrl: string;
+    /** Public base URL used to build PayU success/failure callback URLs. */
+    publicBaseUrl: string;
   };
   internal: {
     /** Shared secret for /internal/v1/* service-to-service calls. */
@@ -432,8 +442,11 @@ export default (): AppConfig => ({
     },
   },
   storage: {
-    driver: (['local', 's3', 'r2', 'b2', 'supabase', 'gcs', 'uploadthing'] as const).includes(process.env.STORAGE_DRIVER as any)
-      ? (process.env.STORAGE_DRIVER as 'local' | 's3' | 'r2' | 'b2' | 'supabase' | 'gcs' | 'uploadthing')
+    driver: (['local', 's3', 'r2', 'b2', 'supabase', 'gcs', 'uploadthing'] as const).includes(
+      process.env.STORAGE_DRIVER as any,
+    )
+      ? (process.env.STORAGE_DRIVER as
+          'local' | 's3' | 'r2' | 'b2' | 'supabase' | 'gcs' | 'uploadthing')
       : 'local',
     localRoot: process.env.STORAGE_LOCAL_ROOT ?? '',
     unknownBucketPolicy: process.env.STORAGE_UNKNOWN_BUCKET_POLICY === 'warn' ? 'warn' : 'fail',
@@ -492,6 +505,10 @@ export default (): AppConfig => ({
     razorpayKeyId: process.env.RAZORPAY_KEY_ID ?? '',
     razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET ?? '',
     razorpayWebhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET ?? '',
+    payuMerchantKey: process.env.PAYU_MERCHANT_KEY ?? '',
+    payuMerchantSalt: process.env.PAYU_MERCHANT_SALT ?? '',
+    payuPaymentUrl: process.env.PAYU_PAYMENT_URL ?? 'https://secure.payu.in/_payment',
+    publicBaseUrl: (process.env.PAYMENTS_PUBLIC_BASE_URL ?? '').replace(/\/$/, ''),
   },
   internal: {
     serviceKey: process.env.INTERNAL_SERVICE_KEY ?? '',
@@ -560,7 +577,10 @@ export default (): AppConfig => ({
     allowed: csv(process.env.MONITOR_SHELL_ALLOWED_COMMANDS),
   },
   monitorServiceControl: {
-    enabled: process.env.MONITOR_SERVICE_CONTROL_ENABLED === undefined ? true : bool(process.env.MONITOR_SERVICE_CONTROL_ENABLED),
+    enabled:
+      process.env.MONITOR_SERVICE_CONTROL_ENABLED === undefined
+        ? true
+        : bool(process.env.MONITOR_SERVICE_CONTROL_ENABLED),
     allowedRuntimes: csv(process.env.MONITOR_SERVICE_ALLOWED_RUNTIMES),
   },
   monitorAuth: {
@@ -569,13 +589,10 @@ export default (): AppConfig => ({
       process.env.MONITOR_LOCAL_DATABASE_URL ??
       (process.env.VERCEL ? MONITOR_VERCEL_DATABASE_URL : MONITOR_LOCAL_DATABASE_URL),
     primaryDatabaseUrl:
-      process.env.MONITOR_PRIMARY_DATABASE_URL ??
-      process.env.MONITOR_LOCAL_DATABASE_URL ??
-      '',
-    localDatabaseUrl:
-      process.env.MONITOR_LOCAL_DATABASE_URL ??
-      '',
-    jwtSecret: process.env.MONITOR_JWT_SECRET ?? process.env.JWT_ACCESS_SECRET ?? 'change-me-monitor-jwt',
+      process.env.MONITOR_PRIMARY_DATABASE_URL ?? process.env.MONITOR_LOCAL_DATABASE_URL ?? '',
+    localDatabaseUrl: process.env.MONITOR_LOCAL_DATABASE_URL ?? '',
+    jwtSecret:
+      process.env.MONITOR_JWT_SECRET ?? process.env.JWT_ACCESS_SECRET ?? 'change-me-monitor-jwt',
     jwtExpiresIn: process.env.MONITOR_JWT_EXPIRES_IN ?? '30m',
     refreshExpiresDays: Number(process.env.MONITOR_REFRESH_EXPIRES_DAYS ?? 7),
     bootstrapSystemAdminEmail: process.env.MONITOR_BOOTSTRAP_SYSTEM_ADMIN_EMAIL ?? '',
@@ -596,13 +613,19 @@ export default (): AppConfig => ({
     replicaDatabaseUrl: (process.env.ADMIN_PERSONAL_LOCAL_DATABASE_URL ?? '').trim(),
     replicaEnabled: bool(process.env.ADMIN_PERSONAL_REPLICA_ENABLED),
     syncIntervalMinutes: Number(process.env.ADMIN_PERSONAL_SYNC_INTERVAL_MINUTES ?? 1440),
-    syncDailyEnabled: process.env.ADMIN_PERSONAL_SYNC_DAILY_ENABLED ? bool(process.env.ADMIN_PERSONAL_SYNC_DAILY_ENABLED) : true,
+    syncDailyEnabled: process.env.ADMIN_PERSONAL_SYNC_DAILY_ENABLED
+      ? bool(process.env.ADMIN_PERSONAL_SYNC_DAILY_ENABLED)
+      : true,
     syncDailyHour: Number(process.env.ADMIN_PERSONAL_SYNC_DAILY_HOUR ?? 0),
     syncDailyMinute: Number(process.env.ADMIN_PERSONAL_SYNC_DAILY_MINUTE ?? 0),
-    syncWatcherIntervalSeconds: Number(process.env.ADMIN_PERSONAL_SYNC_WATCHER_INTERVAL_SECONDS ?? 0),
+    syncWatcherIntervalSeconds: Number(
+      process.env.ADMIN_PERSONAL_SYNC_WATCHER_INTERVAL_SECONDS ?? 0,
+    ),
     syncMaxRetries: Number(process.env.ADMIN_PERSONAL_SYNC_MAX_RETRIES ?? 2),
     syncRetryDelayMs: Number(process.env.ADMIN_PERSONAL_SYNC_RETRY_DELAY_MS ?? 5000),
-    syncManualRateLimitPerMinute: Number(process.env.ADMIN_PERSONAL_SYNC_MANUAL_RATE_LIMIT_PER_MINUTE ?? 6),
+    syncManualRateLimitPerMinute: Number(
+      process.env.ADMIN_PERSONAL_SYNC_MANUAL_RATE_LIMIT_PER_MINUTE ?? 6,
+    ),
     useDbGateway: bool(process.env.ADMIN_PERSONAL_USE_DB_GATEWAY),
     dbGatewayUrl: process.env.DB_GATEWAY_URL ?? '',
     dbGatewayToken: process.env.DB_GATEWAY_TOKEN ?? '',
@@ -657,4 +680,3 @@ export default (): AppConfig => ({
     streamingTermsUpdatedAt: process.env.LEGAL_STREAMING_TERMS_UPDATED_AT ?? '',
   },
 });
-

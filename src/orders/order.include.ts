@@ -12,6 +12,8 @@ export const orderInclude = {
       phone: true,
       owner_id: true,
       upi_id: true,
+      seller_gstin: true,
+      seller_state: true,
       payment_qr_url: true,
       accepts_cod: true,
       delivery_eta_minutes: true,

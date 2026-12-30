@@ -7,6 +7,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -23,6 +24,7 @@ import {
   CreateMarketplaceDto,
   ListMarketplacesQueryDto,
   UpdateMarketplaceDto,
+  VendorTaxProfileDto,
 } from './dto/marketplace.dto';
 
 @ApiTags('marketplaces')
@@ -59,9 +61,7 @@ export class MarketplacesController {
   @Public()
   @Get('nearby')
   @ApiOperation({ summary: 'Nearby storefronts sorted by distance' })
-  nearby(
-    @Query() query: ListMarketplacesQueryDto,
-  ) {
+  nearby(@Query() query: ListMarketplacesQueryDto) {
     return this.marketplaces.list({ ...query, sort: 'distance' as any });
   }
 
@@ -94,7 +94,8 @@ export class MarketplacesController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
-      actorType: (user as any).role, source: 'api',
+      actorType: (user as any).role,
+      source: 'api',
       action: 'marketplace.create',
       entityType: 'marketplace',
       entityId: (result as any).id,
@@ -116,15 +117,81 @@ export class MarketplacesController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
-      actorType: (user as any).role, source: 'api',
+      actorType: (user as any).role,
+      source: 'api',
       action: 'marketplace.update',
       entityType: 'marketplace',
       entityId: id,
       details: {
-        ...dto,
-        changes: auditFieldChanges(before as any, dto as any, ['name', 'delivery_eta_minutes', 'is_published', 'published']),
+        // Never write the seller PAN into audit logs.
+        ...Object.fromEntries(Object.entries(dto).filter(([key]) => key !== 'seller_pan')),
+        changes: auditFieldChanges(before as any, dto as any, [
+          'name',
+          'delivery_eta_minutes',
+          'is_published',
+          'published',
+        ]),
       } as any,
     });
+    return result;
+  }
+
+  @Get(':id/vendor-tax-profile')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get masked private vendor KYC profile (owner or admin)' })
+  vendorTaxProfile(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.marketplaces.getVendorTaxProfile(id, user);
+  }
+
+  @Put(':id/vendor-tax-profile')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Save private vendor KYC profile for PA split onboarding (owner or admin)',
+  })
+  async upsertVendorTaxProfile(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: VendorTaxProfileDto,
+  ) {
+    const result = await this.marketplaces.upsertVendorTaxProfile(id, user, dto);
+    // Audit presence only — never PAN/bank values.
+    await this.audit
+      .log({
+        actorId: user.id,
+        actorName: user.name,
+        actorType: user.role,
+        source: 'api',
+        action: 'marketplace.vendor_tax_profile.update',
+        entityType: 'vendor_tax_profile',
+        entityId: id,
+        details: {
+          fields_present: Object.keys(dto).filter((key) => (dto as any)[key] !== undefined),
+        } as any,
+      })
+      .catch(() => undefined);
+    return result;
+  }
+
+  @Post(':id/vendor-tax-profile/verify-bank')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Penny-drop verify vendor bank account via RazorpayX (owner or admin)' })
+  async verifyVendorBankAccount(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const result = await this.marketplaces.verifyVendorBankAccount(id, user);
+    await this.audit
+      .log({
+        actorId: user.id,
+        actorName: user.name,
+        actorType: user.role,
+        source: 'api',
+        action: 'marketplace.vendor_tax_profile.verify_bank',
+        entityType: 'vendor_tax_profile',
+        entityId: id,
+        details: { status: (result as any)?.bank_verification_status ?? null } as any,
+      })
+      .catch(() => undefined);
     return result;
   }
 
@@ -136,7 +203,8 @@ export class MarketplacesController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
-      actorType: (user as any).role, source: 'api',
+      actorType: (user as any).role,
+      source: 'api',
       action: 'marketplace.delete',
       entityType: 'marketplace',
       entityId: id,
@@ -174,7 +242,17 @@ export class AdminMarketplacesController {
       published: parseBool(published),
       featured: parseBool(featured),
     });
-    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'marketplace.admin_read', entityType: 'marketplace', details: { page, limit, search, published, featured } as any }).catch(() => undefined);
+    await this.audit
+      .log({
+        actorId: user.id,
+        actorName: user.name,
+        actorType: user.role,
+        source: 'api',
+        action: 'marketplace.admin_read',
+        entityType: 'marketplace',
+        details: { page, limit, search, published, featured } as any,
+      })
+      .catch(() => undefined);
     return result;
   }
 
@@ -190,13 +268,20 @@ export class AdminMarketplacesController {
     await this.audit.log({
       actorId: user.id,
       actorName: user.name,
-      actorType: (user as any).role, source: 'api',
+      actorType: (user as any).role,
+      source: 'api',
       action: 'marketplace.update',
       entityType: 'marketplace',
       entityId: id,
       details: {
-        ...dto,
-        changes: auditFieldChanges(before as any, dto as any, ['name', 'delivery_eta_minutes', 'is_published', 'published']),
+        // Never write the seller PAN into audit logs.
+        ...Object.fromEntries(Object.entries(dto).filter(([key]) => key !== 'seller_pan')),
+        changes: auditFieldChanges(before as any, dto as any, [
+          'name',
+          'delivery_eta_minutes',
+          'is_published',
+          'published',
+        ]),
       } as any,
     });
     return result;

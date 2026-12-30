@@ -78,6 +78,22 @@ export class CreateProductDto {
   @IsBoolean()
   is_veg?: boolean;
 
+  /** GST rate % on this listing (price treated as GST-inclusive when > 0). */
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  gst_rate_percent?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  is_gst_exempt?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  is_reverse_charge?: boolean;
+
   @IsOptional()
   @Type(() => Number)
   @IsInt()

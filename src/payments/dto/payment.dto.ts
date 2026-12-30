@@ -10,6 +10,7 @@ const INTERNAL_PROVIDERS = [
   PaymentProvider.cod,
   PaymentProvider.pay_later,
   PaymentProvider.razorpay,
+  PaymentProvider.payu,
 ] as const;
 
 export class PaymentIntentDto {
@@ -47,6 +48,47 @@ export class ConfirmPaymentDto {
   @IsString()
   @MaxLength(256)
   razorpay_signature?: string;
+
+  /** PayU response (verified server-side against the response hash). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  payu_txnid?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  payu_status?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  payu_hash?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  payu_mihpayid?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  payu_amount?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  payu_productinfo?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  payu_firstname?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(254)
+  payu_email?: string;
 }
 
 export class PaymentWebhookDto {

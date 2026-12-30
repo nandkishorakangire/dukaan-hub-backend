@@ -11,6 +11,7 @@ import { LocalPaymentGateway } from './providers/local-payment.gateway';
 import { PayLaterPaymentGateway } from './providers/pay-later.gateway';
 import { PaymentGatewayService } from './providers/payment-gateway.service';
 import { RazorpayPaymentGateway } from './providers/razorpay-payment.gateway';
+import { PayuPaymentGateway } from './providers/payu-payment.gateway';
 
 @Module({
   imports: [OrdersModule],
@@ -25,6 +26,7 @@ import { RazorpayPaymentGateway } from './providers/razorpay-payment.gateway';
     LocalPaymentGateway,
     PayLaterPaymentGateway,
     RazorpayPaymentGateway,
+    PayuPaymentGateway,
     PaymentGatewayService,
   ],
   exports: [PaymentsService, PaymentGatewayService],

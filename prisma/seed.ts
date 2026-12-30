@@ -215,7 +215,13 @@ const CATEGORIES: {
     sort_order: 3,
     children: [
       { name: 'Audio', slug: 'audio', icon: 'headphones', emoji: '🎧', sort_order: 1 },
-      { name: 'Phone Accessories', slug: 'phone-accessories', icon: 'cable', emoji: '🔌', sort_order: 2 },
+      {
+        name: 'Phone Accessories',
+        slug: 'phone-accessories',
+        icon: 'cable',
+        emoji: '🔌',
+        sort_order: 2,
+      },
       { name: 'Mobiles', slug: 'mobiles', icon: 'phone', emoji: '📱', sort_order: 3 },
       { name: 'Computers', slug: 'computers', icon: 'laptop', emoji: '💻', sort_order: 4 },
       {
@@ -341,8 +347,10 @@ const MARKETPLACES: MarketplaceSeed[] = [
     ownerEmail: 'seller@dukaanhub.local',
     name: 'Sharma Kirana Store',
     description: 'Daily essentials, groceries and snacks at best prices.',
-    logo_url: 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=200&q=72&auto=format&fit=crop',
-    banner_url: 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=800&q=72&auto=format&fit=crop',
+    logo_url:
+      'https://images.unsplash.com/photo-1542838132-92c53300491e?w=200&q=72&auto=format&fit=crop',
+    banner_url:
+      'https://images.unsplash.com/photo-1542838132-92c53300491e?w=800&q=72&auto=format&fit=crop',
     images: [
       'https://images.unsplash.com/photo-1542838132-92c53300491e?w=800&q=72&auto=format&fit=crop',
       'https://images.unsplash.com/photo-1578916171728-46686eac8d58?w=800&q=72&auto=format&fit=crop',
@@ -376,7 +384,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 420,
         mrp: 520,
         stock_quantity: 50,
-        image_url: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1586201375761-83865001e31c?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 267,
         image_bg_color: '#E8DCC8',
@@ -387,7 +396,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 165,
         mrp: 190,
         stock_quantity: 80,
-        image_url: 'https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 555,
         image_bg_color: '#E9C46A',
@@ -398,7 +408,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         delivery_eta_minutes: 30,
         price: 210,
         stock_quantity: 40,
-        image_url: 'https://images.unsplash.com/photo-1564890369478-c89ca6d9cde9?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1564890369478-c89ca6d9cde9?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 267,
         image_bg_color: '#C89F5F',
@@ -408,7 +419,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         name: 'Watermelon 1kg',
         price: 48,
         stock_quantity: 100,
-        image_url: 'https://images.unsplash.com/photo-1587049352846-4a222e784d38?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1587049352846-4a222e784d38?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 400,
         image_bg_color: '#EDE7E0',
@@ -419,7 +431,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 249,
         mrp: 349,
         stock_quantity: 40,
-        image_url: 'https://images.unsplash.com/photo-1610832958506-aa56368176cf?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1610832958506-aa56368176cf?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 267,
         image_bg_color: '#F3E8D2',
@@ -431,7 +444,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 499,
         mrp: 699,
         stock_quantity: 30,
-        image_url: 'https://images.unsplash.com/photo-1604719312566-8912e9227c6a?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1604719312566-8912e9227c6a?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 267,
         image_bg_color: '#E5E7EB',
@@ -444,8 +458,10 @@ const MARKETPLACES: MarketplaceSeed[] = [
     ownerEmail: 'seller2@dukaanhub.local',
     name: 'Trendy Threads Boutique',
     description: 'Ethnic and western wear for women.',
-    logo_url: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?w=200&q=72&auto=format&fit=crop',
-    banner_url: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?w=800&q=72&auto=format&fit=crop',
+    logo_url:
+      'https://images.unsplash.com/photo-1441986300917-64674bd600d8?w=200&q=72&auto=format&fit=crop',
+    banner_url:
+      'https://images.unsplash.com/photo-1441986300917-64674bd600d8?w=800&q=72&auto=format&fit=crop',
     images: [
       'https://images.unsplash.com/photo-1441986300917-64674bd600d8?w=800&q=72&auto=format&fit=crop',
       'https://images.unsplash.com/photo-1469334031218-e382a71b716b?w=800&q=72&auto=format&fit=crop',
@@ -470,7 +486,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 899,
         mrp: 1299,
         stock_quantity: 20,
-        image_url: 'https://images.unsplash.com/photo-1595777457583-95e059d581b8?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1595777457583-95e059d581b8?w=400&q=72&auto=format&fit=crop',
         image_bg_color: '#C9A7A0',
         category: 'ethnic-wear',
       },
@@ -479,7 +496,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 1499,
         mrp: 1999,
         stock_quantity: 12,
-        image_url: 'https://images.unsplash.com/photo-1610030469983-98e550d6193c?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1610030469983-98e550d6193c?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 600,
         image_bg_color: '#A3546E',
@@ -489,7 +507,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         name: 'Handbag',
         price: 699,
         stock_quantity: 18,
-        image_url: 'https://images.unsplash.com/photo-1584917865442-de89df76afd3?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1584917865442-de89df76afd3?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 533,
         image_bg_color: '#B08968',
@@ -501,7 +520,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 799,
         mrp: 1299,
         stock_quantity: 20,
-        image_url: 'https://images.unsplash.com/photo-1483985988355-763728e1935b?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1483985988355-763728e1935b?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 600,
         image_bg_color: '#7F1D1D',
@@ -513,7 +533,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 999,
         mrp: 1599,
         stock_quantity: 12,
-        image_url: 'https://images.unsplash.com/photo-1529139574466-a303027c1d8b?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1529139574466-a303027c1d8b?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 600,
         image_bg_color: '#0F766E',
@@ -525,7 +546,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 1299,
         mrp: 1899,
         stock_quantity: 10,
-        image_url: 'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 267,
         image_bg_color: '#F5F0E8',
@@ -538,9 +560,13 @@ const MARKETPLACES: MarketplaceSeed[] = [
     ownerEmail: 'seller3@dukaanhub.local',
     name: 'TechZone Electronics',
     description: 'Mobiles, accessories and gadgets.',
-    logo_url: 'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=200&q=72&auto=format&fit=crop',
-    banner_url: 'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=800&q=72&auto=format&fit=crop',
-    images: ['https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=800&q=72&auto=format&fit=crop'],
+    logo_url:
+      'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=200&q=72&auto=format&fit=crop',
+    banner_url:
+      'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=800&q=72&auto=format&fit=crop',
+    images: [
+      'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=800&q=72&auto=format&fit=crop',
+    ],
     amenities: ['Warranty provided', 'Installation support', 'Cash on delivery'],
     category: 'Electronics',
     delivery_eta_minutes: 1440,
@@ -559,7 +585,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 1299,
         mrp: 1999,
         stock_quantity: 30,
-        image_url: 'https://images.unsplash.com/photo-1590658268037-6bf12165a8df?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1590658268037-6bf12165a8df?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 225,
         image_bg_color: '#3F4750',
@@ -569,7 +596,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         name: 'Phone Case',
         price: 299,
         stock_quantity: 60,
-        image_url: 'https://images.unsplash.com/photo-1592899677977-9c10ca588bbd?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1592899677977-9c10ca588bbd?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 707,
         image_bg_color: '#6B7280',
@@ -581,7 +609,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 1499,
         mrp: 2499,
         stock_quantity: 35,
-        image_url: 'https://images.unsplash.com/photo-1583394838336-acd977736f90?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1583394838336-acd977736f90?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 400,
         image_bg_color: '#E5E7EB',
@@ -593,7 +622,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 15999,
         mrp: 19999,
         stock_quantity: 15,
-        image_url: 'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 267,
         image_bg_color: '#E0F2FE',
@@ -606,9 +636,13 @@ const MARKETPLACES: MarketplaceSeed[] = [
     ownerEmail: 'seller@dukaanhub.local',
     name: 'FreshBake Bakery',
     description: 'Cakes, breads and fresh pastries.',
-    logo_url: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=200&q=72&auto=format&fit=crop',
-    banner_url: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=800&q=72&auto=format&fit=crop',
-    images: ['https://images.unsplash.com/photo-1509440159596-0249088772ff?w=800&q=72&auto=format&fit=crop'],
+    logo_url:
+      'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=200&q=72&auto=format&fit=crop',
+    banner_url:
+      'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=800&q=72&auto=format&fit=crop',
+    images: [
+      'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=800&q=72&auto=format&fit=crop',
+    ],
     amenities: ['Same-day delivery', 'Cash on delivery'],
     category: 'Food',
     delivery_eta_minutes: 60,
@@ -630,7 +664,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 650,
         mrp: 800,
         stock_quantity: 10,
-        image_url: 'https://images.unsplash.com/photo-1578985545062-69928b1d9587?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1578985545062-69928b1d9587?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 294,
         image_bg_color: '#5A3825',
@@ -641,7 +676,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         is_veg: true,
         price: 120,
         stock_quantity: 25,
-        image_url: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 266,
         image_bg_color: '#C99A5B',
@@ -654,7 +690,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 299,
         mrp: 399,
         stock_quantity: 20,
-        image_url: 'https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 267,
         image_bg_color: '#7C2D12',
@@ -667,7 +704,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 249,
         mrp: 329,
         stock_quantity: 18,
-        image_url: 'https://images.unsplash.com/photo-1473093295043-cdd812d0e601?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1473093295043-cdd812d0e601?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 300,
         image_bg_color: '#F5F5DC',
@@ -680,7 +718,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 199,
         mrp: 279,
         stock_quantity: 22,
-        image_url: 'https://images.unsplash.com/photo-1521305916504-4a1121188589?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1521305916504-4a1121188589?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 267,
         image_bg_color: '#92400E',
@@ -693,9 +732,13 @@ const MARKETPLACES: MarketplaceSeed[] = [
     ownerEmail: 'seller2@dukaanhub.local',
     name: 'Home Decor Studio',
     description: 'Handcrafted decor and gifts.',
-    logo_url: 'https://images.unsplash.com/photo-1513694203232-719a280e022f?w=200&q=72&auto=format&fit=crop',
-    banner_url: 'https://images.unsplash.com/photo-1513694203232-719a280e022f?w=800&q=72&auto=format&fit=crop',
-    images: ['https://images.unsplash.com/photo-1513694203232-719a280e022f?w=800&q=72&auto=format&fit=crop'],
+    logo_url:
+      'https://images.unsplash.com/photo-1513694203232-719a280e022f?w=200&q=72&auto=format&fit=crop',
+    banner_url:
+      'https://images.unsplash.com/photo-1513694203232-719a280e022f?w=800&q=72&auto=format&fit=crop',
+    images: [
+      'https://images.unsplash.com/photo-1513694203232-719a280e022f?w=800&q=72&auto=format&fit=crop',
+    ],
     amenities: ['Wholesaler discount', 'Bulk vending only', 'Paid delivery'],
     category: 'Home',
     delivery_eta_minutes: 2880,
@@ -715,7 +758,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         name: 'Wall Hanging',
         price: 799,
         stock_quantity: 15,
-        image_url: 'https://images.unsplash.com/photo-1513694203232-719a280e022f?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1513694203232-719a280e022f?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 267,
         image_bg_color: '#8C7A6B',
@@ -727,7 +771,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 4999,
         mrp: 6999,
         stock_quantity: 8,
-        image_url: 'https://images.unsplash.com/photo-1586023492125-27b2c045efd7?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1586023492125-27b2c045efd7?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 267,
         image_bg_color: '#E7E5E4',
@@ -739,7 +784,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 2499,
         mrp: 3499,
         stock_quantity: 14,
-        image_url: 'https://images.unsplash.com/photo-1556911220-bff31c812dba?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1556911220-bff31c812dba?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 267,
         image_bg_color: '#E5E7EB',
@@ -752,9 +798,13 @@ const MARKETPLACES: MarketplaceSeed[] = [
     ownerEmail: 'seller3@dukaanhub.local',
     name: 'FitFuel Supplements',
     description: 'Protein, vitamins and fitness gear.',
-    logo_url: 'https://images.unsplash.com/photo-1517836357463-d25dfeac3438?w=200&q=72&auto=format&fit=crop',
-    banner_url: 'https://images.unsplash.com/photo-1517836357463-d25dfeac3438?w=800&q=72&auto=format&fit=crop',
-    images: ['https://images.unsplash.com/photo-1517836357463-d25dfeac3438?w=800&q=72&auto=format&fit=crop'],
+    logo_url:
+      'https://images.unsplash.com/photo-1517836357463-d25dfeac3438?w=200&q=72&auto=format&fit=crop',
+    banner_url:
+      'https://images.unsplash.com/photo-1517836357463-d25dfeac3438?w=800&q=72&auto=format&fit=crop',
+    images: [
+      'https://images.unsplash.com/photo-1517836357463-d25dfeac3438?w=800&q=72&auto=format&fit=crop',
+    ],
     amenities: ['Free delivery', 'Cash on delivery'],
     category: 'Health',
     delivery_eta_minutes: 720,
@@ -773,7 +823,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 1899,
         mrp: 2499,
         stock_quantity: 25,
-        image_url: 'https://images.unsplash.com/photo-1579722821273-0f6c7d44362f?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1579722821273-0f6c7d44362f?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 600,
         image_bg_color: '#4B5563',
@@ -785,7 +836,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 349,
         mrp: 499,
         stock_quantity: 60,
-        image_url: 'https://images.unsplash.com/photo-1631549916768-4119b2e5f926?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1631549916768-4119b2e5f926?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 267,
         image_bg_color: '#DBEAFE',
@@ -797,7 +849,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 199,
         mrp: 299,
         stock_quantity: 80,
-        image_url: 'https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 267,
         image_bg_color: '#BFDBFE',
@@ -810,8 +863,10 @@ const MARKETPLACES: MarketplaceSeed[] = [
     ownerEmail: 'seller2@dukaanhub.local',
     name: 'GlowKart Beauty',
     description: 'Makeup, skincare and personal care essentials.',
-    logo_url: 'https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?w=200&q=72&auto=format&fit=crop',
-    banner_url: 'https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?w=800&q=72&auto=format&fit=crop',
+    logo_url:
+      'https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?w=200&q=72&auto=format&fit=crop',
+    banner_url:
+      'https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?w=800&q=72&auto=format&fit=crop',
     images: [
       'https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?w=800&q=72&auto=format&fit=crop',
       'https://images.unsplash.com/photo-1571781926291-c477ebfd024b?w=800&q=72&auto=format&fit=crop',
@@ -835,7 +890,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 899,
         mrp: 1299,
         stock_quantity: 25,
-        image_url: 'https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 267,
         image_bg_color: '#FBCFE8',
@@ -847,7 +903,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 749,
         mrp: 1099,
         stock_quantity: 30,
-        image_url: 'https://images.unsplash.com/photo-1571781926291-c477ebfd024b?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1571781926291-c477ebfd024b?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 267,
         image_bg_color: '#E9D5FF',
@@ -859,7 +916,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 599,
         mrp: 899,
         stock_quantity: 40,
-        image_url: 'https://images.unsplash.com/photo-1515377905703-c4788e51af15?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1515377905703-c4788e51af15?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 267,
         image_bg_color: '#1F2937',
@@ -872,8 +930,10 @@ const MARKETPLACES: MarketplaceSeed[] = [
     ownerEmail: 'seller3@dukaanhub.local',
     name: 'PaperNest Stationery',
     description: 'Notebooks, pens and office supplies.',
-    logo_url: 'https://images.unsplash.com/photo-1456735190827-d1262f71b8a3?w=200&q=72&auto=format&fit=crop',
-    banner_url: 'https://images.unsplash.com/photo-1456735190827-d1262f71b8a3?w=800&q=72&auto=format&fit=crop',
+    logo_url:
+      'https://images.unsplash.com/photo-1456735190827-d1262f71b8a3?w=200&q=72&auto=format&fit=crop',
+    banner_url:
+      'https://images.unsplash.com/photo-1456735190827-d1262f71b8a3?w=800&q=72&auto=format&fit=crop',
     images: [
       'https://images.unsplash.com/photo-1456735190827-d1262f71b8a3?w=800&q=72&auto=format&fit=crop',
       'https://images.unsplash.com/photo-1517842645767-c639042777db?w=800&q=72&auto=format&fit=crop',
@@ -899,7 +959,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 499,
         mrp: 699,
         stock_quantity: 50,
-        image_url: 'https://images.unsplash.com/photo-1456735190827-d1262f71b8a3?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1456735190827-d1262f71b8a3?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 267,
         image_bg_color: '#FDE68A',
@@ -911,7 +972,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         price: 299,
         mrp: 449,
         stock_quantity: 70,
-        image_url: 'https://images.unsplash.com/photo-1517842645767-c639042777db?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1517842645767-c639042777db?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 267,
         image_bg_color: '#FEF3C7',
@@ -924,8 +986,10 @@ const MARKETPLACES: MarketplaceSeed[] = [
     ownerEmail: 'seller@dukaanhub.local',
     name: 'QuickFix Services',
     description: 'Home cleaning, repairs and handy services at your doorstep.',
-    logo_url: 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=200&q=72&auto=format&fit=crop',
-    banner_url: 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=800&q=72&auto=format&fit=crop',
+    logo_url:
+      'https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=200&q=72&auto=format&fit=crop',
+    banner_url:
+      'https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=800&q=72&auto=format&fit=crop',
     images: [
       'https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=800&q=72&auto=format&fit=crop',
       'https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=800&q=72&auto=format&fit=crop',
@@ -951,7 +1015,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         listing_type: 'service',
         duration_minutes: 180,
         stock_quantity: 20,
-        image_url: 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 267,
         image_bg_color: '#CCFBF1',
@@ -965,7 +1030,8 @@ const MARKETPLACES: MarketplaceSeed[] = [
         listing_type: 'service',
         duration_minutes: 60,
         stock_quantity: 30,
-        image_url: 'https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=400&q=72&auto=format&fit=crop',
+        image_url:
+          'https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=400&q=72&auto=format&fit=crop',
         image_width: 400,
         image_height: 267,
         image_bg_color: '#FEF3C7',
@@ -1186,8 +1252,7 @@ async function seed(): Promise<void> {
           seedProduct.listing_type === 'service'
             ? null
             : (seedProduct.delivery_eta_minutes ?? null),
-        is_veg:
-          seedProduct.listing_type === 'service' ? null : (seedProduct.is_veg ?? null),
+        is_veg: seedProduct.listing_type === 'service' ? null : (seedProduct.is_veg ?? null),
         stock_quantity: seedProduct.stock_quantity,
         image_url: seedProduct.image_url ?? null,
         image_width: seedProduct.image_width ?? null,
@@ -1305,12 +1370,10 @@ async function seed(): Promise<void> {
     {
       marketplaceSlug: 'sharma-kirana',
       title: 'Fresh groceries in 30 minutes',
-      media_urls: [
-        DEMO_CAROUSEL_VIDEOS.productPick,
-        DEMO_CAROUSEL_VIDEOS.dealReel,
-      ],
+      media_urls: [DEMO_CAROUSEL_VIDEOS.productPick, DEMO_CAROUSEL_VIDEOS.dealReel],
       media_type: 'status_video',
-      poster_url: 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=800&q=72&auto=format&fit=crop',
+      poster_url:
+        'https://images.unsplash.com/photo-1542838132-92c53300491e?w=800&q=72&auto=format&fit=crop',
       thumbnail_urls: [
         'https://images.unsplash.com/photo-1578985545062-69928b1d9587?w=800&q=72&auto=format&fit=crop',
         'https://images.unsplash.com/photo-1590658268037-6bf12165a8df?w=800&q=72&auto=format&fit=crop',
@@ -1330,7 +1393,8 @@ async function seed(): Promise<void> {
       title: 'Same-day cakes & bakes',
       media_urls: [DEMO_CAROUSEL_VIDEOS.bakeryPick],
       media_type: 'video',
-      poster_url: 'https://images.unsplash.com/photo-1578985545062-69928b1d9587?w=800&q=72&auto=format&fit=crop',
+      poster_url:
+        'https://images.unsplash.com/photo-1578985545062-69928b1d9587?w=800&q=72&auto=format&fit=crop',
       video_orientation: 'landscape',
       link_url: '/marketplace/freshbake',
       sort_order: 2,
@@ -1344,7 +1408,8 @@ async function seed(): Promise<void> {
       title: 'Latest audio deals',
       media_urls: [DEMO_CAROUSEL_VIDEOS.storeTour],
       media_type: 'video',
-      poster_url: 'https://images.unsplash.com/photo-1590658268037-6bf12165a8df?w=800&q=72&auto=format&fit=crop',
+      poster_url:
+        'https://images.unsplash.com/photo-1590658268037-6bf12165a8df?w=800&q=72&auto=format&fit=crop',
       video_orientation: 'landscape',
       link_url: '/marketplace/techzone',
       sort_order: 3,
@@ -1370,7 +1435,9 @@ async function seed(): Promise<void> {
     {
       marketplaceSlug: 'sharma-kirana',
       title: 'Everyday essentials',
-      media_urls: ['https://images.unsplash.com/photo-1542838132-92c53300491e?w=800&q=72&auto=format&fit=crop'],
+      media_urls: [
+        'https://images.unsplash.com/photo-1542838132-92c53300491e?w=800&q=72&auto=format&fit=crop',
+      ],
       media_type: 'image',
       link_url: '/marketplace/sharma-kirana',
       sort_order: 5,
@@ -1434,21 +1501,27 @@ async function seed(): Promise<void> {
   // category index, which mismatched most categories).
   const sectionImagesByCategory: Record<string, { banner: string[]; promo: string[] }> = {
     grocery: {
-      banner: ['https://images.unsplash.com/photo-1542838132-92c53300491e?w=1400&q=72&auto=format&fit=crop'],
+      banner: [
+        'https://images.unsplash.com/photo-1542838132-92c53300491e?w=1400&q=72&auto=format&fit=crop',
+      ],
       promo: [
         'https://images.unsplash.com/photo-1604719312566-8912e9227c6a?w=1200&q=72&auto=format&fit=crop',
         'https://images.unsplash.com/photo-1610832958506-aa56368176cf?w=1200&q=72&auto=format&fit=crop',
       ],
     },
     electronics: {
-      banner: ['https://images.unsplash.com/photo-1498049794561-7780e7231661?w=1400&q=72&auto=format&fit=crop'],
+      banner: [
+        'https://images.unsplash.com/photo-1498049794561-7780e7231661?w=1400&q=72&auto=format&fit=crop',
+      ],
       promo: [
         'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=1200&q=72&auto=format&fit=crop',
         'https://images.unsplash.com/photo-1583394838336-acd977736f90?w=1200&q=72&auto=format&fit=crop',
       ],
     },
     fashion: {
-      banner: ['https://images.unsplash.com/photo-1445205170230-053b83016050?w=1400&q=72&auto=format&fit=crop'],
+      banner: [
+        'https://images.unsplash.com/photo-1445205170230-053b83016050?w=1400&q=72&auto=format&fit=crop',
+      ],
       promo: [
         'https://images.unsplash.com/photo-1483985988355-763728e1935b?w=1200&q=72&auto=format&fit=crop',
         'https://images.unsplash.com/photo-1529139574466-a303027c1d8b?w=1200&q=72&auto=format&fit=crop',
@@ -1456,7 +1529,9 @@ async function seed(): Promise<void> {
       ],
     },
     food: {
-      banner: ['https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=1400&q=72&auto=format&fit=crop'],
+      banner: [
+        'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=1400&q=72&auto=format&fit=crop',
+      ],
       promo: [
         'https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?w=1200&q=72&auto=format&fit=crop',
         'https://images.unsplash.com/photo-1473093295043-cdd812d0e601?w=1200&q=72&auto=format&fit=crop',
@@ -1464,56 +1539,232 @@ async function seed(): Promise<void> {
       ],
     },
     beauty: {
-      banner: ['https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?w=1400&q=72&auto=format&fit=crop'],
+      banner: [
+        'https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?w=1400&q=72&auto=format&fit=crop',
+      ],
       promo: [
         'https://images.unsplash.com/photo-1571781926291-c477ebfd024b?w=1200&q=72&auto=format&fit=crop',
         'https://images.unsplash.com/photo-1515377905703-c4788e51af15?w=1200&q=72&auto=format&fit=crop',
       ],
     },
     health: {
-      banner: ['https://images.unsplash.com/photo-1505751172876-fa1923c5c528?w=1400&q=72&auto=format&fit=crop'],
+      banner: [
+        'https://images.unsplash.com/photo-1505751172876-fa1923c5c528?w=1400&q=72&auto=format&fit=crop',
+      ],
       promo: [
         'https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=1200&q=72&auto=format&fit=crop',
         'https://images.unsplash.com/photo-1631549916768-4119b2e5f926?w=1200&q=72&auto=format&fit=crop',
       ],
     },
     home: {
-      banner: ['https://images.unsplash.com/photo-1586023492125-27b2c045efd7?w=1400&q=72&auto=format&fit=crop'],
-      promo: ['https://images.unsplash.com/photo-1556911220-bff31c812dba?w=1200&q=72&auto=format&fit=crop'],
+      banner: [
+        'https://images.unsplash.com/photo-1586023492125-27b2c045efd7?w=1400&q=72&auto=format&fit=crop',
+      ],
+      promo: [
+        'https://images.unsplash.com/photo-1556911220-bff31c812dba?w=1200&q=72&auto=format&fit=crop',
+      ],
     },
     stationery: {
-      banner: ['https://images.unsplash.com/photo-1456735190827-d1262f71b8a3?w=1400&q=72&auto=format&fit=crop'],
-      promo: ['https://images.unsplash.com/photo-1517842645767-c639042777db?w=1200&q=72&auto=format&fit=crop'],
+      banner: [
+        'https://images.unsplash.com/photo-1456735190827-d1262f71b8a3?w=1400&q=72&auto=format&fit=crop',
+      ],
+      promo: [
+        'https://images.unsplash.com/photo-1517842645767-c639042777db?w=1200&q=72&auto=format&fit=crop',
+      ],
     },
     services: {
-      banner: ['https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=1400&q=72&auto=format&fit=crop'],
-      promo: ['https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=1200&q=72&auto=format&fit=crop'],
+      banner: [
+        'https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=1400&q=72&auto=format&fit=crop',
+      ],
+      promo: [
+        'https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=1200&q=72&auto=format&fit=crop',
+      ],
     },
   };
   const sectionImagesFor = (key: string) =>
     sectionImagesByCategory[key === 'stationary' ? 'stationery' : key] ??
     sectionImagesByCategory.grocery;
   const explicitSectionAds: any[] = [
-    { title: 'Grocery section banner', media_urls: ['https://images.unsplash.com/photo-1542838132-92c53300491e?w=1400&q=72&auto=format&fit=crop'], category: 'Grocery', placement: 'section_banner', sort_order: 10 },
-    { title: 'Grocery promo deals', media_urls: ['https://images.unsplash.com/photo-1604719312566-8912e9227c6a?w=1200&q=72&auto=format&fit=crop'], category: 'Grocery', placement: 'section_promo', sort_order: 11 },
-    { title: 'Grocery promo fresh picks', media_urls: ['https://images.unsplash.com/photo-1610832958506-aa56368176cf?w=1200&q=72&auto=format&fit=crop'], category: 'Grocery', placement: 'section_promo', sort_order: 12 },
-    { title: 'Electronics section banner', media_urls: ['https://images.unsplash.com/photo-1498049794561-7780e7231661?w=1400&q=72&auto=format&fit=crop'], category: 'Electronics', placement: 'section_banner', sort_order: 20 },
-    { title: 'Electronics promo gadgets', media_urls: ['https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=1200&q=72&auto=format&fit=crop'], category: 'Electronics', placement: 'section_promo', sort_order: 21 },
-    { title: 'Electronics promo accessories', media_urls: ['https://images.unsplash.com/photo-1583394838336-acd977736f90?w=1200&q=72&auto=format&fit=crop'], category: 'Electronics', placement: 'section_promo', sort_order: 22 },
-    { title: 'Fashion section banner', media_urls: ['https://images.unsplash.com/photo-1445205170230-053b83016050?w=1400&q=72&auto=format&fit=crop'], category: 'Fashion', placement: 'section_banner', sort_order: 30 },
-    { title: 'Fashion promo styles', media_urls: ['https://images.unsplash.com/photo-1483985988355-763728e1935b?w=1200&q=72&auto=format&fit=crop'], category: 'Fashion', placement: 'section_promo', sort_order: 31 },
-    { title: 'Fashion promo trends', media_urls: ['https://images.unsplash.com/photo-1529139574466-a303027c1d8b?w=1200&q=72&auto=format&fit=crop'], category: 'Fashion', placement: 'section_promo', sort_order: 32 },
-    { title: 'Fashion promo looks', media_urls: ['https://images.unsplash.com/photo-1490481651871-ab68de25d43d?w=1200&q=72&auto=format&fit=crop'], category: 'Fashion', placement: 'section_promo', sort_order: 33 },
-    { title: 'Food section banner', media_urls: ['https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=1400&q=72&auto=format&fit=crop'], category: 'Food', placement: 'section_banner', sort_order: 40 },
-    { title: 'Food promo treats', media_urls: ['https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?w=1200&q=72&auto=format&fit=crop'], category: 'Food', placement: 'section_promo', sort_order: 41 },
-    { title: 'Food promo bites', media_urls: ['https://images.unsplash.com/photo-1473093295043-cdd812d0e601?w=1200&q=72&auto=format&fit=crop'], category: 'Food', placement: 'section_promo', sort_order: 42 },
-    { title: 'Food promo cravings', media_urls: ['https://images.unsplash.com/photo-1521305916504-4a1121188589?w=1200&q=72&auto=format&fit=crop'], category: 'Food', placement: 'section_promo', sort_order: 43 },
-    { title: 'Beauty section banner', media_urls: ['https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?w=1400&q=72&auto=format&fit=crop'], category: 'Beauty', placement: 'section_banner', sort_order: 50 },
-    { title: 'Beauty promo picks', media_urls: ['https://images.unsplash.com/photo-1571781926291-c477ebfd024b?w=1200&q=72&auto=format&fit=crop'], category: 'Beauty', placement: 'section_promo', sort_order: 51 },
-    { title: 'Health section banner', media_urls: ['https://images.unsplash.com/photo-1505751172876-fa1923c5c528?w=1400&q=72&auto=format&fit=crop'], category: 'Health', placement: 'section_banner', sort_order: 60 },
-    { title: 'Health promo wellness', media_urls: ['https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=1200&q=72&auto=format&fit=crop'], category: 'Health', placement: 'section_promo', sort_order: 61 },
-    { title: 'Health promo care', media_urls: ['https://images.unsplash.com/photo-1631549916768-4119b2e5f926?w=1200&q=72&auto=format&fit=crop'], category: 'Health', placement: 'section_promo', sort_order: 62 },
-    { title: 'Health promo essentials', media_urls: ['https://images.unsplash.com/photo-1505751172876-fa1923c5c528?w=1200&q=72&auto=format&fit=crop'], category: 'Health', placement: 'section_promo', sort_order: 63 },
+    {
+      title: 'Grocery section banner',
+      media_urls: [
+        'https://images.unsplash.com/photo-1542838132-92c53300491e?w=1400&q=72&auto=format&fit=crop',
+      ],
+      category: 'Grocery',
+      placement: 'section_banner',
+      sort_order: 10,
+    },
+    {
+      title: 'Grocery promo deals',
+      media_urls: [
+        'https://images.unsplash.com/photo-1604719312566-8912e9227c6a?w=1200&q=72&auto=format&fit=crop',
+      ],
+      category: 'Grocery',
+      placement: 'section_promo',
+      sort_order: 11,
+    },
+    {
+      title: 'Grocery promo fresh picks',
+      media_urls: [
+        'https://images.unsplash.com/photo-1610832958506-aa56368176cf?w=1200&q=72&auto=format&fit=crop',
+      ],
+      category: 'Grocery',
+      placement: 'section_promo',
+      sort_order: 12,
+    },
+    {
+      title: 'Electronics section banner',
+      media_urls: [
+        'https://images.unsplash.com/photo-1498049794561-7780e7231661?w=1400&q=72&auto=format&fit=crop',
+      ],
+      category: 'Electronics',
+      placement: 'section_banner',
+      sort_order: 20,
+    },
+    {
+      title: 'Electronics promo gadgets',
+      media_urls: [
+        'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=1200&q=72&auto=format&fit=crop',
+      ],
+      category: 'Electronics',
+      placement: 'section_promo',
+      sort_order: 21,
+    },
+    {
+      title: 'Electronics promo accessories',
+      media_urls: [
+        'https://images.unsplash.com/photo-1583394838336-acd977736f90?w=1200&q=72&auto=format&fit=crop',
+      ],
+      category: 'Electronics',
+      placement: 'section_promo',
+      sort_order: 22,
+    },
+    {
+      title: 'Fashion section banner',
+      media_urls: [
+        'https://images.unsplash.com/photo-1445205170230-053b83016050?w=1400&q=72&auto=format&fit=crop',
+      ],
+      category: 'Fashion',
+      placement: 'section_banner',
+      sort_order: 30,
+    },
+    {
+      title: 'Fashion promo styles',
+      media_urls: [
+        'https://images.unsplash.com/photo-1483985988355-763728e1935b?w=1200&q=72&auto=format&fit=crop',
+      ],
+      category: 'Fashion',
+      placement: 'section_promo',
+      sort_order: 31,
+    },
+    {
+      title: 'Fashion promo trends',
+      media_urls: [
+        'https://images.unsplash.com/photo-1529139574466-a303027c1d8b?w=1200&q=72&auto=format&fit=crop',
+      ],
+      category: 'Fashion',
+      placement: 'section_promo',
+      sort_order: 32,
+    },
+    {
+      title: 'Fashion promo looks',
+      media_urls: [
+        'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?w=1200&q=72&auto=format&fit=crop',
+      ],
+      category: 'Fashion',
+      placement: 'section_promo',
+      sort_order: 33,
+    },
+    {
+      title: 'Food section banner',
+      media_urls: [
+        'https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=1400&q=72&auto=format&fit=crop',
+      ],
+      category: 'Food',
+      placement: 'section_banner',
+      sort_order: 40,
+    },
+    {
+      title: 'Food promo treats',
+      media_urls: [
+        'https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?w=1200&q=72&auto=format&fit=crop',
+      ],
+      category: 'Food',
+      placement: 'section_promo',
+      sort_order: 41,
+    },
+    {
+      title: 'Food promo bites',
+      media_urls: [
+        'https://images.unsplash.com/photo-1473093295043-cdd812d0e601?w=1200&q=72&auto=format&fit=crop',
+      ],
+      category: 'Food',
+      placement: 'section_promo',
+      sort_order: 42,
+    },
+    {
+      title: 'Food promo cravings',
+      media_urls: [
+        'https://images.unsplash.com/photo-1521305916504-4a1121188589?w=1200&q=72&auto=format&fit=crop',
+      ],
+      category: 'Food',
+      placement: 'section_promo',
+      sort_order: 43,
+    },
+    {
+      title: 'Beauty section banner',
+      media_urls: [
+        'https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?w=1400&q=72&auto=format&fit=crop',
+      ],
+      category: 'Beauty',
+      placement: 'section_banner',
+      sort_order: 50,
+    },
+    {
+      title: 'Beauty promo picks',
+      media_urls: [
+        'https://images.unsplash.com/photo-1571781926291-c477ebfd024b?w=1200&q=72&auto=format&fit=crop',
+      ],
+      category: 'Beauty',
+      placement: 'section_promo',
+      sort_order: 51,
+    },
+    {
+      title: 'Health section banner',
+      media_urls: [
+        'https://images.unsplash.com/photo-1505751172876-fa1923c5c528?w=1400&q=72&auto=format&fit=crop',
+      ],
+      category: 'Health',
+      placement: 'section_banner',
+      sort_order: 60,
+    },
+    {
+      title: 'Health promo wellness',
+      media_urls: [
+        'https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=1200&q=72&auto=format&fit=crop',
+      ],
+      category: 'Health',
+      placement: 'section_promo',
+      sort_order: 61,
+    },
+    {
+      title: 'Health promo care',
+      media_urls: [
+        'https://images.unsplash.com/photo-1631549916768-4119b2e5f926?w=1200&q=72&auto=format&fit=crop',
+      ],
+      category: 'Health',
+      placement: 'section_promo',
+      sort_order: 62,
+    },
+    {
+      title: 'Health promo essentials',
+      media_urls: [
+        'https://images.unsplash.com/photo-1505751172876-fa1923c5c528?w=1200&q=72&auto=format&fit=crop',
+      ],
+      category: 'Health',
+      placement: 'section_promo',
+      sort_order: 63,
+    },
   ];
   // Crafted Grocery hero banner: uploaded to the S3-compatible public bucket
   // (Supabase Storage) by `npm run sync:public-assets`. The DB stores the
@@ -1524,7 +1775,10 @@ async function seed(): Promise<void> {
     '/public/assets/grocery-demo-banner.svg';
   const explicitBannerTitles = new Set(explicitSectionAds.map((a: any) => a.title));
   for (const ad of explicitSectionAds) {
-    const existing = await prisma.ad.findFirst({ where: { title: ad.title, marketplace_id: null }, select: { id: true } });
+    const existing = await prisma.ad.findFirst({
+      where: { title: ad.title, marketplace_id: null },
+      select: { id: true },
+    });
     const isGroceryBanner = ad.title === 'Grocery section banner';
     const data = {
       marketplace_id: null,
@@ -1556,7 +1810,10 @@ async function seed(): Promise<void> {
 
   const noPromoCards = new Set(['electronics', 'food', 'beauty', 'services']);
   const noSecondBannerCarousel = new Set(['home', 'stationary', 'stationery']);
-  const rootCategories = await prisma.category.findMany({ where: { parent_id: null }, select: { name: true } });
+  const rootCategories = await prisma.category.findMany({
+    where: { parent_id: null },
+    select: { name: true },
+  });
   for (let i = 0; i < rootCategories.length; i++) {
     const name = rootCategories[i].name;
     const key = name.toLowerCase().trim();
@@ -1570,7 +1827,10 @@ async function seed(): Promise<void> {
       // Explicit ads above own these titles (correct per-category images);
       // don't overwrite them with the index-based pool below.
       if (explicitBannerTitles.has(bannerTitle)) continue;
-      const existingBanner = await prisma.ad.findFirst({ where: { title: bannerTitle, marketplace_id: null }, select: { id: true } });
+      const existingBanner = await prisma.ad.findFirst({
+        where: { title: bannerTitle, marketplace_id: null },
+        select: { id: true },
+      });
       const bannerData = {
         marketplace_id: null,
         title: bannerTitle,
@@ -1600,7 +1860,10 @@ async function seed(): Promise<void> {
     const promoCount = 4;
     for (let p = 0; p < promoCount; p++) {
       const promoTitle = `${name} promo carousel ${p + 1}`;
-      const existingPromo = await prisma.ad.findFirst({ where: { title: promoTitle, marketplace_id: null }, select: { id: true } });
+      const existingPromo = await prisma.ad.findFirst({
+        where: { title: promoTitle, marketplace_id: null },
+        select: { id: true },
+      });
       const promoData = {
         marketplace_id: null,
         title: promoTitle,
@@ -1630,7 +1893,10 @@ async function seed(): Promise<void> {
     const cardCount = 4;
     for (let p = 0; p < cardCount; p++) {
       const cardTitle = `${name} promo card ${p + 1}`;
-      const existingCard = await prisma.ad.findFirst({ where: { title: cardTitle, marketplace_id: null }, select: { id: true } });
+      const existingCard = await prisma.ad.findFirst({
+        where: { title: cardTitle, marketplace_id: null },
+        select: { id: true },
+      });
       const cardData = {
         marketplace_id: null,
         title: cardTitle,
@@ -1665,9 +1931,15 @@ async function seed(): Promise<void> {
   if (sectionSlotModel?.upsert) {
     const profileOf = (categoryName: string) => {
       const n = categoryName.toLowerCase();
-      if (/(grocery|supermall|mart|daily|vegetable|fruit|kirana|food|snack|breakfast|dairy|bakery)/.test(n)) return 'value';
+      if (
+        /(grocery|supermall|mart|daily|vegetable|fruit|kirana|food|snack|breakfast|dairy|bakery)/.test(
+          n,
+        )
+      )
+        return 'value';
       if (/(electronics|mobile|appliance|gadget|computer|laptop)/.test(n)) return 'tech';
-      if (/(beauty|health|wellness|personal care|pharmacy|skin|makeup|fragrance)/.test(n)) return 'care';
+      if (/(beauty|health|wellness|personal care|pharmacy|skin|makeup|fragrance)/.test(n))
+        return 'care';
       if (/(home|furniture|decor|kitchen|living|garden)/.test(n)) return 'home';
       if (/(fashion|clothing|apparel|jewel|wear|footwear)/.test(n)) return 'style';
       return 'general';
@@ -1675,39 +1947,98 @@ async function seed(): Promise<void> {
     const copyFor = (profile: string, categoryName: string) => {
       switch (profile) {
         case 'value':
-          return { deals: "Deals you can't miss", savings: 'Power up your savings', recommended: `Popular in ${categoryName}` };
+          return {
+            deals: "Deals you can't miss",
+            savings: 'Power up your savings',
+            recommended: `Popular in ${categoryName}`,
+          };
         case 'tech':
-          return { deals: 'Top deals on gadgets', savings: 'Best value picks', recommended: `Popular in ${categoryName}` };
+          return {
+            deals: 'Top deals on gadgets',
+            savings: 'Best value picks',
+            recommended: `Popular in ${categoryName}`,
+          };
         case 'care':
-          return { deals: 'Special offers', savings: '', recommended: `Recommended in ${categoryName}` };
+          return {
+            deals: 'Special offers',
+            savings: '',
+            recommended: `Recommended in ${categoryName}`,
+          };
         case 'home':
-          return { deals: 'Special offers', savings: '', recommended: 'Popular picks for your home' };
+          return {
+            deals: 'Special offers',
+            savings: '',
+            recommended: 'Popular picks for your home',
+          };
         case 'style':
-          return { deals: 'Special offers', savings: '', recommended: `Trending in ${categoryName}` };
+          return {
+            deals: 'Special offers',
+            savings: '',
+            recommended: `Trending in ${categoryName}`,
+          };
         default:
-          return { deals: 'Special offers', savings: 'Best value picks', recommended: `Popular in ${categoryName}` };
+          return {
+            deals: 'Special offers',
+            savings: 'Best value picks',
+            recommended: `Popular in ${categoryName}`,
+          };
       }
     };
     for (const cat of rootCategories) {
       const name = cat.name;
       const key = name.toLowerCase().trim();
       const copy = copyFor(profileOf(name), name);
-      const slots: Array<{ slot: string; enabled: boolean; sort_order: number; title: string | null }> = [
+      const slots: Array<{
+        slot: string;
+        enabled: boolean;
+        sort_order: number;
+        title: string | null;
+      }> = [
         { slot: 'top_banner', enabled: true, sort_order: 1, title: null },
         { slot: 'banner_overlay', enabled: true, sort_order: 2, title: null },
-        { slot: 'promo_carousel', enabled: !noSecondBannerCarousel.has(key), sort_order: 3, title: null },
+        {
+          slot: 'promo_carousel',
+          enabled: !noSecondBannerCarousel.has(key),
+          sort_order: 3,
+          title: null,
+        },
         { slot: 'promo_cards', enabled: !noPromoCards.has(key), sort_order: 4, title: null },
         { slot: 'shop_by_category', enabled: true, sort_order: 5, title: 'Shop by category' },
         { slot: 'deals', enabled: true, sort_order: 6, title: copy.deals },
         { slot: 'top_picks', enabled: true, sort_order: 7, title: 'Top picks for you' },
-        { slot: 'savings', enabled: copy.savings !== '', sort_order: 8, title: copy.savings || null },
+        {
+          slot: 'savings',
+          enabled: copy.savings !== '',
+          sort_order: 8,
+          title: copy.savings || null,
+        },
         { slot: 'recommended', enabled: true, sort_order: 9, title: copy.recommended },
-        { slot: 'top_stores', enabled: true, sort_order: 10, title: `Top ${name.toLowerCase()} stores` },
-        { slot: 'popular_products', enabled: true, sort_order: 11, title: `Popular ${name.toLowerCase()} products` },
+        {
+          slot: 'top_stores',
+          enabled: true,
+          sort_order: 10,
+          title: `Top ${name.toLowerCase()} stores`,
+        },
+        {
+          slot: 'popular_products',
+          enabled: true,
+          sort_order: 11,
+          title: `Popular ${name.toLowerCase()} products`,
+        },
         { slot: 'subcategory_grouped_rails', enabled: true, sort_order: 12, title: null },
         { slot: 'trending', enabled: true, sort_order: 13, title: `🔥 Trending in ${name}` },
-        { slot: 'nearby_stores', enabled: true, sort_order: 14, title: `📍 Nearby ${name.toLowerCase()} stores` },
-        { slot: 'nearby_products', enabled: true, sort_order: 15, title: `🛍️ Nearby ${name.toLowerCase()} products` },
+        {
+          slot: 'nearby_stores',
+          enabled: true,
+          sort_order: 14,
+          title: `📍 Nearby ${name.toLowerCase()} stores`,
+        },
+        {
+          slot: 'nearby_products',
+          enabled: true,
+          sort_order: 15,
+          title: `🛍️ Nearby ${name.toLowerCase()} products`,
+        },
         { slot: 'all_stores_grid', enabled: true, sort_order: 16, title: `All ${name} stores` },
       ];
       const parentDef = CATEGORIES.find((c) => c.name.toLowerCase() === key);
@@ -1721,7 +2052,13 @@ async function seed(): Promise<void> {
         await sectionSlotModel.upsert({
           where: { category_slot: { category: name, slot: s.slot } },
           update: { enabled: s.enabled, sort_order: s.sort_order, title: s.title },
-          create: { category: name, slot: s.slot, enabled: s.enabled, sort_order: s.sort_order, title: s.title },
+          create: {
+            category: name,
+            slot: s.slot,
+            enabled: s.enabled,
+            sort_order: s.sort_order,
+            title: s.title,
+          },
         });
       }
       // Drop `sub:<id>` slots whose subcategory no longer exists (renamed,
@@ -1744,44 +2081,122 @@ async function seed(): Promise<void> {
       }
     }
   } else {
-    console.warn('Skipping section slot seed: Prisma client has no SectionSlot model. Run prisma generate after migration.');
+    console.warn(
+      'Skipping section slot seed: Prisma client has no SectionSlot model. Run prisma generate after migration.',
+    );
   }
 
   // Seed feature-permission matrix defaults: enabled rows per template,
   // derived from each template preset's dimensions (admin-editable afterwards).
   const featurePermissionModel = (prisma as any).featurePermission;
   if (featurePermissionModel?.upsert) {
-    const templatePresets: Record<string, { ownership: string; seller_model: string; business_model: string; customer_segment: string; transaction_model: string }> = {
-      brand_store: { ownership: 'brand', seller_model: 'single_vendor', business_model: 'brand', customer_segment: 'b2b2c', transaction_model: 'direct' },
-      individual_store: { ownership: 'individual', seller_model: 'single_vendor', business_model: 'retailer', customer_segment: 'b2c', transaction_model: 'direct' },
-      retail_store: { ownership: 'company', seller_model: 'single_vendor', business_model: 'retailer', customer_segment: 'b2c', transaction_model: 'direct' },
-      manufacturer_store: { ownership: 'company', seller_model: 'single_vendor', business_model: 'manufacturer', customer_segment: 'b2b', transaction_model: 'bulk' },
-      b2b_store: { ownership: 'company', seller_model: 'single_vendor', business_model: 'manufacturer', customer_segment: 'b2b', transaction_model: 'bulk' },
-      b2c_store: { ownership: 'company', seller_model: 'single_vendor', business_model: 'brand', customer_segment: 'b2c', transaction_model: 'direct' },
-      wholesaler_store: { ownership: 'company', seller_model: 'single_vendor', business_model: 'wholesaler', customer_segment: 'b2b', transaction_model: 'bulk' },
-      distributor_store: { ownership: 'company', seller_model: 'single_vendor', business_model: 'distributor', customer_segment: 'b2b', transaction_model: 'bulk' },
-      multi_vendor_marketplace: { ownership: 'company', seller_model: 'multi_vendor', business_model: 'trader', customer_segment: 'b2b2c', transaction_model: 'direct' },
-      b2b_trading_marketplace: { ownership: 'company', seller_model: 'multi_vendor', business_model: 'trader', customer_segment: 'b2b', transaction_model: 'rfq' },
+    const templatePresets: Record<
+      string,
+      {
+        ownership: string;
+        seller_model: string;
+        business_model: string;
+        customer_segment: string;
+        transaction_model: string;
+      }
+    > = {
+      brand_store: {
+        ownership: 'brand',
+        seller_model: 'single_vendor',
+        business_model: 'brand',
+        customer_segment: 'b2b2c',
+        transaction_model: 'direct',
+      },
+      individual_store: {
+        ownership: 'individual',
+        seller_model: 'single_vendor',
+        business_model: 'retailer',
+        customer_segment: 'b2c',
+        transaction_model: 'direct',
+      },
+      retail_store: {
+        ownership: 'company',
+        seller_model: 'single_vendor',
+        business_model: 'retailer',
+        customer_segment: 'b2c',
+        transaction_model: 'direct',
+      },
+      manufacturer_store: {
+        ownership: 'company',
+        seller_model: 'single_vendor',
+        business_model: 'manufacturer',
+        customer_segment: 'b2b',
+        transaction_model: 'bulk',
+      },
+      b2b_store: {
+        ownership: 'company',
+        seller_model: 'single_vendor',
+        business_model: 'manufacturer',
+        customer_segment: 'b2b',
+        transaction_model: 'bulk',
+      },
+      b2c_store: {
+        ownership: 'company',
+        seller_model: 'single_vendor',
+        business_model: 'brand',
+        customer_segment: 'b2c',
+        transaction_model: 'direct',
+      },
+      wholesaler_store: {
+        ownership: 'company',
+        seller_model: 'single_vendor',
+        business_model: 'wholesaler',
+        customer_segment: 'b2b',
+        transaction_model: 'bulk',
+      },
+      distributor_store: {
+        ownership: 'company',
+        seller_model: 'single_vendor',
+        business_model: 'distributor',
+        customer_segment: 'b2b',
+        transaction_model: 'bulk',
+      },
+      multi_vendor_marketplace: {
+        ownership: 'company',
+        seller_model: 'multi_vendor',
+        business_model: 'trader',
+        customer_segment: 'b2b2c',
+        transaction_model: 'direct',
+      },
+      b2b_trading_marketplace: {
+        ownership: 'company',
+        seller_model: 'multi_vendor',
+        business_model: 'trader',
+        customer_segment: 'b2b',
+        transaction_model: 'rfq',
+      },
     };
     for (const [templateKey, preset] of Object.entries(templatePresets)) {
       const b2c = preset.customer_segment === 'b2c' || preset.customer_segment === 'b2b2c';
       const flags: Record<string, boolean> = {
-        bulkPricing: ['wholesaler', 'distributor', 'manufacturer'].includes(preset.business_model) || preset.transaction_model === 'bulk' || preset.transaction_model === 'rfq',
+        bulkPricing:
+          ['wholesaler', 'distributor', 'manufacturer'].includes(preset.business_model) ||
+          preset.transaction_model === 'bulk' ||
+          preset.transaction_model === 'rfq',
         rfq: preset.transaction_model === 'rfq' || templateKey === 'b2b_trading_marketplace',
         commissions: preset.seller_model === 'multi_vendor',
         promotions: b2c,
         returns: b2c,
-        creditLimits: preset.business_model === 'wholesaler' || preset.business_model === 'distributor',
+        creditLimits:
+          preset.business_model === 'wholesaler' || preset.business_model === 'distributor',
         campaigns: preset.ownership === 'brand' || preset.business_model === 'brand',
         authorizedSellers: preset.ownership === 'brand',
         production: preset.business_model === 'manufacturer',
-        dealerNetwork: preset.business_model === 'distributor' || preset.business_model === 'wholesaler',
+        dealerNetwork:
+          preset.business_model === 'distributor' || preset.business_model === 'wholesaler',
         vendorOnboarding: preset.seller_model === 'multi_vendor',
       };
       for (const [featureKey, enabled] of Object.entries(flags)) {
         if (!enabled) continue;
         await featurePermissionModel.upsert({
-          where: { template_key_feature_key: { template_key: templateKey, feature_key: featureKey } },
+          where: {
+            template_key_feature_key: { template_key: templateKey, feature_key: featureKey },
+          },
           update: { enabled: true },
           create: { template_key: templateKey, feature_key: featureKey, enabled: true },
         });
@@ -1913,19 +2328,77 @@ async function seed(): Promise<void> {
         data: { promised_by_at: promisedKirana, delivered_at: deliveredKirana },
       });
       const historyModel = (prisma as any).orderStatusHistory;
-      if (historyModel?.count && (await historyModel.count({ where: { order_id: kiranaOrderId } })) === 0) {
+      if (
+        historyModel?.count &&
+        (await historyModel.count({ where: { order_id: kiranaOrderId } })) === 0
+      ) {
         const ownerName =
-          (await prisma.user.findUnique({ where: { id: kirana.ownerId }, select: { name: true } }))?.name ?? null;
+          (await prisma.user.findUnique({ where: { id: kirana.ownerId }, select: { name: true } }))
+            ?.name ?? null;
         const base = new Date(kiranaCreatedAt).getTime();
         const at = (mins: number) => new Date(base + mins * 60_000);
         await historyModel.createMany({
           data: [
-            { order_id: kiranaOrderId, status: 'pending', payment_status: 'pending', actor_id: buyerId, actor_role: 'buyer', actor_name: 'Demo Buyer', note: 'Order placed', created_at: at(0) },
-            { order_id: kiranaOrderId, status: 'confirmed', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Payment confirmed (mock)', created_at: at(4) },
-            { order_id: kiranaOrderId, status: 'processing', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Order marked processing', created_at: at(15) },
-            { order_id: kiranaOrderId, status: 'shipped', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Order marked shipped', created_at: at(40) },
-            { order_id: kiranaOrderId, status: 'out_for_delivery', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Out for delivery', created_at: at(65) },
-            { order_id: kiranaOrderId, status: 'delivered', payment_status: 'paid', actor_id: kirana.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Order marked delivered', created_at: at(75) },
+            {
+              order_id: kiranaOrderId,
+              status: 'pending',
+              payment_status: 'pending',
+              actor_id: buyerId,
+              actor_role: 'buyer',
+              actor_name: 'Demo Buyer',
+              note: 'Order placed',
+              created_at: at(0),
+            },
+            {
+              order_id: kiranaOrderId,
+              status: 'confirmed',
+              payment_status: 'paid',
+              actor_id: kirana.ownerId,
+              actor_role: 'seller',
+              actor_name: ownerName,
+              note: 'Payment confirmed (mock)',
+              created_at: at(4),
+            },
+            {
+              order_id: kiranaOrderId,
+              status: 'processing',
+              payment_status: 'paid',
+              actor_id: kirana.ownerId,
+              actor_role: 'seller',
+              actor_name: ownerName,
+              note: 'Order marked processing',
+              created_at: at(15),
+            },
+            {
+              order_id: kiranaOrderId,
+              status: 'shipped',
+              payment_status: 'paid',
+              actor_id: kirana.ownerId,
+              actor_role: 'seller',
+              actor_name: ownerName,
+              note: 'Order marked shipped',
+              created_at: at(40),
+            },
+            {
+              order_id: kiranaOrderId,
+              status: 'out_for_delivery',
+              payment_status: 'paid',
+              actor_id: kirana.ownerId,
+              actor_role: 'seller',
+              actor_name: ownerName,
+              note: 'Out for delivery',
+              created_at: at(65),
+            },
+            {
+              order_id: kiranaOrderId,
+              status: 'delivered',
+              payment_status: 'paid',
+              actor_id: kirana.ownerId,
+              actor_role: 'seller',
+              actor_name: ownerName,
+              note: 'Order marked delivered',
+              created_at: at(75),
+            },
           ],
         });
       }
@@ -2015,19 +2488,369 @@ async function seed(): Promise<void> {
         data: { promised_by_at: promisedBakery },
       });
       const historyModel = (prisma as any).orderStatusHistory;
-      if (historyModel?.count && (await historyModel.count({ where: { order_id: bakeryOrderId } })) === 0) {
+      if (
+        historyModel?.count &&
+        (await historyModel.count({ where: { order_id: bakeryOrderId } })) === 0
+      ) {
         const ownerName =
-          (await prisma.user.findUnique({ where: { id: bakery.ownerId }, select: { name: true } }))?.name ?? null;
+          (await prisma.user.findUnique({ where: { id: bakery.ownerId }, select: { name: true } }))
+            ?.name ?? null;
         const base = new Date(bakeryCreatedAt).getTime();
         const at = (mins: number) => new Date(base + mins * 60_000);
         await historyModel.createMany({
           data: [
-            { order_id: bakeryOrderId, status: 'pending', payment_status: 'pending', actor_id: buyerId, actor_role: 'buyer', actor_name: 'Demo Buyer', note: 'Order placed', created_at: at(0) },
-            { order_id: bakeryOrderId, status: 'confirmed', payment_status: 'pending', actor_id: bakery.ownerId, actor_role: 'seller', actor_name: ownerName, note: 'Order marked confirmed', created_at: at(20) },
+            {
+              order_id: bakeryOrderId,
+              status: 'pending',
+              payment_status: 'pending',
+              actor_id: buyerId,
+              actor_role: 'buyer',
+              actor_name: 'Demo Buyer',
+              note: 'Order placed',
+              created_at: at(0),
+            },
+            {
+              order_id: bakeryOrderId,
+              status: 'confirmed',
+              payment_status: 'pending',
+              actor_id: bakery.ownerId,
+              actor_role: 'seller',
+              actor_name: ownerName,
+              note: 'Order marked confirmed',
+              created_at: at(20),
+            },
           ],
         });
       }
     }
+  }
+
+  // Demo pre-app splash ads (full-screen gate). Multiple ads per frequency; groups are frontend plan blocks.
+  // Mix: local dev-storage uploaded assets + external CDN URLs (for CDN loading demo).
+  const adminUser = await prisma.user.findFirst({
+    where: { email: 'admin@dukaanhub.dev' },
+    select: { id: true },
+  });
+  const sellerUser = await prisma.user.findFirst({
+    where: { email: 'seller@dukaanhub.dev' },
+    select: { id: true },
+  });
+  const buyerUser = await prisma.user.findFirst({
+    where: { email: 'buyer@dukaanhub.dev' },
+    select: { id: true },
+  });
+  const preAppAds = [
+    // once-per-day (admin/system, local uploaded asset)
+    {
+      title: 'Welcome to DukaanHub',
+      media_url: '/public/media/ads/welcome.jpg',
+      media_type: 'image',
+      sponsor_name: 'DukaanHub (Admin local upload / once-per-day)',
+      link_url: null,
+      skip_after_ms: null,
+      frequency: 'once-per-day',
+      is_system: true,
+      is_active: true,
+      sort_order: 1,
+      owner_user_id: adminUser?.id ?? null,
+    },
+    {
+      title: 'Daily essentials reminder',
+      media_url:
+        'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=1200&q=80',
+      media_type: 'image',
+      sponsor_name: 'DukaanHub (CDN demo / once-per-day)',
+      link_url: 'https://dukaanhub-web.vercel.app',
+      skip_after_ms: null,
+      frequency: 'once-per-day',
+      is_system: true,
+      is_active: true,
+      sort_order: 2,
+      owner_user_id: adminUser?.id ?? null,
+    },
+    // every-cold-start (seller local upload + CDN)
+    {
+      title: 'Fresh deals near you',
+      media_url: '/public/media/ads/fresh-deals.jpg',
+      media_type: 'image',
+      sponsor_name: 'Seller (Local upload / every-cold-start)',
+      link_url: 'https://dukaanhub-web.vercel.app',
+      skip_after_ms: null,
+      frequency: 'every-cold-start',
+      is_system: false,
+      is_active: true,
+      sort_order: 3,
+      owner_user_id: sellerUser?.id ?? null,
+    },
+    {
+      title: 'Morning offers',
+      media_url:
+        'https://images.unsplash.com/photo-1604719312566-8912e9227c6a?auto=format&fit=crop&w=1200&q=80',
+      media_type: 'image',
+      sponsor_name: 'Seller (CDN demo / every-cold-start)',
+      link_url: null,
+      skip_after_ms: null,
+      frequency: 'every-cold-start',
+      is_system: false,
+      is_active: true,
+      sort_order: 4,
+      owner_user_id: sellerUser?.id ?? null,
+    },
+    // once-per-session (buyer local upload + CDN gif)
+    {
+      title: 'Flash sale',
+      media_url: '/public/media/ads/flash-sale.gif',
+      media_type: 'gif',
+      sponsor_name: 'Buyer (Local upload GIF / once-per-session)',
+      link_url: null,
+      skip_after_ms: null,
+      frequency: 'once-per-session',
+      is_system: false,
+      is_active: true,
+      sort_order: 5,
+      owner_user_id: buyerUser?.id ?? null,
+    },
+    {
+      title: 'Session special',
+      media_url:
+        'https://images.unsplash.com/photo-1528698827591-e19ccd7bc23d?auto=format&fit=crop&w=1200&q=80',
+      media_type: 'image',
+      sponsor_name: 'Buyer (CDN demo / once-per-session)',
+      link_url: 'https://dukaanhub-web.vercel.app',
+      skip_after_ms: null,
+      frequency: 'once-per-session',
+      is_system: false,
+      is_active: true,
+      sort_order: 6,
+      owner_user_id: buyerUser?.id ?? null,
+    },
+    // once-per-install (seller local video + admin local image)
+    {
+      title: 'Video ad (skippable)',
+      media_url: '/public/media/ads/flower.mp4',
+      media_type: 'video',
+      sponsor_name: 'Seller (Local upload video / once-per-install)',
+      link_url: 'https://dukaanhub-web.vercel.app',
+      skip_after_ms: 3000,
+      frequency: 'once-per-install',
+      is_system: false,
+      is_active: true,
+      sort_order: 7,
+      owner_user_id: sellerUser?.id ?? null,
+    },
+    {
+      title: 'Install welcome offer',
+      media_url: '/public/media/ads/install-welcome.jpg',
+      media_type: 'image',
+      sponsor_name: 'Admin (Local upload / once-per-install)',
+      link_url: 'https://dukaanhub-web.vercel.app',
+      skip_after_ms: null,
+      frequency: 'once-per-install',
+      is_system: false,
+      is_active: true,
+      sort_order: 8,
+      owner_user_id: adminUser?.id ?? null,
+    },
+    // on-resume (CDN video + local image)
+    {
+      title: 'Video ad (no skip)',
+      media_url: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+      media_type: 'video',
+      sponsor_name: 'Partner (CDN video demo / on-resume)',
+      link_url: null,
+      skip_after_ms: null,
+      frequency: 'on-resume',
+      is_system: false,
+      is_active: true,
+      sort_order: 9,
+      owner_user_id: sellerUser?.id ?? null,
+    },
+    {
+      title: 'Welcome back deal',
+      media_url: '/public/media/ads/welcome-back.jpg',
+      media_type: 'image',
+      sponsor_name: 'Buyer (Local upload / on-resume)',
+      link_url: 'https://dukaanhub-web.vercel.app',
+      skip_after_ms: null,
+      frequency: 'on-resume',
+      is_system: false,
+      is_active: true,
+      sort_order: 10,
+      owner_user_id: buyerUser?.id ?? null,
+    },
+    // Original CDN URLs preserved (for CDN-loading demo/reference)
+    {
+      title: 'Welcome to DukaanHub (CDN original)',
+      media_url:
+        'https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?auto=format&fit=crop&w=1200&q=80',
+      media_type: 'image',
+      sponsor_name: 'DukaanHub (CDN original / once-per-day)',
+      link_url: null,
+      skip_after_ms: null,
+      frequency: 'once-per-day',
+      is_system: true,
+      is_active: true,
+      sort_order: 11,
+      owner_user_id: adminUser?.id ?? null,
+    },
+    {
+      title: 'Fresh deals near you (CDN original)',
+      media_url:
+        'https://images.unsplash.com/photo-1472851294608-062f824d29cc?auto=format&fit=crop&w=1200&q=80',
+      media_type: 'image',
+      sponsor_name: 'Seller (CDN original / every-cold-start)',
+      link_url: 'https://dukaanhub-web.vercel.app',
+      skip_after_ms: null,
+      frequency: 'every-cold-start',
+      is_system: false,
+      is_active: true,
+      sort_order: 12,
+      owner_user_id: sellerUser?.id ?? null,
+    },
+    {
+      title: 'Flash sale (CDN original)',
+      media_url: 'https://media1.tenor.com/m/2roX3uxz_68AAAAC/cat-space.gif',
+      media_type: 'gif',
+      sponsor_name: 'Buyer (CDN original GIF / once-per-session)',
+      link_url: null,
+      skip_after_ms: null,
+      frequency: 'once-per-session',
+      is_system: false,
+      is_active: true,
+      sort_order: 13,
+      owner_user_id: buyerUser?.id ?? null,
+    },
+    {
+      title: 'Video ad (skippable, CDN original)',
+      media_url: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+      media_type: 'video',
+      sponsor_name: 'Seller (CDN original video / once-per-install)',
+      link_url: 'https://dukaanhub-web.vercel.app',
+      skip_after_ms: 3000,
+      frequency: 'once-per-install',
+      is_system: false,
+      is_active: true,
+      sort_order: 14,
+      owner_user_id: sellerUser?.id ?? null,
+    },
+    {
+      title: 'Install welcome offer (CDN original)',
+      media_url:
+        'https://images.unsplash.com/photo-1483985988355-763728e1935b?auto=format&fit=crop&w=1200&q=80',
+      media_type: 'image',
+      sponsor_name: 'Admin (CDN original / once-per-install)',
+      link_url: 'https://dukaanhub-web.vercel.app',
+      skip_after_ms: null,
+      frequency: 'once-per-install',
+      is_system: false,
+      is_active: true,
+      sort_order: 15,
+      owner_user_id: adminUser?.id ?? null,
+    },
+    {
+      title: 'Welcome back deal (CDN original)',
+      media_url:
+        'https://images.unsplash.com/photo-1607083206968-13611e3d76db?auto=format&fit=crop&w=1200&q=80',
+      media_type: 'image',
+      sponsor_name: 'Buyer (CDN original / on-resume)',
+      link_url: 'https://dukaanhub-web.vercel.app',
+      skip_after_ms: null,
+      frequency: 'on-resume',
+      is_system: false,
+      is_active: true,
+      sort_order: 16,
+      owner_user_id: buyerUser?.id ?? null,
+    },
+  ];
+
+  for (const ad of preAppAds) {
+    const existing = await prisma.preAppAd.findFirst({ where: { title: ad.title } });
+    if (!existing) {
+      await prisma.preAppAd.create({ data: ad });
+    } else {
+      await prisma.preAppAd.update({ where: { id: existing.id }, data: ad });
+    }
+  }
+
+  // Default ad packages (admin can edit in UI)
+  const adPackages = [
+    {
+      name: 'Pre-app Splash Basic (7 days)',
+      placement: 'pre_app_splash',
+      price_cents: 49900,
+      currency: 'INR',
+      duration_days: 7,
+      frequency: 'every-cold-start',
+      media_type: 'any',
+      is_active: true,
+    },
+    {
+      name: 'Pre-app Splash Pro (30 days)',
+      placement: 'pre_app_splash',
+      price_cents: 149900,
+      currency: 'INR',
+      duration_days: 30,
+      frequency: 'every-cold-start',
+      media_type: 'any',
+      is_active: true,
+    },
+    {
+      name: 'Startup Story (7 days)',
+      placement: 'startup_story',
+      price_cents: 29900,
+      currency: 'INR',
+      duration_days: 7,
+      frequency: 'every-cold-start',
+      media_type: 'any',
+      is_active: true,
+    },
+  ];
+  for (const pkg of adPackages) {
+    const existing = await (prisma as any).adPackage.findFirst({ where: { name: pkg.name } });
+    if (!existing) await (prisma as any).adPackage.create({ data: pkg });
+    else await (prisma as any).adPackage.update({ where: { id: existing.id }, data: pkg });
+  }
+
+  // Upsert app setting configs (DB-backed source of truth)
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const defaultSplashAdsConfig = JSON.parse(
+    fs.readFileSync(
+      path.join(process.cwd(), 'src/settings/default-splash-ads-config.json'),
+      'utf8',
+    ),
+  );
+  const defaultFestivalConfig = JSON.parse(
+    fs.readFileSync(path.join(process.cwd(), 'src/settings/default-festival-config.json'), 'utf8'),
+  );
+  for (const [key, value] of Object.entries({
+    splash_ads_config: JSON.stringify(defaultSplashAdsConfig),
+    festival_config: JSON.stringify(defaultFestivalConfig),
+  })) {
+    await prisma.appSetting.upsert({
+      where: { key },
+      create: { key, value },
+      update: { value },
+    });
+  }
+
+  // Payment/legal defaults — create-only so Admin edits are never overwritten on re-seed.
+  // Dummy legal/support values are placeholders: replace them in Admin → Settings.
+  for (const [key, value] of Object.entries({
+    platform_commission_percent: '10',
+    commission_gst_percent: '18',
+    razorpay_route_enabled: 'true',
+    default_payment_gateway: 'razorpay',
+    refund_timeline_business_days: '5-7 business days',
+    support_email: 'support@dukaanhub.example',
+    legal_entity_name: '[Legal entity name — set in Admin → Settings]',
+    legal_trading_name: 'DukaanHub',
+  })) {
+    await prisma.appSetting.upsert({
+      where: { key },
+      create: { key, value },
+      update: {},
+    });
   }
 
   console.log('Seed complete.');
@@ -2044,7 +2867,3 @@ seed()
     await prisma.$disconnect();
     await pool.end().catch(() => undefined);
   });
-
-
-
-

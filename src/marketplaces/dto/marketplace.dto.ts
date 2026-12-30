@@ -20,6 +20,7 @@ import {
 } from 'class-validator';
 import { PartialType } from '@nestjs/swagger';
 import { PaginationQueryDto } from '../../common/dto/pagination.dto';
+import { GSTIN_RE, PAN_RE } from '../../common/gst';
 
 export class MarketplaceTimingDto {
   @IsString()
@@ -204,6 +205,41 @@ export class CreateMarketplaceDto {
   @MaxLength(120)
   upi_id?: string;
 
+  /** Optional: small online sellers may lawfully remain unregistered. */
+  @IsOptional()
+  @IsIn(['unregistered', 'registered', 'composition'])
+  gst_status?: string;
+
+  /** Seller-declared special-category-state status (lower thresholds apply). */
+  @IsOptional()
+  @IsBoolean()
+  is_special_category_state?: boolean;
+
+  @IsOptional()
+  @Transform(({ value }: { value: string }) =>
+    typeof value === 'string' ? value.toUpperCase().trim() : value,
+  )
+  @Matches(GSTIN_RE, { message: 'seller_gstin must be a valid 15-character GSTIN' })
+  seller_gstin?: string;
+
+  @IsOptional()
+  @Transform(({ value }: { value: string }) =>
+    typeof value === 'string' ? value.toUpperCase().trim() : value,
+  )
+  @Matches(PAN_RE, { message: 'seller_pan must be a valid PAN (e.g. ABCDE1234F)' })
+  seller_pan?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  seller_state?: string;
+
+  /** GST-portal enrolment number used by eligible unregistered marketplace sellers. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  gst_enrolment_number?: string;
+
   @IsOptional()
   @IsUrl({ require_tld: false })
   @MaxLength(2048)
@@ -233,6 +269,63 @@ export class CreateMarketplaceDto {
 }
 
 export class UpdateMarketplaceDto extends PartialType(CreateMarketplaceDto) {}
+
+/**
+ * Private vendor KYC for payment-aggregator split-settlement onboarding.
+ * Owner-only; PAN/bank values are masked on read and never audit-logged.
+ */
+export class VendorTaxProfileDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  legal_name?: string;
+
+  @IsOptional()
+  @IsIn(['individual', 'proprietorship', 'pvt_ltd', 'llp', 'partnership', 'company'])
+  entity_type?: string;
+
+  @IsOptional()
+  @Transform(({ value }: { value: string }) =>
+    typeof value === 'string' ? value.toUpperCase().trim() : value,
+  )
+  @Matches(PAN_RE, { message: 'pan must be a valid PAN (e.g. ABCDE1234F)' })
+  pan?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{9,18}$/, { message: 'bank_account_number must be 9-18 digits' })
+  bank_account_number?: string;
+
+  @IsOptional()
+  @Transform(({ value }: { value: string }) =>
+    typeof value === 'string' ? value.toUpperCase().trim() : value,
+  )
+  @Matches(/^[A-Z]{4}0[A-Z0-9]{6}$/, { message: 'ifsc must be a valid IFSC (e.g. SBIN0123456)' })
+  ifsc?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  state_code?: string;
+
+  @IsOptional()
+  @Transform(({ value }: { value: string }) =>
+    typeof value === 'string' ? value.toUpperCase().trim() : value,
+  )
+  @Matches(GSTIN_RE, { message: 'seller_gstin must be a valid 15-character GSTIN' })
+  seller_gstin?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  gst_enrolment_number?: string;
+
+  /** PA linked-account id assigned after KYC approval (e.g. Razorpay Route). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  provider_account_id?: string;
+}
 
 export class ListMarketplacesQueryDto extends PaginationQueryDto {
   @IsOptional()

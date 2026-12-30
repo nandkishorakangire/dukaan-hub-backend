@@ -2,11 +2,9 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { PaymentProvider } from '@prisma/client';
 import { LocalPaymentGateway } from './local-payment.gateway';
 import { PayLaterPaymentGateway } from './pay-later.gateway';
-import type {
-  PayLaterEligibility,
-  PaymentGatewayAdapter,
-} from './payment-gateway.types';
+import type { PayLaterEligibility, PaymentGatewayAdapter } from './payment-gateway.types';
 import { RazorpayPaymentGateway } from './razorpay-payment.gateway';
+import { PayuPaymentGateway } from './payu-payment.gateway';
 
 /** Provider registry. Add a gateway here (and its enum value) to register it. */
 @Injectable()
@@ -18,10 +16,12 @@ export class PaymentGatewayService {
     private readonly local: LocalPaymentGateway,
     private readonly payLater: PayLaterPaymentGateway,
     private readonly razorpay: RazorpayPaymentGateway,
+    private readonly payu: PayuPaymentGateway,
   ) {
     this.register(this.local);
     this.register(this.payLater);
     this.register(this.razorpay);
+    this.register(this.payu);
   }
 
   find(provider: PaymentProvider): PaymentGatewayAdapter | undefined {

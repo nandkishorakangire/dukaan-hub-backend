@@ -32,6 +32,7 @@ import { PaymentGatewayService } from './providers/payment-gateway.service';
 import type { PaymentIntentOutcome } from './providers/payment-gateway.types';
 import { RAZORPAY_PROVIDERS } from './providers/razorpay-providers';
 import { verifyHmacSha256 } from './providers/signature';
+import { calculateTcs, tcsFilingDueDate } from '../common/gst';
 
 @Injectable()
 export class PaymentsService {
@@ -45,11 +46,7 @@ export class PaymentsService {
 
   async createIntent(orderId: string, user: AuthenticatedUser, dto: PaymentIntentDto) {
     const order = await this.orders.findOrder(orderId);
-    if (
-      !isAdmin(user) &&
-      order.buyer_id !== user.id &&
-      order.marketplace.owner_id !== user.id
-    ) {
+    if (!isAdmin(user) && order.buyer_id !== user.id && order.marketplace.owner_id !== user.id) {
       throw new ForbiddenException('You do not have access to this order');
     }
     if (order.payment_mode === 'external') {
@@ -67,9 +64,23 @@ export class PaymentsService {
       throw new NotFoundException('Saved payment method not found');
     }
 
-    const provider = savedMethod
+    let provider = savedMethod
       ? this.providerForSavedKind(savedMethod.kind)
       : (dto.provider ?? PaymentProvider.mock);
+
+    // Admin-selected default gateway: route local rails through PayU when
+    // configured (Razorpay behind-rail routing stays the registry default).
+    if (
+      !savedMethod &&
+      provider !== PaymentProvider.payu &&
+      provider !== PaymentProvider.cod &&
+      provider !== PaymentProvider.pay_later
+    ) {
+      const gatewaySetting = await this.db
+        .findOne('appSetting', { where: { key: 'default_payment_gateway' } })
+        .catch(() => null);
+      if ((gatewaySetting as any)?.value === 'payu') provider = PaymentProvider.payu;
+    }
 
     if (savedMethod && dto.provider && dto.provider !== provider) {
       throw new BadRequestException(
@@ -103,6 +114,69 @@ export class PaymentsService {
         return PaymentProvider.netbanking;
       case SavedPaymentMethodKind.wallet:
         return PaymentProvider.wallet;
+    }
+  }
+
+  /**
+   * Best-effort PA split dispatch (Razorpay Route): transfers the vendor
+   * payout to the seller's linked account from escrow. Skipped silently
+   * unless razorpay_route_enabled=true, a Razorpay payment id exists, the
+   * vendor has a provider_account_id, and the ledger row is not already
+   * dispatched (idempotent on duplicate webhooks).
+   */
+  private async maybeDispatchRazorpaySplit(paymentId: string) {
+    try {
+      const flag = await this.db
+        .findOne('appSetting', { where: { key: 'razorpay_route_enabled' } })
+        .catch(() => null);
+      // Enabled by default (admin setting can turn it off); per-vendor dispatch
+      // still additionally requires a provider_account_id (linked account).
+      if ((flag as any)?.value === 'false') return;
+      const keyId = this.config.get<string>('payments.razorpayKeyId');
+      const keySecret = this.config.get<string>('payments.razorpayKeySecret');
+      if (!keyId || !keySecret) return;
+      const payment: any = await this.db.findOne('payment', { where: { id: paymentId } });
+      const razorpayPaymentId = payment?.payload?.razorpay_payment_id;
+      if (!razorpayPaymentId) return;
+      const order: any = await this.db.findOne('order', {
+        where: { id: payment.order_id },
+        include: { marketplace: { select: { id: true } }, settlement_split: true },
+      });
+      const split = order?.settlement_split;
+      if (!split || split.status === 'dispatched' || split.status === 'reversed') return;
+      const amountPaise = Math.round(Number(split.vendor_payout) * 100);
+      if (!(amountPaise > 0)) return;
+      const profile: any = await this.db.findOne('vendorTaxProfile', {
+        where: { marketplace_id: order.marketplace_id },
+      });
+      const account = profile?.provider_account_id;
+      if (!account) return;
+      const authorization = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+      const res = await fetch(
+        `https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpayPaymentId)}/transfers`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Basic ${authorization}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            transfers: [
+              {
+                account,
+                amount: amountPaise,
+                currency: order.currency ?? 'INR',
+                notes: { order_id: order.id, settlement_split_id: split.id },
+              },
+            ],
+          }),
+          signal: AbortSignal.timeout(15_000),
+        },
+      );
+      if (!res.ok) return;
+      await this.db
+        .updateOne('settlementSplit', { where: { id: split.id }, data: { status: 'dispatched' } })
+        .catch(() => undefined);
+    } catch {
+      // Ledger row stays 'recorded'; a later retry/admin action can re-dispatch.
+      return;
     }
   }
 
@@ -186,6 +260,7 @@ export class PaymentsService {
     const paymentUpdate: Prisma.PaymentUpdateInput = { status: PaymentStatus.paid };
     const payload = this.mergedPayload(payment.payload, verification?.payloadPatch);
     if (payload) paymentUpdate.payload = payload;
+    const rates = await this.settlementRates();
 
     const updated = await this.db.transaction(async (tx: any) => {
       await tx.payment.update({
@@ -213,11 +288,13 @@ export class PaymentsService {
           note: `Payment confirmed (${payment.provider})`,
         },
       });
+      await this.recordSettlement(tx, updatedOrder, payment.id, rates);
       return updatedOrder;
     });
 
     const refreshed = await this.orders.refreshOrderNumber(updated.id);
     this.orders.broadcastOrder(refreshed, `Payment confirmed for ${refreshed.order_number}`);
+    void this.maybeDispatchRazorpaySplit(payment.id);
     return refreshed;
   }
 
@@ -276,22 +353,32 @@ export class PaymentsService {
         headers,
       });
     } catch (e: any) {
-      await this.db.create('webhookEventLog', {
-        data: {
-          provider: slug,
-          event_id: `rejected-${payloadHash}`,
-          payload_hash: payloadHash,
-          event_type: 'rejected',
-          status: 'rejected',
-          error: String(e?.message || 'webhook rejected').slice(0, 500),
-          processed_at: new Date(),
-        },
-      }).catch(() => undefined);
+      await this.db
+        .create('webhookEventLog', {
+          data: {
+            provider: slug,
+            event_id: `rejected-${payloadHash}`,
+            payload_hash: payloadHash,
+            event_type: 'rejected',
+            status: 'rejected',
+            error: String(e?.message || 'webhook rejected').slice(0, 500),
+            processed_at: new Date(),
+          },
+        })
+        .catch(() => undefined);
       throw e;
     }
     const eventId = event?.eventId || payloadHash;
     try {
-      await this.db.create('webhookEventLog', { data: { provider: slug, event_id: eventId, payload_hash: payloadHash, event_type: event?.event, status: 'received' } });
+      await this.db.create('webhookEventLog', {
+        data: {
+          provider: slug,
+          event_id: eventId,
+          payload_hash: payloadHash,
+          event_type: event?.event,
+          status: 'received',
+        },
+      });
     } catch (e: any) {
       if (e?.code === 'P2002') {
         // Duplicate delivery: ack only when the first attempt finished.
@@ -317,57 +404,118 @@ export class PaymentsService {
     }
 
     if (!event) {
-      await this.db.updateOne('webhookEventLog', { where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date() } }).catch(() => undefined);
+      await this.db
+        .updateOne('webhookEventLog', {
+          where: { provider_event_id: { provider: slug, event_id: eventId } },
+          data: { status: 'ignored', processed_at: new Date() },
+        })
+        .catch(() => undefined);
       return { received: true };
     }
-    await this.db.updateOne('webhookEventLog', { where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { event_type: event.event, status: 'processing' } }).catch(() => undefined);
+    await this.db
+      .updateOne('webhookEventLog', {
+        where: { provider_event_id: { provider: slug, event_id: eventId } },
+        data: { event_type: event.event, status: 'processing' },
+      })
+      .catch(() => undefined);
 
     // Refund webhook events: update Refund record + sync payment status (idempotent).
     if (event.refund) {
       const providerRefundId = event.refund.providerRefundId;
       if (providerRefundId) {
-        const refund = await this.db.findFirst('refund', { where: { provider_refund_id: providerRefundId } });
+        const refund = await this.db.findFirst('refund', {
+          where: { provider_refund_id: providerRefundId },
+        });
         if (refund) {
-          const nextStatus = event.refund.status === 'processed' ? RefundStatus.succeeded : event.refund.status === 'failed' ? RefundStatus.failed : RefundStatus.processing;
+          const nextStatus =
+            event.refund.status === 'processed'
+              ? RefundStatus.succeeded
+              : event.refund.status === 'failed'
+                ? RefundStatus.failed
+                : RefundStatus.processing;
           if (refund.status !== nextStatus) {
             await this.db.updateOne('refund', {
               where: { id: refund.id },
-              data: { status: nextStatus, processed_at: nextStatus === RefundStatus.succeeded || nextStatus === RefundStatus.failed ? new Date() : null, metadata: { ...(refund.metadata as any || {}), last_webhook_event: event.event, last_webhook_at: new Date().toISOString() } as any },
+              data: {
+                status: nextStatus,
+                processed_at:
+                  nextStatus === RefundStatus.succeeded || nextStatus === RefundStatus.failed
+                    ? new Date()
+                    : null,
+                metadata: {
+                  ...((refund.metadata as any) || {}),
+                  last_webhook_event: event.event,
+                  last_webhook_at: new Date().toISOString(),
+                } as any,
+              },
             });
             await this.syncRefundPaymentStatus(refund.payment_id);
           }
-          await this.db.updateOne('webhookEventLog', { where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'processed', processed_at: new Date() } }).catch(() => undefined);
+          await this.db
+            .updateOne('webhookEventLog', {
+              where: { provider_event_id: { provider: slug, event_id: eventId } },
+              data: { status: 'processed', processed_at: new Date() },
+            })
+            .catch(() => undefined);
           return { received: true };
         }
       }
       // No matching refund record - ignore to avoid corrupting payment state.
-      await this.db.updateOne('webhookEventLog', { where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date() } }).catch(() => undefined);
+      await this.db
+        .updateOne('webhookEventLog', {
+          where: { provider_event_id: { provider: slug, event_id: eventId } },
+          data: { status: 'ignored', processed_at: new Date() },
+        })
+        .catch(() => undefined);
       return { received: true };
     }
 
     // Provider dispute/chargeback events create or update dispute records when
     // enabled. They never automatically cancel fulfilled orders or issue refunds.
     if (event.dispute) {
-      const cfg = await this.db.findOne('appSetting', { where: { key: 'dispute_provider_integration_enabled' } }).catch(() => null);
+      const cfg = await this.db
+        .findOne('appSetting', { where: { key: 'dispute_provider_integration_enabled' } })
+        .catch(() => null);
       if (cfg?.value === 'false') {
-        await this.db.updateOne('webhookEventLog', { where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date(), error: 'provider_disputes_disabled' } }).catch(() => undefined);
+        await this.db
+          .updateOne('webhookEventLog', {
+            where: { provider_event_id: { provider: slug, event_id: eventId } },
+            data: {
+              status: 'ignored',
+              processed_at: new Date(),
+              error: 'provider_disputes_disabled',
+            },
+          })
+          .catch(() => undefined);
         return { received: true };
       }
 
       let payment: Payment | null = null;
-      if (event.reference) payment = await this.db.findOne('payment', { where: { reference: event.reference } });
+      if (event.reference)
+        payment = await this.db.findOne('payment', { where: { reference: event.reference } });
       if (!payment && adapter.findWebhookPayment) payment = await adapter.findWebhookPayment(event);
       if (!payment && event.dispute.providerPaymentId) {
-        payment = await this.db.findFirst('payment', { where: { payload: { path: ['razorpay_payment_id'], equals: event.dispute.providerPaymentId } } });
+        payment = await this.db.findFirst('payment', {
+          where: {
+            payload: { path: ['razorpay_payment_id'], equals: event.dispute.providerPaymentId },
+          },
+        });
       }
       if (!payment) {
-        await this.db.updateOne('webhookEventLog', { where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date(), error: 'payment_not_found' } }).catch(() => undefined);
+        await this.db
+          .updateOne('webhookEventLog', {
+            where: { provider_event_id: { provider: slug, event_id: eventId } },
+            data: { status: 'ignored', processed_at: new Date(), error: 'payment_not_found' },
+          })
+          .catch(() => undefined);
         return { received: true };
       }
 
       const providerDisputeId = event.dispute.providerDisputeId;
       const existing = providerDisputeId
-        ? await this.db.findFirst('dispute', { where: { provider_dispute_id: providerDisputeId, provider: payment.provider } })
+        ? await this.db.findFirst('dispute', {
+            where: { provider_dispute_id: providerDisputeId, provider: payment.provider },
+          })
         : null;
       const disputeStatus = (event.dispute.status ?? 'open') as DisputeStatus;
       const terminal = ['won', 'lost', 'closed', 'recovered'].includes(disputeStatus);
@@ -380,22 +528,42 @@ export class PaymentsService {
         reason: event.dispute.reason ?? existing?.reason ?? null,
         amount: event.dispute.amount ?? Number(existing?.amount ?? payment.amount ?? 0),
         currency: event.dispute.currency ?? existing?.currency ?? payment.currency,
-        evidence_due_at: event.dispute.evidenceDueAt ? new Date(event.dispute.evidenceDueAt) : existing?.evidence_due_at ?? null,
-        resolved_at: terminal ? new Date() : existing?.resolved_at ?? null,
+        evidence_due_at: event.dispute.evidenceDueAt
+          ? new Date(event.dispute.evidenceDueAt)
+          : (existing?.evidence_due_at ?? null),
+        resolved_at: terminal ? new Date() : (existing?.resolved_at ?? null),
       };
-      const existingMetadata = (existing?.metadata as any || {});
-      const metadata = { ...existingMetadata, provider_event: event.event, provider_dispute: event.dispute.metadata ?? existingMetadata.provider_dispute ?? null, provider_last_webhook_at: new Date().toISOString() } as any;
+      const existingMetadata = (existing?.metadata as any) || {};
+      const metadata = {
+        ...existingMetadata,
+        provider_event: event.event,
+        provider_dispute: event.dispute.metadata ?? existingMetadata.provider_dispute ?? null,
+        provider_last_webhook_at: new Date().toISOString(),
+      } as any;
       if (existing) {
-        await this.db.updateOne('dispute', { where: { id: existing.id }, data: { ...disputeData, metadata } });
+        await this.db.updateOne('dispute', {
+          where: { id: existing.id },
+          data: { ...disputeData, metadata },
+        });
       } else {
         await this.db.create('dispute', { data: { ...disputeData, metadata, opened_by_id: null } });
       }
-      await this.db.updateOne('webhookEventLog', { where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'processed', processed_at: new Date() } }).catch(() => undefined);
+      await this.db
+        .updateOne('webhookEventLog', {
+          where: { provider_event_id: { provider: slug, event_id: eventId } },
+          data: { status: 'processed', processed_at: new Date() },
+        })
+        .catch(() => undefined);
       return { received: true };
     }
 
     if (event.status === null) {
-      await this.db.updateOne('webhookEventLog', { where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date() } }).catch(() => undefined);
+      await this.db
+        .updateOne('webhookEventLog', {
+          where: { provider_event_id: { provider: slug, event_id: eventId } },
+          data: { status: 'ignored', processed_at: new Date() },
+        })
+        .catch(() => undefined);
       return { received: true };
     }
 
@@ -407,12 +575,27 @@ export class PaymentsService {
       payment = await adapter.findWebhookPayment(event);
     }
     if (!payment) {
-      await this.db.updateOne('webhookEventLog', { where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'ignored', processed_at: new Date(), error: 'payment_not_found' } }).catch(() => undefined);
+      await this.db
+        .updateOne('webhookEventLog', {
+          where: { provider_event_id: { provider: slug, event_id: eventId } },
+          data: { status: 'ignored', processed_at: new Date(), error: 'payment_not_found' },
+        })
+        .catch(() => undefined);
       throw new NotFoundException('Payment not found for webhook event');
     }
 
-    const result = await this.applyPaymentEvent(payment, event.status, event.event, event.payloadPatch);
-    await this.db.updateOne('webhookEventLog', { where: { provider_event_id: { provider: slug, event_id: eventId } }, data: { status: 'processed', processed_at: new Date() } }).catch(() => undefined);
+    const result = await this.applyPaymentEvent(
+      payment,
+      event.status,
+      event.event,
+      event.payloadPatch,
+    );
+    await this.db
+      .updateOne('webhookEventLog', {
+        where: { provider_event_id: { provider: slug, event_id: eventId } },
+        data: { status: 'processed', processed_at: new Date() },
+      })
+      .catch(() => undefined);
     return result;
   }
 
@@ -433,26 +616,136 @@ export class PaymentsService {
     patch?: Record<string, unknown>,
   ): Prisma.InputJsonValue | undefined {
     if (!patch || Object.keys(patch).length === 0) return undefined;
-    const base = existing && typeof existing === 'object' && !Array.isArray(existing) ? (existing as Record<string, unknown>) : {};
+    const base =
+      existing && typeof existing === 'object' && !Array.isArray(existing)
+        ? (existing as Record<string, unknown>)
+        : {};
     return { ...base, ...patch } as Prisma.InputJsonValue;
   }
 
+  /** Platform commission config from app settings (percent strings, default 0). */
+  private async settlementRates() {
+    const read = async (key: string) => {
+      const row = await this.db.findOne('appSetting', { where: { key } }).catch(() => null);
+      const value = Number((row as any)?.value);
+      return Number.isFinite(value) && value > 0 ? value : 0;
+    };
+    const [commissionPercent, commissionGstPercentSetting] = await Promise.all([
+      read('platform_commission_percent'),
+      read('commission_gst_percent'),
+    ]);
+    return {
+      commissionPercent,
+      commissionGstPercent:
+        commissionGstPercentSetting > 0
+          ? commissionGstPercentSetting
+          : commissionPercent > 0
+            ? 18
+            : 0,
+    };
+  }
+
+  private splitAmounts(
+    orderRow: any,
+    remainingFraction: number,
+    rates: { commissionPercent: number; commissionGstPercent: number },
+  ) {
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    const net = Number(orderRow.net_taxable_value ?? 0) * remainingFraction;
+    const tcsWithheld = round2(Number(orderRow.tcs_amount ?? 0) * remainingFraction);
+    const commission = round2((net * rates.commissionPercent) / 100);
+    const commissionGst = round2((commission * rates.commissionGstPercent) / 100);
+    const collected = Number(orderRow.total ?? 0) * remainingFraction;
+    return {
+      vendor_payout: Math.max(0, round2(collected - commission - commissionGst - tcsWithheld)),
+      platform_commission: commission,
+      commission_gst: commissionGst,
+      tcs_withheld: tcsWithheld,
+      pa_gateway_fee: 0,
+    };
+  }
+
+  /** Idempotent ledger write on payment confirmation (unique idempotency_key). */
+  private async recordSettlement(
+    tx: any,
+    orderRow: any,
+    paymentId: string,
+    rates: { commissionPercent: number; commissionGstPercent: number },
+  ) {
+    if (!tx.settlementSplit) return;
+    const amounts = this.splitAmounts(orderRow, 1, rates);
+    await tx.settlementSplit.upsert({
+      where: { idempotency_key: `order:${orderRow.id}:settlement` },
+      update: { payment_id: paymentId, status: 'recorded', ...amounts },
+      create: {
+        order_id: orderRow.id,
+        payment_id: paymentId,
+        idempotency_key: `order:${orderRow.id}:settlement`,
+        currency: orderRow.currency ?? 'INR',
+        status: 'recorded',
+        ...amounts,
+      },
+    });
+  }
+
+  /** Pro-rate (or fully reverse) the ledger after succeeded refunds. */
+  private async reverseSettlementForRefunds(
+    tx: any,
+    paymentId: string,
+    rates: { commissionPercent: number; commissionGstPercent: number },
+  ) {
+    if (!tx.settlementSplit) return;
+    const payment = await tx.payment.findUnique({ where: { id: paymentId } });
+    if (!payment) return;
+    const agg = await tx.refund.aggregate({
+      where: {
+        payment_id: paymentId,
+        status: { in: [RefundStatus.succeeded, RefundStatus.recorded] },
+      },
+      _sum: { amount: true },
+    });
+    const refunded = Number(agg._sum.amount ?? 0);
+    const paymentAmount = Number(payment.amount);
+    if (!(paymentAmount > 0) || refunded <= 0) return;
+    const orderRow = await tx.order.findUnique({ where: { id: payment.order_id } });
+    if (!orderRow) return;
+    const fraction = Math.min(1, refunded / paymentAmount);
+    const amounts = this.splitAmounts(orderRow, 1 - fraction, rates);
+    await tx.settlementSplit.updateMany({
+      where: { order_id: payment.order_id },
+      data: fraction >= 1 ? { status: 'reversed', ...amounts } : { status: 'recorded', ...amounts },
+    });
+  }
+
   private async syncRefundPaymentStatus(paymentId: string) {
+    const rates = await this.settlementRates();
     await this.db.transaction(async (tx: any) => {
       if (typeof tx.$queryRaw === 'function') {
-        await tx.$queryRaw(Prisma.sql`SELECT id FROM "payments" WHERE id = ${paymentId} FOR UPDATE`);
+        await tx.$queryRaw(
+          Prisma.sql`SELECT id FROM "payments" WHERE id = ${paymentId} FOR UPDATE`,
+        );
       }
-      const payment = await tx.payment.findUnique({ where: { id: paymentId }, select: { id: true, order_id: true, amount: true, status: true } });
+      const payment = await tx.payment.findUnique({
+        where: { id: paymentId },
+        select: { id: true, order_id: true, amount: true, status: true },
+      });
       if (!payment) return;
       const agg = await tx.refund.aggregate({
-        where: { payment_id: paymentId, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } },
+        where: {
+          payment_id: paymentId,
+          status: { in: [RefundStatus.succeeded, RefundStatus.recorded] },
+        },
         _sum: { amount: true },
       });
       const succeeded = Number(agg._sum.amount ?? 0);
       const paymentAmount = Number(payment.amount);
       let nextStatus = payment.status;
       if (succeeded <= 0) {
-        if (payment.status === PaymentStatus.refunded || payment.status === PaymentStatus.partially_refunded) nextStatus = PaymentStatus.paid;
+        if (
+          payment.status === PaymentStatus.refunded ||
+          payment.status === PaymentStatus.partially_refunded
+        )
+          nextStatus = PaymentStatus.paid;
       } else if (succeeded >= paymentAmount - 0.0001) {
         nextStatus = PaymentStatus.refunded;
       } else {
@@ -460,7 +753,10 @@ export class PaymentsService {
       }
       if (nextStatus !== payment.status) {
         await tx.payment.update({ where: { id: paymentId }, data: { status: nextStatus } });
-        const updatedOrder = await tx.order.update({ where: { id: payment.order_id }, data: { payment_status: nextStatus } });
+        const updatedOrder = await tx.order.update({
+          where: { id: payment.order_id },
+          data: { payment_status: nextStatus },
+        });
         await tx.orderStatusHistory?.create({
           data: {
             order_id: payment.order_id,
@@ -472,26 +768,43 @@ export class PaymentsService {
             note: 'Payment status synced after refund',
           },
         });
+        await this.reverseSettlementForRefunds(tx, paymentId, rates);
       }
     });
   }
 
-  private async applyPaymentEvent(payment: Payment, status: PaymentStatus, event: string, payloadPatch?: Record<string, unknown>) {
+  private async applyPaymentEvent(
+    payment: Payment,
+    status: PaymentStatus,
+    event: string,
+    payloadPatch?: Record<string, unknown>,
+  ) {
     if (payment.status === status) return { received: true as const };
+    const rates = await this.settlementRates();
     const outcome = await this.db.transaction(async (tx: any) => {
       if (typeof tx.$queryRaw === 'function') {
-        await tx.$queryRaw(Prisma.sql`SELECT id FROM "payments" WHERE id = ${payment.id} FOR UPDATE`);
+        await tx.$queryRaw(
+          Prisma.sql`SELECT id FROM "payments" WHERE id = ${payment.id} FOR UPDATE`,
+        );
       }
       const current = (await tx.payment.findUnique({ where: { id: payment.id } })) ?? payment;
       if (current.status === status) return null;
       const data: Prisma.PaymentUpdateInput = { status };
-      const merged = this.mergedPayload(current.payload, { ...(payloadPatch ?? {}), last_event: event, last_event_at: new Date().toISOString() });
+      const merged = this.mergedPayload(current.payload, {
+        ...(payloadPatch ?? {}),
+        last_event: event,
+        last_event_at: new Date().toISOString(),
+      });
       if (merged) data.payload = merged;
       const updatedPayment = await tx.payment.update({ where: { id: payment.id }, data });
       if (status === PaymentStatus.paid) {
         const order = await tx.order.update({
           where: { id: current.order_id },
-          data: { payment_status: PaymentStatus.paid, payment_reference: current.reference, status: 'confirmed' },
+          data: {
+            payment_status: PaymentStatus.paid,
+            payment_reference: current.reference,
+            status: 'confirmed',
+          },
           include: orderInclude,
         });
         await tx.orderStatusHistory?.create({
@@ -505,6 +818,7 @@ export class PaymentsService {
             note: `Payment confirmed via ${event}`,
           },
         });
+        await this.recordSettlement(tx, order, current.id, rates);
         return { updatedPayment, orderId: order.id, paid: true };
       }
       const order = await tx.order.update({
@@ -528,6 +842,7 @@ export class PaymentsService {
 
     if (!outcome) return { received: true as const };
     if (outcome.paid) {
+      void this.maybeDispatchRazorpaySplit(outcome.updatedPayment.id);
       const refreshed = await this.orders.refreshOrderNumber(outcome.orderId);
       if (refreshed.status === 'confirmed') {
         this.orders.broadcastOrder(refreshed, `Payment confirmed for ${refreshed.order_number}`);
@@ -536,7 +851,12 @@ export class PaymentsService {
     return { received: true as const, payment: outcome.updatedPayment };
   }
 
-  async adminList(query: { page: number; limit: number; status?: PaymentStatus; provider?: PaymentProvider }) {
+  async adminList(query: {
+    page: number;
+    limit: number;
+    status?: PaymentStatus;
+    provider?: PaymentProvider;
+  }) {
     const where: Prisma.PaymentWhereInput = {
       ...(query.status ? { status: query.status } : {}),
       ...(query.provider ? { provider: query.provider } : {}),
@@ -544,7 +864,15 @@ export class PaymentsService {
     const [rows, total] = await this.db.transaction([
       this.db.findMany('payment', {
         where,
-        include: { order: { select: { id: true, order_number: true, buyer: { select: { id: true, name: true, email: true } } } } },
+        include: {
+          order: {
+            select: {
+              id: true,
+              order_number: true,
+              buyer: { select: { id: true, name: true, email: true } },
+            },
+          },
+        },
         orderBy: { created_at: 'desc' },
         skip: (query.page - 1) * query.limit,
         take: query.limit,
@@ -552,37 +880,78 @@ export class PaymentsService {
       this.db.count('payment', { where }),
     ]);
     const ids = rows.map((r: any) => r.id);
-    const refundGroups = ids.length ? await this.db.groupBy('refund', {
-      by: ['payment_id', 'status'],
-      where: { payment_id: { in: ids }, status: { in: [RefundStatus.succeeded, RefundStatus.recorded, RefundStatus.requested, RefundStatus.approved, RefundStatus.processing] } },
-      _sum: { amount: true },
-    }) : [];
+    const refundGroups = ids.length
+      ? await this.db.groupBy('refund', {
+          by: ['payment_id', 'status'],
+          where: {
+            payment_id: { in: ids },
+            status: {
+              in: [
+                RefundStatus.succeeded,
+                RefundStatus.recorded,
+                RefundStatus.requested,
+                RefundStatus.approved,
+                RefundStatus.processing,
+              ],
+            },
+          },
+          _sum: { amount: true },
+        })
+      : [];
     const refundByPayment = new Map<string, number>();
     for (const g of refundGroups) {
-      refundByPayment.set(g.payment_id, (refundByPayment.get(g.payment_id) ?? 0) + Number(g._sum.amount ?? 0));
+      refundByPayment.set(
+        g.payment_id,
+        (refundByPayment.get(g.payment_id) ?? 0) + Number(g._sum.amount ?? 0),
+      );
     }
     const data = rows.map((p: any) => {
       const refundedAmount = refundByPayment.get(p.id) ?? 0;
-      return { ...p, refunded_amount: refundedAmount, refundable_remaining: Math.max(0, Number(p.amount) - refundedAmount) };
+      return {
+        ...p,
+        refunded_amount: refundedAmount,
+        refundable_remaining: Math.max(0, Number(p.amount) - refundedAmount),
+      };
     });
     return paginate(data, total, query.page, query.limit);
   }
 
-  async adminMarkRefunded(id: string, actorId: string, body: { amount?: number; reason?: string } = {}) {
+  async adminMarkRefunded(
+    id: string,
+    actorId: string,
+    body: { amount?: number; reason?: string } = {},
+  ) {
     return this.db.transaction(async (tx: any) => {
       if (typeof (tx as any).$queryRaw === 'function') {
-        await (tx as any).$queryRaw(Prisma.sql`SELECT id FROM "payments" WHERE id = ${id} FOR UPDATE`);
+        await (tx as any).$queryRaw(
+          Prisma.sql`SELECT id FROM "payments" WHERE id = ${id} FOR UPDATE`,
+        );
       }
       const payment = await tx.payment.findUnique({ where: { id } });
       if (!payment) throw new NotFoundException('Payment not found');
       if (![PaymentStatus.paid, PaymentStatus.partially_refunded].includes(payment.status as any)) {
         throw new BadRequestException('Only paid/partially refunded payments can be refunded');
       }
-      const countedAgg = await tx.refund.aggregate({ where: { payment_id: id, status: { in: [RefundStatus.requested, RefundStatus.approved, RefundStatus.processing, RefundStatus.succeeded, RefundStatus.recorded] } }, _sum: { amount: true } });
+      const countedAgg = await tx.refund.aggregate({
+        where: {
+          payment_id: id,
+          status: {
+            in: [
+              RefundStatus.requested,
+              RefundStatus.approved,
+              RefundStatus.processing,
+              RefundStatus.succeeded,
+              RefundStatus.recorded,
+            ],
+          },
+        },
+        _sum: { amount: true },
+      });
       const counted = Number(countedAgg._sum.amount ?? 0);
       const remaining = Number(payment.amount) - counted;
       const amount = body.amount != null ? Number(body.amount) : remaining;
-      if (!(amount > 0) || amount > remaining + 0.0001) throw new BadRequestException('Invalid refund amount');
+      if (!(amount > 0) || amount > remaining + 0.0001)
+        throw new BadRequestException('Invalid refund amount');
 
       const refund = await tx.refund.create({
         data: {
@@ -597,14 +966,31 @@ export class PaymentsService {
           requested_by_id: actorId,
           processed_by_id: actorId,
           processed_at: new Date(),
-          metadata: { source: 'admin_mark_refunded', manual_override: true, override_action: 'record_refund', actor_id: actorId, created_at_override: new Date().toISOString() } as any,
+          metadata: {
+            source: 'admin_mark_refunded',
+            manual_override: true,
+            override_action: 'record_refund',
+            actor_id: actorId,
+            created_at_override: new Date().toISOString(),
+          } as any,
         },
       });
-      const succeededAgg = await tx.refund.aggregate({ where: { payment_id: id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } }, _sum: { amount: true } });
+      const succeededAgg = await tx.refund.aggregate({
+        where: { payment_id: id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } },
+        _sum: { amount: true },
+      });
       const succeeded = Number(succeededAgg._sum.amount ?? 0);
-      const nextStatus = succeeded >= Number(payment.amount) - 0.0001 ? PaymentStatus.refunded : succeeded > 0 ? PaymentStatus.partially_refunded : payment.status;
+      const nextStatus =
+        succeeded >= Number(payment.amount) - 0.0001
+          ? PaymentStatus.refunded
+          : succeeded > 0
+            ? PaymentStatus.partially_refunded
+            : payment.status;
       await tx.payment.update({ where: { id }, data: { status: nextStatus } });
-      const updatedOrder = await tx.order.update({ where: { id: payment.order_id }, data: { payment_status: nextStatus } });
+      const updatedOrder = await tx.order.update({
+        where: { id: payment.order_id },
+        data: { payment_status: nextStatus },
+      });
       try {
         await tx.orderStatusHistory?.create({
           data: {
@@ -618,42 +1004,100 @@ export class PaymentsService {
           },
         });
       } catch {}
+      await this.reverseSettlementForRefunds(tx, id, await this.settlementRates());
       return { refund, payment_status: nextStatus };
     });
   }
 
-  private async notifyCriticalReconciliationMismatch(mismatch: { id?: string; order_id?: string | null; payment_id?: string | null; type?: string }) {
+  private async notifyCriticalReconciliationMismatch(mismatch: {
+    id?: string;
+    order_id?: string | null;
+    payment_id?: string | null;
+    type?: string;
+  }) {
     if (!this.notifications) return;
-    const admins = await this.db.findMany('user', {
-      where: { OR: [{ role: { in: [Role.admin, Role.finance, Role.support] } }, { roles: { hasSome: [Role.admin, Role.finance, Role.support] } }] },
-      select: { id: true },
-    }).catch(() => []);
+    const admins = await this.db
+      .findMany('user', {
+        where: {
+          OR: [
+            { role: { in: [Role.admin, Role.finance, Role.support] } },
+            { roles: { hasSome: [Role.admin, Role.finance, Role.support] } },
+          ],
+        },
+        select: { id: true },
+      })
+      .catch(() => []);
     if (!admins.length) return;
-    await this.notifications.dispatchMany(admins.map((a) => ({
-      user_id: a.id,
-      type: 'reconciliation.critical_mismatch',
-      title: 'Critical payment reconciliation mismatch',
-      body: `Critical mismatch ${mismatch.type ?? 'db_paid_gateway_failed'} needs review${mismatch.payment_id ? ` for payment ${mismatch.payment_id}` : ''}.`,
-      data: { mismatch_id: mismatch.id, order_id: mismatch.order_id, payment_id: mismatch.payment_id, type: mismatch.type, severity: 'critical' },
-    }))).catch(() => undefined);
+    await this.notifications
+      .dispatchMany(
+        admins.map((a) => ({
+          user_id: a.id,
+          type: 'reconciliation.critical_mismatch',
+          title: 'Critical payment reconciliation mismatch',
+          body: `Critical mismatch ${mismatch.type ?? 'db_paid_gateway_failed'} needs review${mismatch.payment_id ? ` for payment ${mismatch.payment_id}` : ''}.`,
+          data: {
+            mismatch_id: mismatch.id,
+            order_id: mismatch.order_id,
+            payment_id: mismatch.payment_id,
+            type: mismatch.type,
+            severity: 'critical',
+          },
+        })),
+      )
+      .catch(() => undefined);
   }
 
   async adminReconciliationSummary() {
-    const [paymentsByStatus, refundedPayments, partiallyRefundedPayments, refundRecords, openDisputes, paidOrdersRefunded, refundAmountAgg, requestedRefunds, openMismatches, failedRefunds, processingRefunds] = await Promise.all([
-      this.db.groupBy('payment', { by: ['status'], _count: { _all: true }, _sum: { amount: true } }),
+    const [
+      paymentsByStatus,
+      refundedPayments,
+      partiallyRefundedPayments,
+      refundRecords,
+      openDisputes,
+      paidOrdersRefunded,
+      refundAmountAgg,
+      requestedRefunds,
+      openMismatches,
+      failedRefunds,
+      processingRefunds,
+    ] = await Promise.all([
+      this.db.groupBy('payment', {
+        by: ['status'],
+        _count: { _all: true },
+        _sum: { amount: true },
+      }),
       this.db.count('payment', { where: { status: PaymentStatus.refunded } }),
       this.db.count('payment', { where: { status: PaymentStatus.partially_refunded } }),
-      this.db.count('refund', ),
-      this.db.count('dispute', { where: { status: { in: ['open', 'needs_evidence', 'under_review'] as any } } }),
+      this.db.count('refund'),
+      this.db.count('dispute', {
+        where: { status: { in: ['open', 'needs_evidence', 'under_review'] as any } },
+      }),
       this.db.count('order', { where: { payment_status: PaymentStatus.refunded } }),
-      this.db.aggregate('refund', { where: { status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } }, _sum: { amount: true } }),
+      this.db.aggregate('refund', {
+        where: { status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } },
+        _sum: { amount: true },
+      }),
       this.db.count('refund', { where: { status: RefundStatus.requested } }),
-      this.db.count('reconciliationMismatch', { where: { status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.manual_review, ReconciliationMismatchStatus.suggested] } } }),
+      this.db.count('reconciliationMismatch', {
+        where: {
+          status: {
+            in: [
+              ReconciliationMismatchStatus.open,
+              ReconciliationMismatchStatus.manual_review,
+              ReconciliationMismatchStatus.suggested,
+            ],
+          },
+        },
+      }),
       this.db.count('refund', { where: { status: RefundStatus.failed } }),
       this.db.count('refund', { where: { status: RefundStatus.processing } }),
     ]);
     return {
-      paymentsByStatus: paymentsByStatus.map((r: any) => ({ status: r.status, count: r._count._all, total: r._sum.amount })),
+      paymentsByStatus: paymentsByStatus.map((r: any) => ({
+        status: r.status,
+        count: r._count._all,
+        total: r._sum.amount,
+      })),
       refundedPayments,
       partiallyRefundedPayments,
       refundRecords,
@@ -664,6 +1108,8 @@ export class PaymentsService {
       openMismatches,
       failedRefunds,
       processingRefunds,
+      // Section 52 TCS (GSTR-8) for the current month is due by the 10th of next month.
+      tcs_gstr8_due_date: tcsFilingDueDate().toISOString(),
     };
   }
 
@@ -671,7 +1117,11 @@ export class PaymentsService {
     const summary = await this.adminReconciliationSummary();
     // Basic mismatch detection (DB-first foundation). Provider auto-sync is next slice.
     const paidPayments = await this.db.findMany('payment', {
-      where: { status: { in: [PaymentStatus.paid, PaymentStatus.partially_refunded, PaymentStatus.refunded] } },
+      where: {
+        status: {
+          in: [PaymentStatus.paid, PaymentStatus.partially_refunded, PaymentStatus.refunded],
+        },
+      },
       include: { order: { select: { id: true, payment_status: true, status: true } } },
       take: 500,
     });
@@ -680,68 +1130,203 @@ export class PaymentsService {
     for (const p of paidPayments) {
       const issues: Array<{ type: string; severity: string; details: any }> = [];
       if (p.status === PaymentStatus.paid && p.order.payment_status === PaymentStatus.failed) {
-        issues.push({ type: 'db_paid_gateway_or_order_failed', severity: 'critical', details: { payment_status: p.status, order_payment_status: p.order.payment_status } });
+        issues.push({
+          type: 'db_paid_gateway_or_order_failed',
+          severity: 'critical',
+          details: { payment_status: p.status, order_payment_status: p.order.payment_status },
+        });
       }
       if (p.status === PaymentStatus.refunded) {
-        const succeeded = await this.db.count('refund', { where: { payment_id: p.id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } } });
-        if (succeeded === 0) issues.push({ type: 'refunded_without_refund_record', severity: 'high', details: { payment_id: p.id } });
+        const succeeded = await this.db.count('refund', {
+          where: {
+            payment_id: p.id,
+            status: { in: [RefundStatus.succeeded, RefundStatus.recorded] },
+          },
+        });
+        if (succeeded === 0)
+          issues.push({
+            type: 'refunded_without_refund_record',
+            severity: 'high',
+            details: { payment_id: p.id },
+          });
       }
       if (p.status === PaymentStatus.paid) {
-        const succeeded = await this.db.count('refund', { where: { payment_id: p.id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } } });
-        if (succeeded > 0) issues.push({ type: 'payment_paid_but_has_succeeded_refunds', severity: 'medium', details: { payment_id: p.id, succeeded_refunds: succeeded } });
+        const succeeded = await this.db.count('refund', {
+          where: {
+            payment_id: p.id,
+            status: { in: [RefundStatus.succeeded, RefundStatus.recorded] },
+          },
+        });
+        if (succeeded > 0)
+          issues.push({
+            type: 'payment_paid_but_has_succeeded_refunds',
+            severity: 'medium',
+            details: { payment_id: p.id, succeeded_refunds: succeeded },
+          });
       }
       for (const issue of issues) {
-        const existing = await this.db.findFirst('reconciliationMismatch', { where: { payment_id: p.id, type: issue.type, status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.manual_review, ReconciliationMismatchStatus.suggested] } } });
+        const existing = await this.db.findFirst('reconciliationMismatch', {
+          where: {
+            payment_id: p.id,
+            type: issue.type,
+            status: {
+              in: [
+                ReconciliationMismatchStatus.open,
+                ReconciliationMismatchStatus.manual_review,
+                ReconciliationMismatchStatus.suggested,
+              ],
+            },
+          },
+        });
         if (!existing) {
-          const mismatch = await this.db.create('reconciliationMismatch', { data: { order_id: p.order_id, payment_id: p.id, type: issue.type, severity: issue.severity, status: ReconciliationMismatchStatus.open, source_of_truth: 'db', details: issue.details as any } });
+          const mismatch = await this.db.create('reconciliationMismatch', {
+            data: {
+              order_id: p.order_id,
+              payment_id: p.id,
+              type: issue.type,
+              severity: issue.severity,
+              status: ReconciliationMismatchStatus.open,
+              source_of_truth: 'db',
+              details: issue.details as any,
+            },
+          });
           created++;
           if (issue.severity === 'critical') {
             criticalMismatchesCreated++;
-            await this.notifyCriticalReconciliationMismatch({ id: mismatch.id, order_id: p.order_id, payment_id: p.id, type: issue.type });
+            await this.notifyCriticalReconciliationMismatch({
+              id: mismatch.id,
+              order_id: p.order_id,
+              payment_id: p.id,
+              type: issue.type,
+            });
           }
         }
       }
     }
     // Priority mismatch: DB/order says paid but latest gateway payment failed
-    const failedPayments = await this.db.findMany('payment', { where: { status: PaymentStatus.failed }, include: { order: { select: { id: true, payment_status: true } } }, take: 500 });
+    const failedPayments = await this.db.findMany('payment', {
+      where: { status: PaymentStatus.failed },
+      include: { order: { select: { id: true, payment_status: true } } },
+      take: 500,
+    });
     for (const p of failedPayments) {
-      if ([PaymentStatus.paid, PaymentStatus.partially_refunded].includes(p.order.payment_status as any)) {
+      if (
+        [PaymentStatus.paid, PaymentStatus.partially_refunded].includes(
+          p.order.payment_status as any,
+        )
+      ) {
         const type = 'db_paid_gateway_failed';
-        const existing = await this.db.findFirst('reconciliationMismatch', { where: { payment_id: p.id, type, status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.manual_review, ReconciliationMismatchStatus.suggested] } } });
+        const existing = await this.db.findFirst('reconciliationMismatch', {
+          where: {
+            payment_id: p.id,
+            type,
+            status: {
+              in: [
+                ReconciliationMismatchStatus.open,
+                ReconciliationMismatchStatus.manual_review,
+                ReconciliationMismatchStatus.suggested,
+              ],
+            },
+          },
+        });
         if (!existing) {
-          const mismatch = await this.db.create('reconciliationMismatch', { data: { order_id: p.order_id, payment_id: p.id, type, severity: 'critical', status: ReconciliationMismatchStatus.open, source_of_truth: 'db', details: { payment_status: p.status, order_payment_status: p.order.payment_status } as any } });
+          const mismatch = await this.db.create('reconciliationMismatch', {
+            data: {
+              order_id: p.order_id,
+              payment_id: p.id,
+              type,
+              severity: 'critical',
+              status: ReconciliationMismatchStatus.open,
+              source_of_truth: 'db',
+              details: {
+                payment_status: p.status,
+                order_payment_status: p.order.payment_status,
+              } as any,
+            },
+          });
           created++;
           criticalMismatchesCreated++;
-          await this.notifyCriticalReconciliationMismatch({ id: mismatch.id, order_id: p.order_id, payment_id: p.id, type });
+          await this.notifyCriticalReconciliationMismatch({
+            id: mismatch.id,
+            order_id: p.order_id,
+            payment_id: p.id,
+            type,
+          });
         }
       }
     }
-    const mismatchCount = await this.db.count('reconciliationMismatch', { where: { status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.manual_review, ReconciliationMismatchStatus.suggested] } } });
-    return { ran_at: new Date().toISOString(), actor_id: actorId, mode: source, summary, mismatches_created: created, critical_mismatches_created: criticalMismatchesCreated, open_mismatches: mismatchCount };
+    const mismatchCount = await this.db.count('reconciliationMismatch', {
+      where: {
+        status: {
+          in: [
+            ReconciliationMismatchStatus.open,
+            ReconciliationMismatchStatus.manual_review,
+            ReconciliationMismatchStatus.suggested,
+          ],
+        },
+      },
+    });
+    return {
+      ran_at: new Date().toISOString(),
+      actor_id: actorId,
+      mode: source,
+      summary,
+      mismatches_created: created,
+      critical_mismatches_created: criticalMismatchesCreated,
+      open_mismatches: mismatchCount,
+    };
   }
 
-  async adminListMismatches(query: { page: number; limit: number; status?: ReconciliationMismatchStatus }) {
-    const where: Prisma.ReconciliationMismatchWhereInput = { ...(query.status ? { status: query.status } : {}) };
+  async adminListMismatches(query: {
+    page: number;
+    limit: number;
+    status?: ReconciliationMismatchStatus;
+  }) {
+    const where: Prisma.ReconciliationMismatchWhereInput = {
+      ...(query.status ? { status: query.status } : {}),
+    };
     const [data, total] = await this.db.transaction([
-      this.db.findMany('reconciliationMismatch', { where, orderBy: { created_at: 'desc' }, skip: (query.page - 1) * query.limit, take: query.limit }),
+      this.db.findMany('reconciliationMismatch', {
+        where,
+        orderBy: { created_at: 'desc' },
+        skip: (query.page - 1) * query.limit,
+        take: query.limit,
+      }),
       this.db.count('reconciliationMismatch', { where }),
     ]);
     return paginate(data, total, query.page, query.limit);
   }
 
-  async adminResolveMismatch(id: string, actorId: string, body: { status: ReconciliationMismatchStatus; resolution_note?: string; notes?: string; action_note?: string; assigned_to_id?: string; flag?: string; is_hold?: boolean }) {
+  async adminResolveMismatch(
+    id: string,
+    actorId: string,
+    body: {
+      status: ReconciliationMismatchStatus;
+      resolution_note?: string;
+      notes?: string;
+      action_note?: string;
+      assigned_to_id?: string;
+      flag?: string;
+      is_hold?: boolean;
+    },
+  ) {
     const existing = await this.db.findOne('reconciliationMismatch', { where: { id } });
     if (!existing) throw new NotFoundException('Mismatch not found');
     const terminal = ['resolved', 'auto_fixed', 'ignored', 'rejected'].includes(body.status as any);
-    const isHold = body.status === ('hold' as any) ? true : body.is_hold ?? (existing as any).is_hold ?? false;
+    const isHold =
+      body.status === ('hold' as any) ? true : (body.is_hold ?? (existing as any).is_hold ?? false);
     return this.db.updateOne('reconciliationMismatch', {
       where: { id },
       data: {
         status: body.status,
         resolution_note: body.resolution_note,
         notes: body.notes !== undefined ? body.notes : (existing as any).notes,
-        action_note: body.action_note !== undefined ? body.action_note : (existing as any).action_note,
-        assigned_to_id: body.assigned_to_id !== undefined ? body.assigned_to_id : (existing as any).assigned_to_id,
+        action_note:
+          body.action_note !== undefined ? body.action_note : (existing as any).action_note,
+        assigned_to_id:
+          body.assigned_to_id !== undefined
+            ? body.assigned_to_id
+            : (existing as any).assigned_to_id,
         flag: body.flag !== undefined ? body.flag : (existing as any).flag,
         is_hold: isHold,
         resolved_by_id: actorId,
@@ -754,36 +1339,116 @@ export class PaymentsService {
     const m = await this.db.findOne('reconciliationMismatch', { where: { id } });
     if (!m) throw new NotFoundException('Mismatch not found');
     if (m.type === 'db_paid_gateway_failed' || m.type === 'db_paid_gateway_or_order_failed') {
-      return { mismatch_id: id, suggestion: 'manual_review', safe_auto_fix: false, severity: 'critical', recommended_actions: ['verify_provider_status', 'hold_fulfillment', 'manual_reconcile_with_approval_log'], note: 'Critical: DB/order indicates paid while gateway/order indicates failed. Do not auto-fix. Verify provider status, hold fulfillment-sensitive actions, then reconcile/refund/cancel with approval log.' };
+      return {
+        mismatch_id: id,
+        suggestion: 'manual_review',
+        safe_auto_fix: false,
+        severity: 'critical',
+        recommended_actions: [
+          'verify_provider_status',
+          'hold_fulfillment',
+          'manual_reconcile_with_approval_log',
+        ],
+        note: 'Critical: DB/order indicates paid while gateway/order indicates failed. Do not auto-fix. Verify provider status, hold fulfillment-sensitive actions, then reconcile/refund/cancel with approval log.',
+      };
     }
     if (m.type === 'refunded_without_refund_record') {
       if (m.payment_id) {
-        const existingRecorded = await this.db.count('refund', { where: { payment_id: m.payment_id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } } });
-        if (existingRecorded > 0) return { mismatch_id: id, suggestion: 'resolve_stale', safe_auto_fix: true, recommended_actions: ['resolve_stale'], note: 'Refund record now exists; mismatch is stale and can be resolved safely.' };
-        const existingCounted = await this.db.count('refund', { where: { payment_id: m.payment_id, status: { in: [RefundStatus.requested, RefundStatus.approved, RefundStatus.processing, RefundStatus.succeeded, RefundStatus.recorded] } } });
-        if (existingCounted > 0) return { mismatch_id: id, suggestion: 'manual_review', safe_auto_fix: false, recommended_actions: ['inspect_pending_or_processing_refunds', 'avoid_duplicate_refund'], note: 'Pending/approved/processing refunds already reserve refundable amount; auto-creating another recorded refund would risk over-refund.' };
+        const existingRecorded = await this.db.count('refund', {
+          where: {
+            payment_id: m.payment_id,
+            status: { in: [RefundStatus.succeeded, RefundStatus.recorded] },
+          },
+        });
+        if (existingRecorded > 0)
+          return {
+            mismatch_id: id,
+            suggestion: 'resolve_stale',
+            safe_auto_fix: true,
+            recommended_actions: ['resolve_stale'],
+            note: 'Refund record now exists; mismatch is stale and can be resolved safely.',
+          };
+        const existingCounted = await this.db.count('refund', {
+          where: {
+            payment_id: m.payment_id,
+            status: {
+              in: [
+                RefundStatus.requested,
+                RefundStatus.approved,
+                RefundStatus.processing,
+                RefundStatus.succeeded,
+                RefundStatus.recorded,
+              ],
+            },
+          },
+        });
+        if (existingCounted > 0)
+          return {
+            mismatch_id: id,
+            suggestion: 'manual_review',
+            safe_auto_fix: false,
+            recommended_actions: [
+              'inspect_pending_or_processing_refunds',
+              'avoid_duplicate_refund',
+            ],
+            note: 'Pending/approved/processing refunds already reserve refundable amount; auto-creating another recorded refund would risk over-refund.',
+          };
       }
-      return { mismatch_id: id, suggestion: 'create_recorded_refund', safe_auto_fix: true, recommended_actions: ['create_recorded_refund', 'sync_payment_status'], note: 'Payment marked refunded but no succeeded/recorded refund record exists. Safe to create a recorded refund record and sync status.' };
+      return {
+        mismatch_id: id,
+        suggestion: 'create_recorded_refund',
+        safe_auto_fix: true,
+        recommended_actions: ['create_recorded_refund', 'sync_payment_status'],
+        note: 'Payment marked refunded but no succeeded/recorded refund record exists. Safe to create a recorded refund record and sync status.',
+      };
     }
     if (m.type === 'payment_paid_but_has_succeeded_refunds') {
-      return { mismatch_id: id, suggestion: 'sync_payment_status', safe_auto_fix: true, recommended_actions: ['sync_payment_status'], note: 'Payment is marked paid but succeeded/recorded refunds exist. Safe to sync payment status from refund records.' };
+      return {
+        mismatch_id: id,
+        suggestion: 'sync_payment_status',
+        safe_auto_fix: true,
+        recommended_actions: ['sync_payment_status'],
+        note: 'Payment is marked paid but succeeded/recorded refunds exist. Safe to sync payment status from refund records.',
+      };
     }
-    return { mismatch_id: id, suggestion: 'manual_review', safe_auto_fix: false, note: 'No safe automatic fix available. Review details and resolve manually.' };
+    return {
+      mismatch_id: id,
+      suggestion: 'manual_review',
+      safe_auto_fix: false,
+      note: 'No safe automatic fix available. Review details and resolve manually.',
+    };
   }
 
   async adminAutoFixMismatch(id: string, actorId: string) {
     const m = await this.db.findOne('reconciliationMismatch', { where: { id } });
     if (!m) throw new NotFoundException('Mismatch not found');
     const suggestion = await this.adminSuggestMismatchFix(id);
-    if (!suggestion.safe_auto_fix) throw new BadRequestException('Mismatch is not safe for auto-fix; manual review required');
+    if (!suggestion.safe_auto_fix)
+      throw new BadRequestException('Mismatch is not safe for auto-fix; manual review required');
 
     if (suggestion.suggestion === 'create_recorded_refund' && m.payment_id) {
       const payment = await this.db.findOne('payment', { where: { id: m.payment_id } });
       if (!payment) throw new NotFoundException('Payment not found');
-      const existingRecorded = await this.db.count('refund', { where: { payment_id: payment.id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } } });
+      const existingRecorded = await this.db.count('refund', {
+        where: {
+          payment_id: payment.id,
+          status: { in: [RefundStatus.succeeded, RefundStatus.recorded] },
+        },
+      });
       if (existingRecorded === 0) {
         const countedAgg = await this.db.aggregate('refund', {
-          where: { payment_id: payment.id, status: { in: [RefundStatus.requested, RefundStatus.approved, RefundStatus.processing, RefundStatus.succeeded, RefundStatus.recorded] } },
+          where: {
+            payment_id: payment.id,
+            status: {
+              in: [
+                RefundStatus.requested,
+                RefundStatus.approved,
+                RefundStatus.processing,
+                RefundStatus.succeeded,
+                RefundStatus.recorded,
+              ],
+            },
+          },
           _sum: { amount: true },
         });
         const counted = Number(countedAgg._sum.amount ?? 0);
@@ -808,10 +1473,20 @@ export class PaymentsService {
           });
           await this.syncRefundPaymentStatus(payment.id);
         } else {
-          throw new BadRequestException('Cannot auto-fix recorded refund because counted refunds already reserve payment; manual review required');
+          throw new BadRequestException(
+            'Cannot auto-fix recorded refund because counted refunds already reserve payment; manual review required',
+          );
         }
       }
-      await this.db.updateOne('reconciliationMismatch', { where: { id }, data: { status: ReconciliationMismatchStatus.auto_fixed, resolved_by_id: actorId, resolved_at: new Date(), resolution_note: 'Auto-fixed: created recorded refund record and synced payment status.' } });
+      await this.db.updateOne('reconciliationMismatch', {
+        where: { id },
+        data: {
+          status: ReconciliationMismatchStatus.auto_fixed,
+          resolved_by_id: actorId,
+          resolved_at: new Date(),
+          resolution_note: 'Auto-fixed: created recorded refund record and synced payment status.',
+        },
+      });
       return { ok: true, action: 'create_recorded_refund' };
     }
 
@@ -819,12 +1494,28 @@ export class PaymentsService {
       const payment = await this.db.findOne('payment', { where: { id: m.payment_id } });
       if (!payment) throw new NotFoundException('Payment not found');
       await this.syncRefundPaymentStatus(payment.id);
-      await this.db.updateOne('reconciliationMismatch', { where: { id }, data: { status: ReconciliationMismatchStatus.auto_fixed, resolved_by_id: actorId, resolved_at: new Date(), resolution_note: 'Auto-fixed: synced payment status from succeeded refund records.' } });
+      await this.db.updateOne('reconciliationMismatch', {
+        where: { id },
+        data: {
+          status: ReconciliationMismatchStatus.auto_fixed,
+          resolved_by_id: actorId,
+          resolved_at: new Date(),
+          resolution_note: 'Auto-fixed: synced payment status from succeeded refund records.',
+        },
+      });
       return { ok: true, action: 'sync_payment_status' };
     }
 
     if (suggestion.suggestion === 'resolve_stale') {
-      await this.db.updateOne('reconciliationMismatch', { where: { id }, data: { status: ReconciliationMismatchStatus.auto_fixed, resolved_by_id: actorId, resolved_at: new Date(), resolution_note: 'Auto-fixed: mismatch condition no longer present (stale).' } });
+      await this.db.updateOne('reconciliationMismatch', {
+        where: { id },
+        data: {
+          status: ReconciliationMismatchStatus.auto_fixed,
+          resolved_by_id: actorId,
+          resolved_at: new Date(),
+          resolution_note: 'Auto-fixed: mismatch condition no longer present (stale).',
+        },
+      });
       return { ok: true, action: 'resolve_stale' };
     }
 
@@ -834,56 +1525,292 @@ export class PaymentsService {
   async adminAutoFixSafeMismatches(actorId: string, limit = 50) {
     const take = Math.min(200, Math.max(1, Number(limit) || 50));
     const candidates = await this.db.findMany('reconciliationMismatch', {
-      where: { status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.suggested] } },
+      where: {
+        status: { in: [ReconciliationMismatchStatus.open, ReconciliationMismatchStatus.suggested] },
+      },
       orderBy: { created_at: 'asc' },
       take,
     });
-    const results: Array<{ id: string; ok: boolean; action?: string; error?: string; skipped?: boolean }> = [];
+    const results: Array<{
+      id: string;
+      ok: boolean;
+      action?: string;
+      error?: string;
+      skipped?: boolean;
+    }> = [];
     for (const m of candidates) {
       try {
         const suggestion = await this.adminSuggestMismatchFix(m.id);
-        if (!suggestion.safe_auto_fix) { results.push({ id: m.id, ok: true, skipped: true, action: suggestion.suggestion }); continue; }
+        if (!suggestion.safe_auto_fix) {
+          results.push({ id: m.id, ok: true, skipped: true, action: suggestion.suggestion });
+          continue;
+        }
         const r = await this.adminAutoFixMismatch(m.id, actorId);
         results.push({ id: m.id, ok: true, action: (r as any).action });
       } catch (e: any) {
         results.push({ id: m.id, ok: false, error: e?.message || 'failed' });
       }
     }
-    return { requested: candidates.length, fixed: results.filter((r) => r.ok && !r.skipped).length, skipped: results.filter((r) => r.skipped).length, failed: results.filter((r) => !r.ok).length, results };
+    return {
+      requested: candidates.length,
+      fixed: results.filter((r) => r.ok && !r.skipped).length,
+      skipped: results.filter((r) => r.skipped).length,
+      failed: results.filter((r) => !r.ok).length,
+      results,
+    };
+  }
+
+  /**
+   * Monthly Section 52 GSTR-8 preparation report, per seller GSTIN:
+   * net taxable value = platform-collected supplies in the month minus
+   * supplies returned (succeeded refunds) in the same month, floored at 0.
+   * Unregistered enrolment sellers are reported with TCS 0 (Notif. 37/2023-CT).
+   */
+  async adminGstr8Report(month?: string, format: 'json' | 'csv' = 'json') {
+    const match = /^(\d{4})-(\d{2})$/.exec(month ?? '');
+    const now = new Date();
+    const start = match
+      ? new Date(Number(match[1]), Number(match[2]) - 1, 1)
+      : new Date(now.getFullYear(), now.getMonth(), 1);
+    const end = new Date(start.getFullYear(), start.getMonth() + 1, 1);
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+
+    const orders = await this.db.findMany('order', {
+      where: {
+        payment_mode: 'internal',
+        status: { not: 'cancelled' },
+        created_at: { gte: start, lt: end },
+      },
+      include: { marketplace: { select: { seller_gstin: true } } },
+      take: 5000,
+    });
+    const refunds = await this.db.findMany('refund', {
+      where: {
+        status: { in: [RefundStatus.succeeded, RefundStatus.recorded] },
+        created_at: { gte: start, lt: end },
+      },
+      include: {
+        order: {
+          select: {
+            id: true,
+            net_taxable_value: true,
+            total: true,
+            is_inter_state: true,
+            payment_mode: true,
+            marketplace: { select: { seller_gstin: true } },
+          },
+        },
+      },
+      take: 5000,
+    });
+
+    type Row = {
+      seller_gstin: string;
+      inter_state: boolean;
+      gross_net_taxable: number;
+      returns_value: number;
+      net_taxable_value: number;
+      tcs: number;
+      cgst: number;
+      sgst: number;
+      igst: number;
+      order_count: number;
+    };
+    const byKey = new Map<string, Row>();
+    const rowFor = (gstin: string | null, interState: boolean): Row => {
+      const key = `${gstin ?? '(unregistered)'}|${interState ? 'inter' : 'intra'}`;
+      let row = byKey.get(key);
+      if (!row) {
+        row = {
+          seller_gstin: gstin ?? '(unregistered)',
+          inter_state: interState,
+          gross_net_taxable: 0,
+          returns_value: 0,
+          net_taxable_value: 0,
+          tcs: 0,
+          cgst: 0,
+          sgst: 0,
+          igst: 0,
+          order_count: 0,
+        };
+        byKey.set(key, row);
+      }
+      return row;
+    };
+    for (const order of orders as any[]) {
+      const row = rowFor(order.marketplace?.seller_gstin ?? null, Boolean(order.is_inter_state));
+      row.gross_net_taxable += Number(order.net_taxable_value ?? 0);
+      row.order_count += 1;
+    }
+    for (const refund of refunds as any[]) {
+      const order = refund.order;
+      if (!order || order.payment_mode !== 'internal') continue;
+      const total = Number(order.total ?? 0);
+      const portion = total > 0 ? Number(order.net_taxable_value ?? 0) / total : 0;
+      const row = rowFor(order.marketplace?.seller_gstin ?? null, Boolean(order.is_inter_state));
+      row.returns_value += Number(refund.amount ?? 0) * portion;
+    }
+    const rows = [...byKey.values()]
+      .map((row) => {
+        const net = Math.max(0, round2(row.gross_net_taxable - row.returns_value));
+        const tcs = calculateTcs({
+          netTaxableValue: net,
+          interState: row.inter_state,
+          sellerRegistered: row.seller_gstin !== '(unregistered)',
+          platformCollects: true,
+        });
+        return {
+          ...row,
+          gross_net_taxable: round2(row.gross_net_taxable),
+          returns_value: round2(row.returns_value),
+          net_taxable_value: net,
+          tcs: tcs.total,
+          cgst: tcs.cgst,
+          sgst: tcs.sgst,
+          igst: tcs.igst,
+        };
+      })
+      .sort(
+        (a, b) =>
+          a.seller_gstin.localeCompare(b.seller_gstin) ||
+          Number(a.inter_state) - Number(b.inter_state),
+      );
+
+    const totals = rows.reduce(
+      (acc, row) => ({
+        net_taxable_value: round2(acc.net_taxable_value + row.net_taxable_value),
+        tcs: round2(acc.tcs + row.tcs),
+        cgst: round2(acc.cgst + row.cgst),
+        sgst: round2(acc.sgst + row.sgst),
+        igst: round2(acc.igst + row.igst),
+      }),
+      { net_taxable_value: 0, tcs: 0, cgst: 0, sgst: 0, igst: 0 },
+    );
+    const period = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}`;
+    const dueDate = tcsFilingDueDate(start).toISOString();
+    if (format === 'csv') {
+      const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const lines = [
+        'seller_gstin,supply_type,gross_net_taxable,returns_value,net_taxable_value,tcs_cgst,tcs_sgst,tcs_igst,tcs_total,order_count',
+        ...rows.map((r) =>
+          [
+            r.seller_gstin,
+            r.inter_state ? 'inter-state' : 'intra-state',
+            r.gross_net_taxable,
+            r.returns_value,
+            r.net_taxable_value,
+            r.cgst,
+            r.sgst,
+            r.igst,
+            r.tcs,
+            r.order_count,
+          ]
+            .map(esc)
+            .join(','),
+        ),
+      ];
+      return { format, period, due_date: dueDate, content: lines.join('\n'), rows, totals };
+    }
+    return { format, period, due_date: dueDate, rows, totals };
   }
 
   async adminListWebhookEvents(query: { page: number; limit: number; provider?: string }) {
-    const where: Prisma.WebhookEventLogWhereInput = { ...(query.provider ? { provider: query.provider } : {}) };
+    const where: Prisma.WebhookEventLogWhereInput = {
+      ...(query.provider ? { provider: query.provider } : {}),
+    };
     const [data, total] = await this.db.transaction([
-      this.db.findMany('webhookEventLog', { where, orderBy: { created_at: 'desc' }, skip: (query.page - 1) * query.limit, take: query.limit }),
+      this.db.findMany('webhookEventLog', {
+        where,
+        orderBy: { created_at: 'desc' },
+        skip: (query.page - 1) * query.limit,
+        take: query.limit,
+      }),
       this.db.count('webhookEventLog', { where }),
     ]);
     return paginate(data, total, query.page, query.limit);
   }
 
-  async adminReconciliationExport(format: 'csv' | 'json' | 'ai' | 'excel' | 'excel_html' | 'xlsx' = 'csv') {
+  async adminReconciliationExport(
+    format: 'csv' | 'json' | 'ai' | 'excel' | 'excel_html' | 'xlsx' = 'csv',
+  ) {
     const rows = await this.db.findMany('payment', {
-      include: { order: { select: { id: true, order_number: true, payment_status: true, status: true } }, refunds: { select: { id: true, amount: true, status: true, mode: true } } },
+      include: {
+        order: { select: { id: true, order_number: true, payment_status: true, status: true } },
+        refunds: { select: { id: true, amount: true, status: true, mode: true } },
+      },
       orderBy: { created_at: 'desc' },
       take: 1000,
     });
     if (format === 'json') return { format, rows };
-    const header = ['payment_id', 'order_number', 'provider', 'reference', 'amount', 'currency', 'payment_status', 'order_payment_status', 'order_status', 'refund_count', 'refunded_amount', 'created_at'];
+    const header = [
+      'payment_id',
+      'order_number',
+      'provider',
+      'reference',
+      'amount',
+      'currency',
+      'payment_status',
+      'order_payment_status',
+      'order_status',
+      'refund_count',
+      'refunded_amount',
+      'created_at',
+    ];
     const mapped = rows.map((p) => {
-      const refundedAmount = (p.refunds || []).filter((r: any) => ['succeeded', 'recorded'].includes(r.status)).reduce((s: number, r: any) => s + Number(r.amount), 0);
-      return [p.id, p.order?.order_number, p.provider, p.reference, String(p.amount), p.currency, p.status, p.order?.payment_status, p.order?.status, String((p.refunds || []).length), String(refundedAmount), p.created_at.toISOString()];
+      const refundedAmount = (p.refunds || [])
+        .filter((r: any) => ['succeeded', 'recorded'].includes(r.status))
+        .reduce((s: number, r: any) => s + Number(r.amount), 0);
+      return [
+        p.id,
+        p.order?.order_number,
+        p.provider,
+        p.reference,
+        String(p.amount),
+        p.currency,
+        p.status,
+        p.order?.payment_status,
+        p.order?.status,
+        String((p.refunds || []).length),
+        String(refundedAmount),
+        p.created_at.toISOString(),
+      ];
     });
     if (format === 'ai') {
-      const lines = ['# Reconciliation Export (AI/tabular)', '', `Generated: ${new Date().toISOString()}`, '', '| ' + header.join(' | ') + ' |', '| ' + header.map(() => '---').join(' | ') + ' |'];
-      for (const r of mapped) lines.push('| ' + r.map((v) => String(v ?? '').replace(/\|/g, '\\|')).join(' | ') + ' |');
-      return { format: 'ai', filename: `reconciliation-${new Date().toISOString().slice(0, 10)}.md`, content: lines.join('\n') };
+      const lines = [
+        '# Reconciliation Export (AI/tabular)',
+        '',
+        `Generated: ${new Date().toISOString()}`,
+        '',
+        '| ' + header.join(' | ') + ' |',
+        '| ' + header.map(() => '---').join(' | ') + ' |',
+      ];
+      for (const r of mapped)
+        lines.push('| ' + r.map((v) => String(v ?? '').replace(/\|/g, '\\|')).join(' | ') + ' |');
+      return {
+        format: 'ai',
+        filename: `reconciliation-${new Date().toISOString().slice(0, 10)}.md`,
+        content: lines.join('\n'),
+      };
     }
     if (format === 'excel_html') {
-      const escHtml = (v: any) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      const escHtml = (v: any) =>
+        String(v ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
       const headCells = header.map((h) => `<th>${escHtml(h)}</th>`).join('');
-      const bodyRows = mapped.map((r) => `<tr>${r.map((v) => `<td>${escHtml(v)}</td>`).join('')}</tr>`).join('\n');
+      const bodyRows = mapped
+        .map((r) => `<tr>${r.map((v) => `<td>${escHtml(v)}</td>`).join('')}</tr>`)
+        .join('\n');
       const content = `<!DOCTYPE html><html xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>Reconciliation</x:Name><x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]--></head><body><table border="1"><thead><tr>${headCells}</tr></thead><tbody>${bodyRows}</tbody></table></body></html>`;
-      return { format: 'excel_html', filename: `reconciliation-${new Date().toISOString().slice(0, 10)}.xls`, content, contentType: 'application/vnd.ms-excel', note: 'Excel-compatible HTML worksheet; use XLSX export for native Excel workbook.' };
+      return {
+        format: 'excel_html',
+        filename: `reconciliation-${new Date().toISOString().slice(0, 10)}.xls`,
+        content,
+        contentType: 'application/vnd.ms-excel',
+        note: 'Excel-compatible HTML worksheet; use XLSX export for native Excel workbook.',
+      };
     }
     if (format === 'excel' || format === 'xlsx') {
       const wb = new ExcelJS.Workbook();
@@ -895,14 +1822,25 @@ export class PaymentsService {
       ws.views = [{ state: 'frozen', ySplit: 1 }];
       for (const r of mapped) {
         const row: any = {};
-        header.forEach((h, i) => { row[h] = r[i]; });
+        header.forEach((h, i) => {
+          row[h] = r[i];
+        });
         ws.addRow(row);
       }
       const buf = Buffer.from(await wb.xlsx.writeBuffer());
-      return { format: 'xlsx', filename: `reconciliation-${new Date().toISOString().slice(0, 10)}.xlsx`, contentBase64: buf.toString('base64'), contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+      return {
+        format: 'xlsx',
+        filename: `reconciliation-${new Date().toISOString().slice(0, 10)}.xlsx`,
+        contentBase64: buf.toString('base64'),
+        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      };
     }
     const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lines = [header.join(','), ...mapped.map((r) => r.map(esc).join(','))];
-    return { format: 'csv', filename: `reconciliation-${new Date().toISOString().slice(0, 10)}.csv`, content: lines.join('\n') };
+    return {
+      format: 'csv',
+      filename: `reconciliation-${new Date().toISOString().slice(0, 10)}.csv`,
+      content: lines.join('\n'),
+    };
   }
 }

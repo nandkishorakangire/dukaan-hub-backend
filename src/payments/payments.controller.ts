@@ -11,7 +11,13 @@ import {
   RawBodyRequest,
   Req,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiExcludeEndpoint, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiExcludeEndpoint,
+  ApiHeader,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import { ROUTES } from '../common/constants/routes';
 import { PaymentProvider, PaymentStatus, ReconciliationMismatchStatus, Role } from '@prisma/client';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -55,10 +61,7 @@ export class OrderPaymentsController {
 
   @Get()
   @ApiOperation({ summary: 'List payment attempts for an order' })
-  list(
-    @Param('order_id', ParseUUIDPipe) orderId: string,
-    @CurrentUser() user: AuthenticatedUser,
-  ) {
+  list(@Param('order_id', ParseUUIDPipe) orderId: string, @CurrentUser() user: AuthenticatedUser) {
     return this.payments.list(orderId, user);
   }
 }
@@ -85,7 +88,11 @@ export class PaymentWebhookController {
   @Post('internal')
   @HttpCode(200)
   @ApiOperation({ summary: 'Internal payment webhook (signature-verified)' })
-  @ApiHeader({ name: 'x-dukaanhub-signature', required: true, description: 'sha256=<hmac> over raw JSON body using PAYMENT_WEBHOOK_SECRET' })
+  @ApiHeader({
+    name: 'x-dukaanhub-signature',
+    required: true,
+    description: 'sha256=<hmac> over raw JSON body using PAYMENT_WEBHOOK_SECRET',
+  })
   webhook(
     @Req() request: RawBodyRequest<Request>,
     @Headers('x-dukaanhub-signature') signature: string | undefined,
@@ -98,12 +105,34 @@ export class PaymentWebhookController {
   @Post('razorpay')
   @HttpCode(200)
   @ApiOperation({ summary: 'Razorpay webhook (signature-verified)' })
-  @ApiHeader({ name: 'x-razorpay-signature', required: true, description: 'Razorpay webhook signature verified with RAZORPAY_WEBHOOK_SECRET' })
+  @ApiHeader({
+    name: 'x-razorpay-signature',
+    required: true,
+    description: 'Razorpay webhook signature verified with RAZORPAY_WEBHOOK_SECRET',
+  })
   razorpayWebhook(
     @Req() request: RawBodyRequest<Request>,
     @Headers('x-razorpay-signature') signature: string | undefined,
   ) {
-    return this.payments.handleGatewayWebhook('razorpay', request.rawBody, signature, request.headers as any);
+    return this.payments.handleGatewayWebhook(
+      'razorpay',
+      request.rawBody,
+      signature,
+      request.headers as any,
+    );
+  }
+
+  @Public()
+  @Post('payu')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'PayU webhook/response (form-encoded, hash-verified)' })
+  payuWebhook(@Req() request: RawBodyRequest<Request>) {
+    return this.payments.handleGatewayWebhook(
+      'payu',
+      request.rawBody,
+      undefined,
+      request.headers as any,
+    );
   }
 }
 
@@ -161,7 +190,16 @@ export class AdminPaymentsController {
   @ApiOperation({ summary: 'Reconciliation summary (admin)' })
   async reconciliation(@CurrentUser() user: AuthenticatedUser) {
     const result = await this.payments.adminReconciliationSummary();
-    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'reconciliation.read_summary', entityType: 'reconciliation' }).catch(() => undefined);
+    await this.audit
+      .log({
+        actorId: user.id,
+        actorName: user.name,
+        actorType: user.role,
+        source: 'api',
+        action: 'reconciliation.read_summary',
+        entityType: 'reconciliation',
+      })
+      .catch(() => undefined);
     return result;
   }
 
@@ -170,7 +208,20 @@ export class AdminPaymentsController {
   @ApiOperation({ summary: 'Run manual reconciliation (admin)' })
   async reconciliationRun(@CurrentUser() user: AuthenticatedUser) {
     const result = await this.payments.adminReconciliationRun(user.id, 'manual');
-    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'reconciliation.run', entityType: 'reconciliation', details: { mode: 'manual', mismatches_created: result.mismatches_created, critical_mismatches_created: result.critical_mismatches_created, open_mismatches: result.open_mismatches } as any });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      actorType: user.role,
+      source: 'api',
+      action: 'reconciliation.run',
+      entityType: 'reconciliation',
+      details: {
+        mode: 'manual',
+        mismatches_created: result.mismatches_created,
+        critical_mismatches_created: result.critical_mismatches_created,
+        open_mismatches: result.open_mismatches,
+      } as any,
+    });
     return result;
   }
 
@@ -179,53 +230,168 @@ export class AdminPaymentsController {
   @ApiOperation({ summary: 'Run auto-sync reconciliation (admin/scheduler)' })
   async reconciliationAutoSync(@CurrentUser() user: AuthenticatedUser) {
     const result = await this.payments.adminReconciliationRun(user.id, 'scheduler');
-    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'reconciliation.auto_sync', entityType: 'reconciliation', details: { mode: 'auto_sync' } as any });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      actorType: user.role,
+      source: 'api',
+      action: 'reconciliation.auto_sync',
+      entityType: 'reconciliation',
+      details: { mode: 'auto_sync' } as any,
+    });
+    return result;
+  }
+
+  @Get('gstr8')
+  @ApiOperation({ summary: 'Monthly Section 52 GSTR-8 TCS preparation report (admin)' })
+  async gstr8Report(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('month') month?: string,
+    @Query('format') format?: string,
+  ) {
+    const result = await this.payments.adminGstr8Report(month, format === 'csv' ? 'csv' : 'json');
+    await this.audit
+      .log({
+        actorId: user.id,
+        actorName: user.name,
+        actorType: user.role,
+        source: 'api',
+        action: 'payment.gstr8.read',
+        entityType: 'payment',
+        details: { month: (result as any).period, format } as any,
+      })
+      .catch(() => undefined);
     return result;
   }
 
   @Get('reconciliation/export')
   @ApiOperation({ summary: 'Export reconciliation data (admin)' })
-  async reconciliationExport(@CurrentUser() user: AuthenticatedUser, @Query('format') format: 'csv' | 'json' | 'ai' | 'excel' | 'excel_html' | 'xlsx' = 'csv') {
-    const fmt = format === 'json' ? 'json' : format === 'ai' ? 'ai' : format === 'excel_html' ? 'excel_html' : format === 'excel' || format === 'xlsx' ? 'xlsx' : 'csv';
+  async reconciliationExport(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('format') format: 'csv' | 'json' | 'ai' | 'excel' | 'excel_html' | 'xlsx' = 'csv',
+  ) {
+    const fmt =
+      format === 'json'
+        ? 'json'
+        : format === 'ai'
+          ? 'ai'
+          : format === 'excel_html'
+            ? 'excel_html'
+            : format === 'excel' || format === 'xlsx'
+              ? 'xlsx'
+              : 'csv';
     const result = await this.payments.adminReconciliationExport(fmt);
-    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'reconciliation.export', entityType: 'reconciliation', details: { format: fmt } as any });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      actorType: user.role,
+      source: 'api',
+      action: 'reconciliation.export',
+      entityType: 'reconciliation',
+      details: { format: fmt } as any,
+    });
     return result;
   }
 
   @Get('reconciliation/mismatches')
   @ApiOperation({ summary: 'List reconciliation mismatches (admin)' })
-  async listMismatches(@CurrentUser() user: AuthenticatedUser, @Query('page') page = '1', @Query('limit') limit = '20', @Query('status') status?: ReconciliationMismatchStatus) {
-    const result = await this.payments.adminListMismatches({ page: Math.max(1, Number(page) || 1), limit: Math.min(100, Math.max(1, Number(limit) || 20)), status });
-    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'reconciliation.mismatch.read', entityType: 'reconciliation_mismatch', details: { page, limit, status } as any }).catch(() => undefined);
+  async listMismatches(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('page') page = '1',
+    @Query('limit') limit = '20',
+    @Query('status') status?: ReconciliationMismatchStatus,
+  ) {
+    const result = await this.payments.adminListMismatches({
+      page: Math.max(1, Number(page) || 1),
+      limit: Math.min(100, Math.max(1, Number(limit) || 20)),
+      status,
+    });
+    await this.audit
+      .log({
+        actorId: user.id,
+        actorName: user.name,
+        actorType: user.role,
+        source: 'api',
+        action: 'reconciliation.mismatch.read',
+        entityType: 'reconciliation_mismatch',
+        details: { page, limit, status } as any,
+      })
+      .catch(() => undefined);
     return result;
   }
 
   @Get('reconciliation/mismatches/:id/suggest')
   @ApiOperation({ summary: 'Suggest reconciliation mismatch fix (admin)' })
-  async suggestMismatchFix(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
+  async suggestMismatchFix(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
     const result = await this.payments.adminSuggestMismatchFix(id);
-    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'reconciliation.mismatch.suggest', entityType: 'reconciliation_mismatch', entityId: id }).catch(() => undefined);
+    await this.audit
+      .log({
+        actorId: user.id,
+        actorName: user.name,
+        actorType: user.role,
+        source: 'api',
+        action: 'reconciliation.mismatch.suggest',
+        entityType: 'reconciliation_mismatch',
+        entityId: id,
+      })
+      .catch(() => undefined);
     return result;
   }
 
   @Post('reconciliation/mismatches/:id/auto-fix')
   @HttpCode(200)
   @ApiOperation({ summary: 'Auto-fix safe reconciliation mismatch (admin)' })
-  async autoFixMismatch(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string) {
+  async autoFixMismatch(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
     const result = await this.payments.adminAutoFixMismatch(id, user.id);
-    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'reconciliation.mismatch.auto_fix', entityType: 'reconciliation_mismatch', entityId: id, details: result as any });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      actorType: user.role,
+      source: 'api',
+      action: 'reconciliation.mismatch.auto_fix',
+      entityType: 'reconciliation_mismatch',
+      entityId: id,
+      details: result as any,
+    });
     return result;
   }
 
   @Post('reconciliation/mismatches/:id/resolve')
   @HttpCode(200)
   @ApiOperation({ summary: 'Resolve reconciliation mismatch (admin)' })
-  async resolveMismatch(@CurrentUser() user: AuthenticatedUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: { status: ReconciliationMismatchStatus; resolution_note?: string; notes?: string; action_note?: string; assigned_to_id?: string; flag?: string; is_hold?: boolean }) {
+  async resolveMismatch(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body()
+    body: {
+      status: ReconciliationMismatchStatus;
+      resolution_note?: string;
+      notes?: string;
+      action_note?: string;
+      assigned_to_id?: string;
+      flag?: string;
+      is_hold?: boolean;
+    },
+  ) {
     const result = await this.payments.adminResolveMismatch(id, user.id, body);
-    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'reconciliation.mismatch.resolve', entityType: 'reconciliation_mismatch', entityId: id, details: { ...body, manual_override: true, override_action: 'resolve_mismatch' } as any });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      actorType: user.role,
+      source: 'api',
+      action: 'reconciliation.mismatch.resolve',
+      entityType: 'reconciliation_mismatch',
+      entityId: id,
+      details: { ...body, manual_override: true, override_action: 'resolve_mismatch' } as any,
+    });
     return result;
   }
-
 
   @Get()
   @ApiOperation({ summary: 'List all payments (admin)' })
@@ -242,7 +408,17 @@ export class AdminPaymentsController {
       status,
       provider,
     });
-    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'payment.read', entityType: 'payment', details: { page, limit, status, provider } as any }).catch(() => undefined);
+    await this.audit
+      .log({
+        actorId: user.id,
+        actorName: user.name,
+        actorType: user.role,
+        source: 'api',
+        action: 'payment.read',
+        entityType: 'payment',
+        details: { page, limit, status, provider } as any,
+      })
+      .catch(() => undefined);
     return result;
   }
 
@@ -255,7 +431,16 @@ export class AdminPaymentsController {
     @Body() body: { amount?: number; reason?: string },
   ) {
     const result = await this.payments.adminMarkRefunded(id, user.id, body);
-    await this.audit.log({ actorId: user.id, actorName: user.name, actorType: user.role, source: 'api', action: 'payment.refund.record', entityType: 'payment', entityId: id, details: { ...body, manual_override: true, override_action: 'record_refund' } as any });
+    await this.audit.log({
+      actorId: user.id,
+      actorName: user.name,
+      actorType: user.role,
+      source: 'api',
+      action: 'payment.refund.record',
+      entityType: 'payment',
+      entityId: id,
+      details: { ...body, manual_override: true, override_action: 'record_refund' } as any,
+    });
     return result;
   }
 }

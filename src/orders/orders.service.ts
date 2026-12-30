@@ -6,7 +6,14 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DeliverySpeed, OrderStatus, PaymentMode, PaymentStatus, Prisma, RefundStatus } from '@prisma/client';
+import {
+  DeliverySpeed,
+  OrderStatus,
+  PaymentMode,
+  PaymentStatus,
+  Prisma,
+  RefundStatus,
+} from '@prisma/client';
 import { paginate, PaginatedResult } from '../common/dto/pagination.dto';
 import { AuthenticatedUser, isAdmin } from '../common/types/authenticated-user';
 import { MarketplacesService } from '../marketplaces/marketplaces.service';
@@ -15,6 +22,7 @@ import { RealtimeService } from '../realtime/realtime.service';
 import { SettingsService } from '../settings/settings.service';
 import { AuditService } from '../audit/audit.service';
 import { OutboxService } from '../outbox/outbox.service';
+import { calculateTcs, isInterState } from '../common/gst';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { ListOrdersQueryDto } from './dto/list-orders-query.dto';
 import { UpdateOrderAddressDto } from './dto/update-order-address.dto';
@@ -55,6 +63,9 @@ export class OrdersService {
         owner_id: true,
         accepts_internal_payments: true,
         delivery_eta_minutes: true,
+        seller_gstin: true,
+        seller_state: true,
+        gst_status: true,
       },
     });
     if (!marketplace) throw new NotFoundException('Marketplace not found');
@@ -78,6 +89,19 @@ export class OrdersService {
     const byId = new Map(products.map((product) => [product.id, product]));
     if (products.length !== productIds.length) {
       throw new BadRequestException('One or more products are unavailable');
+    }
+
+    // Unregistered marketplace sellers (Enrolment ID instead of GSTIN) may
+    // supply goods only intra-State through an e-commerce operator. Block
+    // inter-State goods orders when both states are known; services are
+    // exempt from this guard.
+    const sellerRegistered = Boolean(marketplace.seller_gstin);
+    const interState = isInterState(marketplace.seller_state, dto.delivery_address?.state);
+    const hasGoods = products.some((product: any) => product.listing_type !== 'service');
+    if (!sellerRegistered && interState && hasGoods) {
+      throw new BadRequestException(
+        'This seller can only deliver within their state. Please choose an address in the seller\u2019s state or a GST-registered seller.',
+      );
     }
 
     const lines: OrderLine[] = [];
@@ -139,11 +163,34 @@ export class OrdersService {
           : 0,
     });
 
+    // Section 52 TCS snapshot: 0.5% of net taxable value only when the
+    // platform collects payment (internal mode) for a GST-registered seller.
+    // Taxable value excludes exempt/reverse-charge lines, strips GST from
+    // GST-inclusive prices (when a rate is set), and allocates the coupon
+    // discount pro-rata. External/seller-collected payments carry no TCS.
+    const taxableLines = lines.reduce((sum, line) => {
+      const product: any = byId.get(line.product_id);
+      if (product?.is_gst_exempt || product?.is_reverse_charge) return sum;
+      const rate = Number(product?.gst_rate_percent ?? 0);
+      return sum + (rate > 0 ? line.subtotal * (100 / (100 + rate)) : line.subtotal);
+    }, 0);
+    const discountFactor =
+      totals.subtotal > 0 ? Math.max(0, (totals.subtotal - totals.discount) / totals.subtotal) : 0;
+    const netTaxableValue = Math.round(taxableLines * discountFactor * 100) / 100;
+    const tcs = calculateTcs({
+      netTaxableValue,
+      interState,
+      sellerRegistered,
+      platformCollects: dto.payment_mode === PaymentMode.internal,
+    });
+
     const order = await this.db.transaction(async (tx: any) => {
       // Serialize per-marketplace order numbering: lock the marketplace row so
       // concurrent creates cannot compute the same count+1 sequence.
       if (typeof tx.$queryRaw === 'function') {
-        await tx.$queryRaw(Prisma.sql`SELECT id FROM "marketplaces" WHERE id = ${marketplace.id} FOR UPDATE`);
+        await tx.$queryRaw(
+          Prisma.sql`SELECT id FROM "marketplaces" WHERE id = ${marketplace.id} FOR UPDATE`,
+        );
       }
       for (const line of lines) {
         const updated = await tx.product.updateMany({
@@ -193,6 +240,12 @@ export class OrdersService {
           total: totals.total,
           currency: 'INR',
           coupon_code: couponCode,
+          net_taxable_value: netTaxableValue,
+          tcs_amount: tcs.total,
+          tcs_cgst: tcs.cgst,
+          tcs_sgst: tcs.sgst,
+          tcs_igst: tcs.igst,
+          is_inter_state: interState,
           delivery_speed: dto.delivery_speed ?? DeliverySpeed.standard,
           gstin: dto.gstin,
           gift_packaging: dto.gift_packaging ?? false,
@@ -227,18 +280,27 @@ export class OrdersService {
           note: 'Order placed',
         },
       });
-      await this.outbox.enqueueOrderChanged(tx, order, [order.buyer_id, marketplace.owner_id], [
-        {
-          user_id: marketplace.owner_id,
-          payload: {
-            type: 'order:new',
-            order_id: order.id,
-            title: 'New order received',
-            body: `${order.order_number} · ₹${order.total}`,
+      await this.outbox.enqueueOrderChanged(
+        tx,
+        order,
+        [order.buyer_id, marketplace.owner_id],
+        [
+          {
+            user_id: marketplace.owner_id,
+            payload: {
+              type: 'order:new',
+              order_id: order.id,
+              title: 'New order received',
+              body: `${order.order_number} · ₹${order.total}`,
+            },
           },
-        },
-      ]);
-      if (dto.attribution?.anon_id || dto.attribution?.utm_source || dto.attribution?.utm_campaign) {
+        ],
+      );
+      if (
+        dto.attribution?.anon_id ||
+        dto.attribution?.utm_source ||
+        dto.attribution?.utm_campaign
+      ) {
         await tx.campaignEvent.create({
           data: {
             anon_id: dto.attribution?.anon_id ?? null,
@@ -377,18 +439,23 @@ export class OrdersService {
           note: `Order marked ${status}`,
         },
       });
-      await this.outbox.enqueueOrderChanged(tx, fresh, [order.buyer_id, order.marketplace.owner_id], [
-        {
-          user_id: order.buyer_id,
-          payload: {
-            type: 'order:update',
-            order_id: id,
-            status: String(status),
-            title: 'Order updated',
-            body: `Order ${fresh.order_number} is now ${status}`,
+      await this.outbox.enqueueOrderChanged(
+        tx,
+        fresh,
+        [order.buyer_id, order.marketplace.owner_id],
+        [
+          {
+            user_id: order.buyer_id,
+            payload: {
+              type: 'order:update',
+              order_id: id,
+              status: String(status),
+              title: 'Order updated',
+              body: `Order ${fresh.order_number} is now ${status}`,
+            },
           },
-        },
-      ]);
+        ],
+      );
       return fresh;
     });
     updated = await this.findOrder(id).catch(() => updated);
@@ -457,23 +524,13 @@ export class OrdersService {
       'Delivery address updated',
     );
     updated = await this.findOrder(id).catch(() => updated);
-    this.emitOrderChanged(
-      updated,
-      `Delivery address updated for ${updated.order_number}`,
-    );
+    this.emitOrderChanged(updated, `Delivery address updated for ${updated.order_number}`);
     return updated;
   }
 
-  async cancel(
-    id: string,
-    user: AuthenticatedUser,
-    reason?: string,
-  ): Promise<OrderWithRelations> {    const order = await this.findOrder(id);
-    if (
-      !isAdmin(user) &&
-      order.buyer_id !== user.id &&
-      order.marketplace.owner_id !== user.id
-    ) {
+  async cancel(id: string, user: AuthenticatedUser, reason?: string): Promise<OrderWithRelations> {
+    const order = await this.findOrder(id);
+    if (!isAdmin(user) && order.buyer_id !== user.id && order.marketplace.owner_id !== user.id) {
       throw new ForbiddenException('You do not have access to this order');
     }
     if (!CANCELLABLE_STATUSES.includes(order.status)) {
@@ -523,8 +580,11 @@ export class OrdersService {
     const autoRefundEnabled = settings.refund_auto_enabled === 'true';
     const autoMaxGlobal = Number(settings.refund_auto_max_amount || 0);
     let sellerPerms: any = {};
-    try { sellerPerms = JSON.parse(settings.refund_seller_permissions || '{}'); } catch {}
-    const ownerPerms = (sellerPerms?.sellers?.[order.marketplace.owner_id]) ?? sellerPerms?.default ?? {};
+    try {
+      sellerPerms = JSON.parse(settings.refund_seller_permissions || '{}');
+    } catch {}
+    const ownerPerms =
+      sellerPerms?.sellers?.[order.marketplace.owner_id] ?? sellerPerms?.default ?? {};
     const autoMax = ownerPerms.max_amount != null ? Number(ownerPerms.max_amount) : autoMaxGlobal;
 
     let { updated, autoRefunds } = await this.db.transaction(async (tx: any) => {
@@ -533,9 +593,13 @@ export class OrdersService {
       if (typeof tx.$queryRaw === 'function') {
         await tx.$queryRaw(Prisma.sql`SELECT id FROM "orders" WHERE id = ${order.id} FOR UPDATE`);
       }
-      const freshStatus = (await tx.order.findUnique({ where: { id: order.id }, select: { status: true } }))?.status;
+      const freshStatus = (
+        await tx.order.findUnique({ where: { id: order.id }, select: { status: true } })
+      )?.status;
       if (!freshStatus || !CANCELLABLE_STATUSES.includes(freshStatus as OrderStatus)) {
-        throw new BadRequestException(`An order that is ${freshStatus ?? 'missing'} cannot be cancelled`);
+        throw new BadRequestException(
+          `An order that is ${freshStatus ?? 'missing'} cannot be cancelled`,
+        );
       }
       for (const item of order.items) {
         if (!item.product_id) continue;
@@ -546,32 +610,64 @@ export class OrdersService {
       }
 
       let paymentStatus = order.payment_status;
-      const autoRefunds: Array<{ id: string; payment_id: string; amount: any; status: string }> = [];
+      const autoRefunds: Array<{ id: string; payment_id: string; amount: any; status: string }> =
+        [];
       const disputeHold = (tx as any).dispute?.findFirst
-        ? await (tx as any).dispute.findFirst({
-            where: { order_id: order.id, status: { in: ['open', 'needs_evidence', 'under_review', 'recovery_pending', 'recovery_in_progress'] } },
-            select: { id: true },
-          }).catch(() => null)
+        ? await (tx as any).dispute
+            .findFirst({
+              where: {
+                order_id: order.id,
+                status: {
+                  in: [
+                    'open',
+                    'needs_evidence',
+                    'under_review',
+                    'recovery_pending',
+                    'recovery_in_progress',
+                  ],
+                },
+              },
+              select: { id: true },
+            })
+            .catch(() => null)
         : null;
       const refundablePayments = await tx.payment.findMany({
-        where: { order_id: order.id, status: { in: [PaymentStatus.paid, PaymentStatus.partially_refunded] } },
+        where: {
+          order_id: order.id,
+          status: { in: [PaymentStatus.paid, PaymentStatus.partially_refunded] },
+        },
       });
       // Lock payment rows before aggregating remaining refundable amounts so
       // a concurrent manual refund (which locks the same rows) cannot race
       // this auto-refund calculation.
       for (const locked of refundablePayments) {
-        await tx.$queryRaw(Prisma.sql`SELECT id FROM "payments" WHERE id = ${locked.id} FOR UPDATE`);
+        await tx.$queryRaw(
+          Prisma.sql`SELECT id FROM "payments" WHERE id = ${locked.id} FOR UPDATE`,
+        );
       }
       for (const payment of refundablePayments) {
         if (payment.provider === 'cod' || disputeHold) continue;
         const counted = await tx.refund.aggregate({
-          where: { payment_id: payment.id, status: { in: [RefundStatus.requested, RefundStatus.approved, RefundStatus.processing, RefundStatus.succeeded, RefundStatus.recorded] } },
+          where: {
+            payment_id: payment.id,
+            status: {
+              in: [
+                RefundStatus.requested,
+                RefundStatus.approved,
+                RefundStatus.processing,
+                RefundStatus.succeeded,
+                RefundStatus.recorded,
+              ],
+            },
+          },
           _sum: { amount: true },
         });
         const paymentAmount = Number(payment.amount);
         const orderTotal = Number(order.total || paymentAmount);
         const paymentShare = orderTotal > 0 ? Math.min(1, paymentAmount / orderTotal) : 1;
-        const scaled = (field: 'delivery_fee' | 'tip_amount' | 'donation_amount' | 'handling_fee') => Math.max(0, Number(order[field] || 0)) * paymentShare;
+        const scaled = (
+          field: 'delivery_fee' | 'tip_amount' | 'donation_amount' | 'handling_fee',
+        ) => Math.max(0, Number(order[field] || 0)) * paymentShare;
         const nonRefundable =
           (settings.refund_shipping_refundable === 'false' ? scaled('delivery_fee') : 0) +
           (settings.refund_tip_refundable === 'true' ? 0 : scaled('tip_amount')) +
@@ -599,13 +695,26 @@ export class OrdersService {
             metadata: { source: 'order_cancel', auto: true } as any,
           },
         });
-        autoRefunds.push({ id: refund.id, payment_id: payment.id, amount: remaining, status: refund.status });
+        autoRefunds.push({
+          id: refund.id,
+          payment_id: payment.id,
+          amount: remaining,
+          status: refund.status,
+        });
         const succeeded = await tx.refund.aggregate({
-          where: { payment_id: payment.id, status: { in: [RefundStatus.succeeded, RefundStatus.recorded] } },
+          where: {
+            payment_id: payment.id,
+            status: { in: [RefundStatus.succeeded, RefundStatus.recorded] },
+          },
           _sum: { amount: true },
         });
         const succeededTotal = Number(succeeded._sum.amount ?? 0);
-        const next = succeededTotal >= Number(payment.amount) - 0.0001 ? PaymentStatus.refunded : succeededTotal > 0 ? PaymentStatus.partially_refunded : payment.status;
+        const next =
+          succeededTotal >= Number(payment.amount) - 0.0001
+            ? PaymentStatus.refunded
+            : succeededTotal > 0
+              ? PaymentStatus.partially_refunded
+              : payment.status;
         await tx.payment.update({ where: { id: payment.id }, data: { status: next } });
         paymentStatus = next;
       }
@@ -629,49 +738,68 @@ export class OrdersService {
           status: 'cancelled',
           payment_status: paymentStatus,
           actor_id: actor.id,
-          actor_role:
-            actor.id === order.buyer_id ? 'buyer' : isAdmin(actor) ? 'admin' : 'seller',
+          actor_role: actor.id === order.buyer_id ? 'buyer' : isAdmin(actor) ? 'admin' : 'seller',
           actor_name: actor.name ?? null,
           note: reason,
         },
       });
-      await this.outbox.enqueueOrderChanged(tx, updated, [order.buyer_id, order.marketplace.owner_id], [
-        {
-          user_id: order.buyer_id,
-          payload: {
-            type: 'order:update',
-            order_id: order.id,
-            status: 'cancelled',
-            title: 'Order updated',
-            body: `Order ${updated.order_number} was cancelled`,
+      await this.outbox.enqueueOrderChanged(
+        tx,
+        updated,
+        [order.buyer_id, order.marketplace.owner_id],
+        [
+          {
+            user_id: order.buyer_id,
+            payload: {
+              type: 'order:update',
+              order_id: order.id,
+              status: 'cancelled',
+              title: 'Order updated',
+              body: `Order ${updated.order_number} was cancelled`,
+            },
           },
-        },
-        ...(actor.id === order.buyer_id
-          ? [
-              {
-                user_id: order.marketplace.owner_id,
-                payload: {
-                  type: 'order:cancelled',
-                  order_id: order.id,
-                  title: 'Buyer cancelled an order',
-                  body: `${updated.order_number}`,
+          ...(actor.id === order.buyer_id
+            ? [
+                {
+                  user_id: order.marketplace.owner_id,
+                  payload: {
+                    type: 'order:cancelled',
+                    order_id: order.id,
+                    title: 'Buyer cancelled an order',
+                    body: `${updated.order_number}`,
+                  },
                 },
-              },
-            ]
-          : []),
-      ]);
+              ]
+            : []),
+        ],
+      );
       return { updated, autoRefunds };
     });
 
     updated = await this.findOrder(updated.id).catch(() => updated);
     for (const r of autoRefunds) {
-      await this.audit.log({ actorId: actor.id, actorName: actor.name, actorType: 'system', source: 'order_cancel', action: 'refund.auto_create', entityType: 'refund', entityId: r.id, details: { order_id: updated.id, payment_id: r.payment_id, amount: r.amount, status: r.status } as any }).catch(() => undefined);
+      await this.audit
+        .log({
+          actorId: actor.id,
+          actorName: actor.name,
+          actorType: 'system',
+          source: 'order_cancel',
+          action: 'refund.auto_create',
+          entityType: 'refund',
+          entityId: r.id,
+          details: {
+            order_id: updated.id,
+            payment_id: r.payment_id,
+            amount: r.amount,
+            status: r.status,
+          } as any,
+        })
+        .catch(() => undefined);
     }
     await this.outbox.processOnce();
     await this.broadcastStock(productIds);
     return updated;
   }
-
 
   /** Role label attributed to an actor for a given order (admin > buyer > seller). */
   private orderActorRole(order: { buyer_id: string }, user: AuthenticatedUser): string {
@@ -732,11 +860,7 @@ export class OrdersService {
   }
 
   private assertCanView(order: OrderWithRelations, user: AuthenticatedUser): void {
-    if (
-      !isAdmin(user) &&
-      order.buyer_id !== user.id &&
-      order.marketplace.owner_id !== user.id
-    ) {
+    if (!isAdmin(user) && order.buyer_id !== user.id && order.marketplace.owner_id !== user.id) {
       throw new ForbiddenException('You do not have access to this order');
     }
   }
