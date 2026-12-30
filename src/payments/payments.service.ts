@@ -145,6 +145,8 @@ export class PaymentsService {
       const split: any = order?.settlement_split;
       if (!split || split.status === 'reversed') return;
 
+      const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+
       // If the PA fee became known after confirmation (webhook payload), refresh the ledger once
       // (only before any transfer has been created, so amounts match what will be sent).
       if (
@@ -152,13 +154,26 @@ export class PaymentsService {
         !split.vendor_payout_transfer_id &&
         !split.platform_payout_transfer_id
       ) {
-        const fee = this.gatewayFeeFromPayment(payment);
+        let fee = this.gatewayFeeFromPayment(payment);
+        if (!(fee > 0)) {
+          fee = await this.fetchRazorpayGatewayFee(auth, razorpayPaymentId);
+        }
         if (fee > 0 && Number(split.pa_gateway_fee ?? 0) === 0) {
           const rates = await this.settlementRates();
           const refreshed = this.splitAmounts(order, 1, rates, fee);
           await this.db
             .updateOne('settlementSplit', { where: { id: split.id }, data: refreshed })
             .catch(() => undefined);
+          // persist fee on payment payload for audit/reporting
+          const merged = this.mergedPayload(payment.payload, {
+            razorpay_fee_paise: Math.round(fee * 100),
+            razorpay_fee_captured_at: new Date().toISOString(),
+          });
+          if (merged) {
+            await this.db
+              .updateOne('payment', { where: { id: payment.id }, data: { payload: merged as any } })
+              .catch(() => undefined);
+          }
           Object.assign(split, refreshed);
         }
       }
@@ -172,7 +187,6 @@ export class PaymentsService {
         .catch(() => null);
       const platformAccount = ((platformAccountSetting as any)?.value ?? '').trim() || null;
 
-      const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
       const currency = order.currency ?? 'INR';
       let vendorTransferId: string | null = split.vendor_payout_transfer_id ?? null;
       let platformTransferId: string | null = split.platform_payout_transfer_id ?? null;
@@ -190,17 +204,20 @@ export class PaymentsService {
         }
       }
 
-      // Platform commission + GST + TCS transfer (to DukaanHub/operator linked account).
-      if (!platformTransferId && platformAccount) {
-        const platformAmount =
-          Number(split.platform_commission ?? 0) +
-          Number(split.commission_gst ?? 0) +
-          Number(split.tcs_withheld ?? 0);
-        const amountPaise = Math.round(platformAmount * 100);
-        if (amountPaise > 0) {
+      const vendorAmountPaise = Math.round(Number(split.vendor_payout) * 100);
+      const vendorDone = Boolean(vendorTransferId) || vendorAmountPaise <= 0;
+
+      // Platform commission + GST + TCS transfer (only when vendor side is settled/skippable).
+      const platformAmount =
+        Number(split.platform_commission ?? 0) +
+        Number(split.commission_gst ?? 0) +
+        Number(split.tcs_withheld ?? 0);
+      const platformAmountPaise = Math.round(platformAmount * 100);
+      if (!platformTransferId && platformAccount && vendorDone) {
+        if (platformAmountPaise > 0) {
           platformTransferId = await this.createRazorpayTransfer(auth, razorpayPaymentId, {
             account: platformAccount,
-            amount: amountPaise,
+            amount: platformAmountPaise,
             currency,
             notes: {
               order_id: order.id,
@@ -211,16 +228,8 @@ export class PaymentsService {
         }
       }
 
-      const vendorDone =
-        Boolean(vendorTransferId) ||
-        !vendorAccount ||
-        Math.round(Number(split.vendor_payout) * 100) <= 0;
-      const platformAmount =
-        Number(split.platform_commission ?? 0) +
-        Number(split.commission_gst ?? 0) +
-        Number(split.tcs_withheld ?? 0);
       const platformDone =
-        Boolean(platformTransferId) || !platformAccount || Math.round(platformAmount * 100) <= 0;
+        Boolean(platformTransferId) || platformAmountPaise <= 0 || !platformAccount;
 
       const patch: any = {};
       if (vendorTransferId && vendorTransferId !== split.vendor_payout_transfer_id)
@@ -258,6 +267,30 @@ export class PaymentsService {
     // Response is { entity: "collection", items: [{ id: "trf_..." , ...}] }
     const id = body?.items?.[0]?.id;
     return typeof id === 'string' ? id : null;
+  }
+
+  private async fetchRazorpayGatewayFee(
+    authorization: string,
+    razorpayPaymentId: string,
+  ): Promise<number> {
+    try {
+      const res = await fetch(
+        `https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpayPaymentId)}`,
+        {
+          method: 'GET',
+          headers: { Authorization: `Basic ${authorization}` },
+          signal: AbortSignal.timeout(15_000),
+        },
+      );
+      if (!res.ok) return 0;
+      const body: any = await res.json().catch(() => null);
+      const feePaise = typeof body?.fee === 'number' && Number.isFinite(body.fee) ? body.fee : 0;
+      const taxPaise = typeof body?.tax === 'number' && Number.isFinite(body.tax) ? body.tax : 0;
+      const total = feePaise + taxPaise;
+      return total > 0 ? total / 100 : 0;
+    } catch {
+      return 0;
+    }
   }
 
   private async reverseRazorpayTransfer(
