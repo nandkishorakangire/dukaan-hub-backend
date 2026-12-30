@@ -568,6 +568,10 @@ model SettlementSplit {
   commission_gst      Decimal  @default(0) @db.Decimal(12, 2)
   tcs_withheld        Decimal  @default(0) @db.Decimal(12, 2)
   pa_gateway_fee      Decimal  @default(0) @db.Decimal(12, 2)
+  /// Razorpay Route transfer id for the vendor payout transfer (if dispatched).
+  vendor_payout_transfer_id String?
+  /// Razorpay Route transfer id for the platform portion transfer (if dispatched).
+  platform_payout_transfer_id String?
   currency            String   @default("INR")
   /// pending | recorded | reversed
   status              String   @default("pending")

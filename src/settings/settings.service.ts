@@ -43,6 +43,7 @@ const ALLOWED_KEYS = new Set([
   'commission_gst_percent',
   'razorpay_route_enabled',
   'default_payment_gateway',
+  'platform_route_account_id',
   // Legal document content/config (editable in Admin; public pages render these)
   'legal_entity_name',
   'legal_trading_name',

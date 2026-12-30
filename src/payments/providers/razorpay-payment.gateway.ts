@@ -1,8 +1,4 @@
-import {
-  BadRequestException,
-  Injectable,
-  ServiceUnavailableException,
-} from '@nestjs/common';
+import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PaymentProvider, PaymentStatus, Prisma, type Payment } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
@@ -41,6 +37,8 @@ type RazorpayEntity = {
   respond_by?: number;
   created_at?: number;
   updated_at?: number;
+  fee?: number;
+  tax?: number;
   notes?: Record<string, unknown>;
 };
 
@@ -74,7 +72,7 @@ export class RazorpayPaymentGateway implements PaymentGatewayAdapter {
   isConfigured(): boolean {
     return Boolean(
       this.config.get<string>('payments.razorpayKeyId') &&
-        this.config.get<string>('payments.razorpayKeySecret'),
+      this.config.get<string>('payments.razorpayKeySecret'),
     );
   }
 
@@ -145,8 +143,7 @@ export class RazorpayPaymentGateway implements PaymentGatewayAdapter {
     // before that marker existed are still identified by the legacy provider.
     const gateway = this.payloadString(context.payment.payload, 'gateway');
     const isRazorpayAttempt =
-      gateway === 'razorpay' ||
-      (!gateway && context.payment.provider === PaymentProvider.razorpay);
+      gateway === 'razorpay' || (!gateway && context.payment.provider === PaymentProvider.razorpay);
     if (!isRazorpayAttempt) return;
 
     const paymentId = context.dto.razorpay_payment_id;
@@ -176,9 +173,7 @@ export class RazorpayPaymentGateway implements PaymentGatewayAdapter {
     };
   }
 
-  async normalizeWebhook(
-    context: PaymentWebhookContext,
-  ): Promise<NormalizedPaymentWebhook | null> {
+  async normalizeWebhook(context: PaymentWebhookContext): Promise<NormalizedPaymentWebhook | null> {
     const secret = this.webhookSecret();
     verifyHmacSha256(context.rawBody, context.signature, secret, {
       missing: 'Missing Razorpay webhook signature',
@@ -194,7 +189,12 @@ export class RazorpayPaymentGateway implements PaymentGatewayAdapter {
 
     const event = typeof body.event === 'string' ? body.event : '';
     const hdrEventId = context.headers?.['x-razorpay-event-id'];
-    const eventId = typeof hdrEventId === 'string' ? hdrEventId : Array.isArray(hdrEventId) ? hdrEventId[0] : undefined;
+    const eventId =
+      typeof hdrEventId === 'string'
+        ? hdrEventId
+        : Array.isArray(hdrEventId)
+          ? hdrEventId[0]
+          : undefined;
     const status = this.statusForEvent(event);
     const paymentEntity = body.payload?.payment?.entity;
     const orderEntity = body.payload?.order?.entity;
@@ -206,25 +206,58 @@ export class RazorpayPaymentGateway implements PaymentGatewayAdapter {
       razorpay_event: event,
       razorpay_webhook_at: new Date().toISOString(),
     };
-    this.assignIfString(payloadPatch, 'razorpay_order_id', paymentEntity?.order_id ?? orderEntity?.id);
-    this.assignIfString(payloadPatch, 'razorpay_payment_id', paymentEntity?.id ?? refundEntity?.payment_id ?? disputeEntity?.payment_id);
+    this.assignIfString(
+      payloadPatch,
+      'razorpay_order_id',
+      paymentEntity?.order_id ?? orderEntity?.id,
+    );
+    this.assignIfString(
+      payloadPatch,
+      'razorpay_payment_id',
+      paymentEntity?.id ?? refundEntity?.payment_id ?? disputeEntity?.payment_id,
+    );
+    // Razorpay reports gateway fee/tax on the payment entity (amounts in paise).
+    if (typeof paymentEntity?.fee === 'number' && Number.isFinite(paymentEntity.fee)) {
+      payloadPatch.razorpay_fee_paise = paymentEntity.fee;
+    }
+    if (typeof paymentEntity?.tax === 'number' && Number.isFinite(paymentEntity.tax)) {
+      payloadPatch.razorpay_tax_paise = paymentEntity.tax;
+    }
 
-    const refundInfo = event.startsWith('refund.') ? {
-      providerRefundId: typeof refundEntity?.id === 'string' ? refundEntity.id : undefined,
-      providerPaymentId: typeof refundEntity?.payment_id === 'string' ? refundEntity.payment_id : undefined,
-      status: (event === 'refund.processed' ? 'processed' : event === 'refund.failed' ? 'failed' : event === 'refund.created' ? 'pending' : 'other') as 'processed' | 'failed' | 'pending' | 'other',
-    } : undefined;
+    const refundInfo = event.startsWith('refund.')
+      ? {
+          providerRefundId: typeof refundEntity?.id === 'string' ? refundEntity.id : undefined,
+          providerPaymentId:
+            typeof refundEntity?.payment_id === 'string' ? refundEntity.payment_id : undefined,
+          status: (event === 'refund.processed'
+            ? 'processed'
+            : event === 'refund.failed'
+              ? 'failed'
+              : event === 'refund.created'
+                ? 'pending'
+                : 'other') as 'processed' | 'failed' | 'pending' | 'other',
+        }
+      : undefined;
 
     const disputeInfo = this.isDisputeEvent(event)
       ? {
           providerDisputeId: typeof disputeEntity?.id === 'string' ? disputeEntity.id : undefined,
-          providerPaymentId: typeof disputeEntity?.payment_id === 'string' ? disputeEntity.payment_id : undefined,
+          providerPaymentId:
+            typeof disputeEntity?.payment_id === 'string' ? disputeEntity.payment_id : undefined,
           status: this.disputeStatusForEvent(event, disputeEntity?.status),
-          amount: typeof disputeEntity?.amount === 'number' ? disputeEntity.amount / 100 : undefined,
-          currency: typeof disputeEntity?.currency === 'string' ? disputeEntity.currency : undefined,
+          amount:
+            typeof disputeEntity?.amount === 'number' ? disputeEntity.amount / 100 : undefined,
+          currency:
+            typeof disputeEntity?.currency === 'string' ? disputeEntity.currency : undefined,
           reason: typeof disputeEntity?.reason === 'string' ? disputeEntity.reason : undefined,
-          evidenceDueAt: typeof disputeEntity?.respond_by === 'number' ? new Date(disputeEntity.respond_by * 1000).toISOString() : undefined,
-          metadata: { provider_event: event, provider_entity: disputeEntity ?? null } as Record<string, unknown>,
+          evidenceDueAt:
+            typeof disputeEntity?.respond_by === 'number'
+              ? new Date(disputeEntity.respond_by * 1000).toISOString()
+              : undefined,
+          metadata: { provider_event: event, provider_entity: disputeEntity ?? null } as Record<
+            string,
+            unknown
+          >,
         }
       : undefined;
 
@@ -241,9 +274,7 @@ export class RazorpayPaymentGateway implements PaymentGatewayAdapter {
     };
   }
 
-  async findWebhookPayment(
-    event: NormalizedPaymentWebhook,
-  ): Promise<Payment | null> {
+  async findWebhookPayment(event: NormalizedPaymentWebhook): Promise<Payment | null> {
     const clauses: Prisma.PaymentWhereInput[] = [];
     if (event.reference) clauses.push({ reference: event.reference });
 
@@ -266,7 +297,9 @@ export class RazorpayPaymentGateway implements PaymentGatewayAdapter {
     });
   }
 
-  async executeRefund(context: import('./payment-gateway.types').RefundExecutionContext): Promise<import('./payment-gateway.types').RefundExecutionResult> {
+  async executeRefund(
+    context: import('./payment-gateway.types').RefundExecutionContext,
+  ): Promise<import('./payment-gateway.types').RefundExecutionResult> {
     const { keyId, keySecret } = this.credentials();
     const razorpayPaymentId = this.payloadString(context.payment.payload, 'razorpay_payment_id');
     if (!razorpayPaymentId) {
@@ -283,11 +316,14 @@ export class RazorpayPaymentGateway implements PaymentGatewayAdapter {
     // refund but before we persisted provider_refund_id, find it by our
     // refund_id note instead of creating a second refund.
     try {
-      const existingRes = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpayPaymentId)}/refunds`, {
-        method: 'GET',
-        headers: { Authorization: `Basic ${authorization}` },
-        signal: AbortSignal.timeout(RAZORPAY_TIMEOUT_MS),
-      });
+      const existingRes = await fetch(
+        `https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpayPaymentId)}/refunds`,
+        {
+          method: 'GET',
+          headers: { Authorization: `Basic ${authorization}` },
+          signal: AbortSignal.timeout(RAZORPAY_TIMEOUT_MS),
+        },
+      );
       if (existingRes.ok) {
         const existingData: any = await existingRes.json().catch(() => null);
         const items = Array.isArray(existingData?.items) ? existingData.items : [];
@@ -296,7 +332,12 @@ export class RazorpayPaymentGateway implements PaymentGatewayAdapter {
           const rpStatus = typeof found.status === 'string' ? found.status : 'pending';
           return {
             providerRefundId: found.id,
-            status: rpStatus === 'processed' ? 'succeeded' : rpStatus === 'failed' ? 'failed' : 'processing',
+            status:
+              rpStatus === 'processed'
+                ? 'succeeded'
+                : rpStatus === 'failed'
+                  ? 'failed'
+                  : 'processing',
             payloadPatch: { razorpay_refund: found, recovered_existing: true },
           };
         }
@@ -307,25 +348,40 @@ export class RazorpayPaymentGateway implements PaymentGatewayAdapter {
 
     let response: Response;
     try {
-      response = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpayPaymentId)}/refunds`, {
-        method: 'POST',
-        headers: { Authorization: `Basic ${authorization}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ amount: amountPaise, notes: { refund_id: context.refund.id, reason: context.refund.reason ?? '' } }),
-        signal: AbortSignal.timeout(RAZORPAY_TIMEOUT_MS),
-      });
+      response = await fetch(
+        `https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpayPaymentId)}/refunds`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Basic ${authorization}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            amount: amountPaise,
+            notes: { refund_id: context.refund.id, reason: context.refund.reason ?? '' },
+          }),
+          signal: AbortSignal.timeout(RAZORPAY_TIMEOUT_MS),
+        },
+      );
     } catch {
       return { status: 'failed', failureReason: 'Unable to reach Razorpay' };
     }
 
     let data: any;
-    try { data = await response.json(); } catch { data = null; }
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
     if (!response.ok) {
-      return { status: 'failed', failureReason: data?.error?.description || 'Razorpay refund request failed', payloadPatch: { razorpay_refund_error: data?.error ?? data } };
+      return {
+        status: 'failed',
+        failureReason: data?.error?.description || 'Razorpay refund request failed',
+        payloadPatch: { razorpay_refund_error: data?.error ?? data },
+      };
     }
 
     const providerRefundId = typeof data?.id === 'string' ? data.id : undefined;
     const rpStatus = typeof data?.status === 'string' ? data.status : 'pending';
-    const status = rpStatus === 'processed' ? 'succeeded' : rpStatus === 'failed' ? 'failed' : 'processing';
+    const status =
+      rpStatus === 'processed' ? 'succeeded' : rpStatus === 'failed' ? 'failed' : 'processing';
     return { providerRefundId, status, payloadPatch: { razorpay_refund: data } };
   }
 
@@ -379,19 +435,37 @@ export class RazorpayPaymentGateway implements PaymentGatewayAdapter {
   }
 
   private isDisputeEvent(event: string): boolean {
-    return event.startsWith('payment.dispute.') || event.startsWith('payment.chargeback.') || event.startsWith('dispute.') || event.startsWith('chargeback.');
+    return (
+      event.startsWith('payment.dispute.') ||
+      event.startsWith('payment.chargeback.') ||
+      event.startsWith('dispute.') ||
+      event.startsWith('chargeback.')
+    );
   }
 
-  private disputeStatusForEvent(event: string, providerStatus?: string): 'open' | 'needs_evidence' | 'under_review' | 'won' | 'lost' | 'closed' {
+  private disputeStatusForEvent(
+    event: string,
+    providerStatus?: string,
+  ): 'open' | 'needs_evidence' | 'under_review' | 'won' | 'lost' | 'closed' {
     if (providerStatus === 'won') return 'won';
     if (providerStatus === 'lost') return 'lost';
     if (event.endsWith('.won')) return 'won';
     if (event.endsWith('.lost')) return 'lost';
     if (event.endsWith('.closed') || event.endsWith('.resolved')) return 'closed';
     if (event.endsWith('.under_review')) return 'under_review';
-    if (event.endsWith('.action_required') || event.endsWith('.needs_response') || event.endsWith('.evidence_required')) return 'needs_evidence';
+    if (
+      event.endsWith('.action_required') ||
+      event.endsWith('.needs_response') ||
+      event.endsWith('.evidence_required')
+    )
+      return 'needs_evidence';
     if (event.endsWith('.created')) return 'open';
-    if (providerStatus === 'open' || providerStatus === 'needs_evidence' || providerStatus === 'under_review') return providerStatus;
+    if (
+      providerStatus === 'open' ||
+      providerStatus === 'needs_evidence' ||
+      providerStatus === 'under_review'
+    )
+      return providerStatus;
     return 'open';
   }
 
@@ -437,19 +511,12 @@ export class RazorpayPaymentGateway implements PaymentGatewayAdapter {
     return typeof value === 'string' ? value : undefined;
   }
 
-  private patchString(
-    patch: Record<string, unknown> | undefined,
-    key: string,
-  ): string | undefined {
+  private patchString(patch: Record<string, unknown> | undefined, key: string): string | undefined {
     const value = patch?.[key];
     return typeof value === 'string' ? value : undefined;
   }
 
-  private assignIfString(
-    target: Record<string, unknown>,
-    key: string,
-    value: unknown,
-  ): void {
+  private assignIfString(target: Record<string, unknown>, key: string, value: unknown): void {
     if (typeof value === 'string') target[key] = value;
   }
 }

@@ -119,22 +119,22 @@ export class PaymentsService {
 
   /**
    * Best-effort PA split dispatch (Razorpay Route): transfers the vendor
-   * payout to the seller's linked account from escrow. Skipped silently
-   * unless razorpay_route_enabled=true, a Razorpay payment id exists, the
-   * vendor has a provider_account_id, and the ledger row is not already
-   * dispatched (idempotent on duplicate webhooks).
+   * payout to the seller's linked account and the platform portion
+   * (commission + commission GST + TCS) to the platform Route account.
+   * Skipped silently when razorpay_route_enabled=false, credentials/ids are
+   * missing, or the ledger row is already fully dispatched/reversed.
+   * Transfer ids are stored on SettlementSplit for reconciliation/reversal.
    */
   private async maybeDispatchRazorpaySplit(paymentId: string) {
     try {
       const flag = await this.db
         .findOne('appSetting', { where: { key: 'razorpay_route_enabled' } })
         .catch(() => null);
-      // Enabled by default (admin setting can turn it off); per-vendor dispatch
-      // still additionally requires a provider_account_id (linked account).
       if ((flag as any)?.value === 'false') return;
       const keyId = this.config.get<string>('payments.razorpayKeyId');
       const keySecret = this.config.get<string>('payments.razorpayKeySecret');
       if (!keyId || !keySecret) return;
+
       const payment: any = await this.db.findOne('payment', { where: { id: paymentId } });
       const razorpayPaymentId = payment?.payload?.razorpay_payment_id;
       if (!razorpayPaymentId) return;
@@ -142,41 +142,164 @@ export class PaymentsService {
         where: { id: payment.order_id },
         include: { marketplace: { select: { id: true } }, settlement_split: true },
       });
-      const split = order?.settlement_split;
-      if (!split || split.status === 'dispatched' || split.status === 'reversed') return;
-      const amountPaise = Math.round(Number(split.vendor_payout) * 100);
-      if (!(amountPaise > 0)) return;
-      const profile: any = await this.db.findOne('vendorTaxProfile', {
-        where: { marketplace_id: order.marketplace_id },
-      });
-      const account = profile?.provider_account_id;
-      if (!account) return;
-      const authorization = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
-      const res = await fetch(
-        `https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpayPaymentId)}/transfers`,
-        {
-          method: 'POST',
-          headers: { Authorization: `Basic ${authorization}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            transfers: [
-              {
-                account,
-                amount: amountPaise,
-                currency: order.currency ?? 'INR',
-                notes: { order_id: order.id, settlement_split_id: split.id },
-              },
-            ],
-          }),
-          signal: AbortSignal.timeout(15_000),
-        },
-      );
-      if (!res.ok) return;
-      await this.db
-        .updateOne('settlementSplit', { where: { id: split.id }, data: { status: 'dispatched' } })
-        .catch(() => undefined);
+      const split: any = order?.settlement_split;
+      if (!split || split.status === 'reversed') return;
+
+      // If the PA fee became known after confirmation (webhook payload), refresh the ledger once
+      // (only before any transfer has been created, so amounts match what will be sent).
+      if (
+        split.status !== 'dispatched' &&
+        !split.vendor_payout_transfer_id &&
+        !split.platform_payout_transfer_id
+      ) {
+        const fee = this.gatewayFeeFromPayment(payment);
+        if (fee > 0 && Number(split.pa_gateway_fee ?? 0) === 0) {
+          const rates = await this.settlementRates();
+          const refreshed = this.splitAmounts(order, 1, rates, fee);
+          await this.db
+            .updateOne('settlementSplit', { where: { id: split.id }, data: refreshed })
+            .catch(() => undefined);
+          Object.assign(split, refreshed);
+        }
+      }
+
+      const profile: any = await this.db
+        .findOne('vendorTaxProfile', { where: { marketplace_id: order.marketplace_id } })
+        .catch(() => null);
+      const vendorAccount = profile?.provider_account_id ?? null;
+      const platformAccountSetting = await this.db
+        .findOne('appSetting', { where: { key: 'platform_route_account_id' } })
+        .catch(() => null);
+      const platformAccount = ((platformAccountSetting as any)?.value ?? '').trim() || null;
+
+      const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+      const currency = order.currency ?? 'INR';
+      let vendorTransferId: string | null = split.vendor_payout_transfer_id ?? null;
+      let platformTransferId: string | null = split.platform_payout_transfer_id ?? null;
+
+      // Vendor payout transfer.
+      if (!vendorTransferId && vendorAccount) {
+        const amountPaise = Math.round(Number(split.vendor_payout) * 100);
+        if (amountPaise > 0) {
+          vendorTransferId = await this.createRazorpayTransfer(auth, razorpayPaymentId, {
+            account: vendorAccount,
+            amount: amountPaise,
+            currency,
+            notes: { order_id: order.id, settlement_split_id: split.id, leg: 'vendor_payout' },
+          });
+        }
+      }
+
+      // Platform commission + GST + TCS transfer (to DukaanHub/operator linked account).
+      if (!platformTransferId && platformAccount) {
+        const platformAmount =
+          Number(split.platform_commission ?? 0) +
+          Number(split.commission_gst ?? 0) +
+          Number(split.tcs_withheld ?? 0);
+        const amountPaise = Math.round(platformAmount * 100);
+        if (amountPaise > 0) {
+          platformTransferId = await this.createRazorpayTransfer(auth, razorpayPaymentId, {
+            account: platformAccount,
+            amount: amountPaise,
+            currency,
+            notes: {
+              order_id: order.id,
+              settlement_split_id: split.id,
+              leg: 'platform_commission_tcs',
+            },
+          });
+        }
+      }
+
+      const vendorDone =
+        Boolean(vendorTransferId) ||
+        !vendorAccount ||
+        Math.round(Number(split.vendor_payout) * 100) <= 0;
+      const platformAmount =
+        Number(split.platform_commission ?? 0) +
+        Number(split.commission_gst ?? 0) +
+        Number(split.tcs_withheld ?? 0);
+      const platformDone =
+        Boolean(platformTransferId) || !platformAccount || Math.round(platformAmount * 100) <= 0;
+
+      const patch: any = {};
+      if (vendorTransferId && vendorTransferId !== split.vendor_payout_transfer_id)
+        patch.vendor_payout_transfer_id = vendorTransferId;
+      if (platformTransferId && platformTransferId !== split.platform_payout_transfer_id)
+        patch.platform_payout_transfer_id = platformTransferId;
+      if (vendorDone && platformDone) patch.status = 'dispatched';
+      if (Object.keys(patch).length) {
+        await this.db
+          .updateOne('settlementSplit', { where: { id: split.id }, data: patch })
+          .catch(() => undefined);
+      }
     } catch {
       // Ledger row stays 'recorded'; a later retry/admin action can re-dispatch.
       return;
+    }
+  }
+
+  private async createRazorpayTransfer(
+    authorization: string,
+    razorpayPaymentId: string,
+    transfer: { account: string; amount: number; currency: string; notes: Record<string, string> },
+  ): Promise<string | null> {
+    const res = await fetch(
+      `https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpayPaymentId)}/transfers`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Basic ${authorization}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ transfers: [transfer] }),
+        signal: AbortSignal.timeout(15_000),
+      },
+    );
+    if (!res.ok) return null;
+    const body: any = await res.json().catch(() => null);
+    // Response is { entity: "collection", items: [{ id: "trf_..." , ...}] }
+    const id = body?.items?.[0]?.id;
+    return typeof id === 'string' ? id : null;
+  }
+
+  private async reverseRazorpayTransfer(
+    authorization: string,
+    transferId: string,
+    amountPaise: number,
+  ) {
+    if (!(amountPaise > 0)) return;
+    await fetch(
+      `https://api.razorpay.com/v1/transfers/${encodeURIComponent(transferId)}/reversals`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Basic ${authorization}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount: amountPaise }),
+        signal: AbortSignal.timeout(15_000),
+      },
+    ).catch(() => undefined);
+  }
+
+  private async reverseDispatchedSettlementTransfers(input: {
+    vendorTransferId: string | null;
+    platformTransferId: string | null;
+    vendorRefundAmount: number;
+    platformRefundAmount: number;
+  }) {
+    const keyId = this.config.get<string>('payments.razorpayKeyId');
+    const keySecret = this.config.get<string>('payments.razorpayKeySecret');
+    if (!keyId || !keySecret) return;
+    const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+    if (input.vendorTransferId) {
+      await this.reverseRazorpayTransfer(
+        auth,
+        input.vendorTransferId,
+        Math.round(input.vendorRefundAmount * 100),
+      );
+    }
+    if (input.platformTransferId) {
+      await this.reverseRazorpayTransfer(
+        auth,
+        input.platformTransferId,
+        Math.round(input.platformRefundAmount * 100),
+      );
     }
   }
 
@@ -649,6 +772,7 @@ export class PaymentsService {
     orderRow: any,
     remainingFraction: number,
     rates: { commissionPercent: number; commissionGstPercent: number },
+    gatewayFee = 0,
   ) {
     const round2 = (n: number) => Math.round(n * 100) / 100;
     const net = Number(orderRow.net_taxable_value ?? 0) * remainingFraction;
@@ -656,13 +780,28 @@ export class PaymentsService {
     const commission = round2((net * rates.commissionPercent) / 100);
     const commissionGst = round2((commission * rates.commissionGstPercent) / 100);
     const collected = Number(orderRow.total ?? 0) * remainingFraction;
+    const paGatewayFee = round2(gatewayFee * remainingFraction);
     return {
-      vendor_payout: Math.max(0, round2(collected - commission - commissionGst - tcsWithheld)),
+      vendor_payout: Math.max(
+        0,
+        round2(collected - commission - commissionGst - tcsWithheld - paGatewayFee),
+      ),
       platform_commission: commission,
       commission_gst: commissionGst,
       tcs_withheld: tcsWithheld,
-      pa_gateway_fee: 0,
+      pa_gateway_fee: paGatewayFee,
     };
+  }
+
+  private gatewayFeeFromPayment(payment: any): number {
+    const payload = payment?.payload;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return 0;
+    const fee = (payload as any).razorpay_fee_paise;
+    const tax = (payload as any).razorpay_tax_paise;
+    const feePaise = typeof fee === 'number' && Number.isFinite(fee) ? fee : 0;
+    const taxPaise = typeof tax === 'number' && Number.isFinite(tax) ? tax : 0;
+    const total = feePaise + taxPaise;
+    return total > 0 ? total / 100 : 0;
   }
 
   /** Idempotent ledger write on payment confirmation (unique idempotency_key). */
@@ -673,10 +812,18 @@ export class PaymentsService {
     rates: { commissionPercent: number; commissionGstPercent: number },
   ) {
     if (!tx.settlementSplit) return;
-    const amounts = this.splitAmounts(orderRow, 1, rates);
+    const payment = await tx.payment.findUnique({ where: { id: paymentId } }).catch(() => null);
+    const amounts = this.splitAmounts(orderRow, 1, rates, this.gatewayFeeFromPayment(payment));
+    const existing = await tx.settlementSplit
+      .findUnique({ where: { order_id: orderRow.id } })
+      .catch(() => null);
+    const status =
+      existing?.status === 'dispatched' || existing?.status === 'reversed'
+        ? existing.status
+        : 'recorded';
     await tx.settlementSplit.upsert({
       where: { idempotency_key: `order:${orderRow.id}:settlement` },
-      update: { payment_id: paymentId, status: 'recorded', ...amounts },
+      update: { payment_id: paymentId, status, ...amounts },
       create: {
         order_id: orderRow.id,
         payment_id: paymentId,
@@ -693,10 +840,17 @@ export class PaymentsService {
     tx: any,
     paymentId: string,
     rates: { commissionPercent: number; commissionGstPercent: number },
-  ) {
-    if (!tx.settlementSplit) return;
+  ): Promise<{
+    splitId: string;
+    vendorTransferId: string | null;
+    platformTransferId: string | null;
+    vendorRefundAmount: number;
+    platformRefundAmount: number;
+    currency: string;
+  } | null> {
+    if (!tx.settlementSplit) return null;
     const payment = await tx.payment.findUnique({ where: { id: paymentId } });
-    if (!payment) return;
+    if (!payment) return null;
     const agg = await tx.refund.aggregate({
       where: {
         payment_id: paymentId,
@@ -706,20 +860,72 @@ export class PaymentsService {
     });
     const refunded = Number(agg._sum.amount ?? 0);
     const paymentAmount = Number(payment.amount);
-    if (!(paymentAmount > 0) || refunded <= 0) return;
+    if (!(paymentAmount > 0) || refunded <= 0) return null;
     const orderRow = await tx.order.findUnique({ where: { id: payment.order_id } });
-    if (!orderRow) return;
+    if (!orderRow) return null;
     const fraction = Math.min(1, refunded / paymentAmount);
-    const amounts = this.splitAmounts(orderRow, 1 - fraction, rates);
+    const gatewayFee = this.gatewayFeeFromPayment(payment);
+    const existingSplit = await tx.settlementSplit
+      .findUnique({ where: { order_id: payment.order_id } })
+      .catch(() => null);
+    const before = {
+      vendor_payout: Number(
+        existingSplit?.vendor_payout ??
+          this.splitAmounts(orderRow, 1, rates, gatewayFee).vendor_payout,
+      ),
+      platform_commission: Number(
+        existingSplit?.platform_commission ??
+          this.splitAmounts(orderRow, 1, rates, gatewayFee).platform_commission,
+      ),
+      commission_gst: Number(
+        existingSplit?.commission_gst ??
+          this.splitAmounts(orderRow, 1, rates, gatewayFee).commission_gst,
+      ),
+      tcs_withheld: Number(
+        existingSplit?.tcs_withheld ??
+          this.splitAmounts(orderRow, 1, rates, gatewayFee).tcs_withheld,
+      ),
+    };
+    const amounts = this.splitAmounts(orderRow, 1 - fraction, rates, gatewayFee);
+    const prevStatus = (existingSplit as any)?.status;
+    const nextStatus =
+      fraction >= 1 ? 'reversed' : prevStatus === 'dispatched' ? 'dispatched' : 'recorded';
     await tx.settlementSplit.updateMany({
       where: { order_id: payment.order_id },
-      data: fraction >= 1 ? { status: 'reversed', ...amounts } : { status: 'recorded', ...amounts },
+      data: { status: nextStatus, ...amounts },
     });
+    const split = await tx.settlementSplit
+      .findUnique({ where: { order_id: payment.order_id } })
+      .catch(() => null);
+    if (!split) return null;
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    const vendorRefundAmount = round2(
+      Math.max(0, Number(before.vendor_payout) - Number(amounts.vendor_payout)),
+    );
+    const beforePlatform = round2(
+      Number(before.platform_commission) +
+        Number(before.commission_gst) +
+        Number(before.tcs_withheld),
+    );
+    const afterPlatform = round2(
+      Number(amounts.platform_commission) +
+        Number(amounts.commission_gst) +
+        Number(amounts.tcs_withheld),
+    );
+    const platformRefundAmount = round2(Math.max(0, beforePlatform - afterPlatform));
+    return {
+      splitId: split.id,
+      vendorTransferId: (split as any).vendor_payout_transfer_id ?? null,
+      platformTransferId: (split as any).platform_payout_transfer_id ?? null,
+      vendorRefundAmount,
+      platformRefundAmount,
+      currency: (split as any).currency ?? orderRow.currency ?? 'INR',
+    };
   }
 
   private async syncRefundPaymentStatus(paymentId: string) {
     const rates = await this.settlementRates();
-    await this.db.transaction(async (tx: any) => {
+    const reversal = await this.db.transaction(async (tx: any) => {
       if (typeof tx.$queryRaw === 'function') {
         await tx.$queryRaw(
           Prisma.sql`SELECT id FROM "payments" WHERE id = ${paymentId} FOR UPDATE`,
@@ -729,7 +935,7 @@ export class PaymentsService {
         where: { id: paymentId },
         select: { id: true, order_id: true, amount: true, status: true },
       });
-      if (!payment) return;
+      if (!payment) return null;
       const agg = await tx.refund.aggregate({
         where: {
           payment_id: paymentId,
@@ -768,9 +974,11 @@ export class PaymentsService {
             note: 'Payment status synced after refund',
           },
         });
-        await this.reverseSettlementForRefunds(tx, paymentId, rates);
+        return this.reverseSettlementForRefunds(tx, paymentId, rates);
       }
+      return null;
     });
+    if (reversal) await this.reverseDispatchedSettlementTransfers(reversal);
   }
 
   private async applyPaymentEvent(
@@ -921,7 +1129,7 @@ export class PaymentsService {
     actorId: string,
     body: { amount?: number; reason?: string } = {},
   ) {
-    return this.db.transaction(async (tx: any) => {
+    const result = await this.db.transaction(async (tx: any) => {
       if (typeof (tx as any).$queryRaw === 'function') {
         await (tx as any).$queryRaw(
           Prisma.sql`SELECT id FROM "payments" WHERE id = ${id} FOR UPDATE`,
@@ -1004,9 +1212,11 @@ export class PaymentsService {
           },
         });
       } catch {}
-      await this.reverseSettlementForRefunds(tx, id, await this.settlementRates());
-      return { refund, payment_status: nextStatus };
+      const reversal = await this.reverseSettlementForRefunds(tx, id, await this.settlementRates());
+      return { refund, payment_status: nextStatus, reversal };
     });
+    if (result.reversal) await this.reverseDispatchedSettlementTransfers(result.reversal);
+    return { refund: result.refund, payment_status: result.payment_status };
   }
 
   private async notifyCriticalReconciliationMismatch(mismatch: {
